@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { join, relative } from "node:path";
+import { test } from "node:test";
+import { serve } from "../src/board/server.ts";
+import { boardService } from "../src/board/service.ts";
+import { settings } from "../src/board/settings.ts";
+import { sequence } from "../src/git/database.ts";
+import { initial, select } from "../src/ui/view.ts";
+import { keyword, samples } from "./board-fixture.ts";
+import { gitLab } from "./git-lab.ts";
+
+test("U1 100件から件名、枝、パス、IDを検索し、プロジェクトと独立した分類件数を照合できる", t => {
+  const service = samples(t);
+  const current = service.list(false);
+  const all = select(current, initial);
+  assert.equal(all.rows.length, 100);
+  assert.equal(new Set(all.rows.map(row => row.id)).size, 100);
+  assert.equal(select(current, { ...initial, main: true }).rows.length, 104);
+  assert.equal(all.counts[4], 40);
+  assert.equal(all.counts[2], 0);
+  const match = select(current, { ...initial, query: keyword });
+  assert.equal(match.rows.length, 1);
+  const row = match.rows[0]!;
+  assert.equal(match.projectCounts.get(row.projectId), 1);
+  const s = row.snapshot;
+  assert.equal(s.target, "main");
+  assert.equal(s.integration.reason, "different");
+  assert.equal(s.changes?.untracked, 1);
+  for (const query of [s.branch!.toUpperCase(), s.head!, s.path, row.id, "音声　" + keyword]) {
+    assert.equal(select(current, { ...initial, query }).rows[0]!.id, row.id);
+  }
+  const filtered = select(current, { ...initial, project: row.projectId, target: "main" });
+  assert.equal(filtered.rows.length, 25);
+  for (const category of ["すべて", "要確認", "履歴内"] as const) {
+    const view = select(current, { ...initial, project: row.projectId, change: "変更あり", category });
+    assert.equal(view.rows.length, view.counts[category === "すべて" ? 0 : category === "要確認" ? 1 : 4]);
+  }
+  const past = service.list(true);
+  assert.equal(past.rows.length, 1);
+  assert.equal(past.rows[0]!.snapshot.integration.state, "included");
+  assert.equal(past.rows[0]!.archived, "ended");
+  assert.equal(service.detail(past.rows[0]!.id).events.length, 3);
+});
+
+test("ループバックの API は認証・Host・Origin・JSON・登録IDを検査し、本体や入力をエラーに含めない", async t => {
+  const service = samples(t);
+  const server = await serve(service, 0, new Map());
+  const { origin, token } = server;
+  try {
+    const path = origin + "/api/overview";
+    const headers = { authorization: "Bearer " + token };
+    assert.equal((await fetch(path)).status, 401);
+    assert.equal((await fetch(origin + "/api/events")).status, 401);
+    assert.equal((await fetch(path, { headers: { ...headers, origin: "https://example.invalid" } })).status, 403);
+    const status = await new Promise<number | undefined>((resolve, reject) =>
+      request(path, { headers: { ...headers, host: "example.invalid" } }, response => {
+        response.resume();
+        resolve(response.statusCode);
+      }).on("error", reject).end());
+    assert.equal(status, 403);
+    const list = await fetch(path, { headers });
+    assert.equal(list.headers.get("cache-control"), "no-store");
+    const data = await list.json();
+    assert.equal(data.totals.history, 1);
+    assert.ok(!("adminDir" in data.rows[0].snapshot));
+    assert.equal((await fetch(origin + "/api/history", { headers })).status, 200);
+    assert.equal((await fetch(origin + "/api/diagnostics", { headers })).status, 200);
+    assert.equal((await fetch(origin + "/api/worktrees/" + data.rows[0].id, { headers })).status, 200);
+    assert.equal((await fetch(origin + "/api/worktrees/no", { headers })).status, 404);
+    assert.equal((await fetch(origin + "/api/rescan", { method: "POST", headers })).status, 403);
+    assert.equal((await fetch(origin + "/api/rescan", { method: "POST", headers: { ...headers, origin } })).status, 415);
+    const post = (body: string) => fetch(origin + "/api/rescan", {
+      method: "POST", headers: { ...headers, origin, "Content-Type": "application/json" }, body,
+    });
+    for (const body of ["{", '{"path":"secret-value"}', '{"command":"secret-value"}']) {
+      const result = await post(body);
+      assert.equal(result.status, 400);
+      assert.ok(!(await result.text()).includes("secret-value"));
+    }
+    assert.equal((await post("a".repeat(20000))).status, 413);
+    assert.equal((await post('{"repositoryId":"repo_unknown"}')).status, 404);
+    assert.equal(service.diagnostics().sequence, 3);
+  } finally { await server.close(); }
+});
+
+test("登録・重複防止・比較先・再取得・監視停止と履歴を再起動後も維持する", async t => {
+  const { main, linked, data, db, run, git, commit } = gitLab(t);
+  const file = join(data, "設定.json");
+  const service = boardService(db, settings(file), run);
+  assert.equal(service.list(false).rows.length, 0);
+  await assert.rejects(service.configure(null, { path: "相対パス" }));
+  await assert.rejects(service.configure(null, { path: data }));
+  await service.configure(null, { path: main, name: "試験" });
+  const project = service.list(false).projects[0]!;
+  assert.equal(project.target, null);
+  assert.equal(service.list(false).rows[1]?.snapshot.integration.reason, "no_target");
+  await assert.rejects(service.configure(null, { path: linked }), /すでに登録/);
+  await assert.rejects(service.configure(project.id, { target: "--all" }));
+  await service.configure(project.id, { target: "main", name: "新しい名前" });
+  const row = service.list(false).rows.find(r => !r.snapshot.main)!;
+  assert.equal(row.snapshot.integration.state, "same");
+  git(main, "branch", "base");
+  commit(linked, "機能.txt", "場所の検索");
+  writeFileSync(join(linked, "未追跡"), "");
+  await service.configure(project.id, { worktreeId: row.id, target: "base" });
+  const updated = service.detail(row.id);
+  assert.equal(updated.row.snapshot.target, "base");
+  assert.equal(updated.row.snapshot.base?.target, "main");
+  assert.equal(updated.row.snapshot.base.integration.state, "outside");
+  assert.equal(updated.row.snapshot.changes?.untracked, 1);
+  assert.equal(updated.row.snapshot.subject, "試験 場所の検索");
+  assert.ok(updated.row.snapshot.committedAt);
+  assert.equal(settings(file).repositories[0]?.worktreeParents[row.snapshot.worktreeId!], "base");
+  await service.configure(project.id, { worktreeId: row.id, target: null });
+  await service.rescan({ repositoryId: project.id });
+  assert.equal(service.detail(row.id).row.snapshot.target, "main");
+  await service.configure(project.id, { monitoring: false });
+  const reopened = boardService(db, settings(file), run);
+  assert.equal(reopened.list(false).rows.length, 0);
+  assert.equal(reopened.list(true).rows.length, 2);
+  assert.equal(reopened.detail(row.id).row.archived, "stopped");
+  await assert.rejects(reopened.rescan({ repositoryId: project.id }));
+  await reopened.configure(null, { path: main, target: "main" });
+  assert.equal(reopened.detail(row.id).row.archived, null);
+  assert.equal(reopened.list(true).rows.length, 0);
+});
+
+test("登録終了前の判定・変更数を保存し、現在の比較先と再照合しても履歴を書き換えない", async t => {
+  const { main, linked, check, git, db, configs, run, commit } = gitLab(t);
+  commit(linked, "作業.txt", "長い検索条件");
+  writeFileSync(join(linked, "未追跡"), "試験");
+  const { linkedRow } = await check();
+  const id = linkedRow.worktreeId!;
+  git(main, "worktree", "remove", "--force", linked);
+  await check({}, { seconds: 5 });
+  await check({}, { seconds: 35 });
+  git(main, "merge", "--ff-only", "probe");
+  const config = settings();
+  config.save(configs({}));
+  const service = boardService(db, config, run);
+  const past = select(service.list(true), { ...initial, query: "長い検索条件" });
+  assert.equal(past.rows.length, 1);
+  const row = past.rows[0]!;
+  assert.equal(row.snapshot.changes?.untracked, 1);
+  assert.equal(row.snapshot.integration.state, "outside");
+  assert.equal(row.endedAt, "2026-12-29T00:00:35.000Z");
+  assert.equal((await service.recheck(id)).integration.state, "same");
+  assert.deepEqual(service.detail(id).row, row);
+  assert.equal(sequence(db), 3);
+});
+
+test("U2 連続する再取得をまとめて通知し、一部失敗を前回の成功のままにしない", async t => {
+  const { main, db, configs, run, root } = gitLab(t);
+  const config = settings();
+  config.save(configs({}, { path: join(root, "架空") }));
+  const service = boardService(db, config, run);
+  const statuses: boolean[] = [];
+  service.changes.on("change", () => statuses.push(service.diagnostics().scanning));
+  await Promise.all([service.rescan({}), service.rescan({}), service.rescan({})]);
+  const before = service.list(false);
+  assert.equal(before.sequence, 2);
+  assert.ok(before.partial);
+  assert.equal(before.rows.length, 2);
+  assert.ok(statuses[0] && !statuses.at(-1));
+  const id = before.rows[0]!.projectId;
+  renameSync(main, join(root, "退避"));
+  await service.rescan({ repositoryId: id });
+  const after = service.list(false);
+  assert.equal(after.rows.length, 2);
+  assert.ok(after.rows.every(row => row.snapshot.integration.state === "pending" && !row.snapshot.changes));
+  assert.ok(after.projects.some(project => project.id === id && project.issues.includes("unavailable")));
+});
+
+test("設定の外部変更、リポジトリ内の保存先と秘密らしい件名を保護する", async t => {
+  const { main, linked, data, commit, check, configs } = gitLab(t);
+  const file = join(data, "設定.json");
+  const config = settings(file);
+  writeFileSync(file, "別の内容");
+  assert.throws(() => config.save(configs({})), /変更されました/);
+  assert.equal(readFileSync(file, "utf8"), "別の内容");
+  assert.throws(() => settings(join(main, "設定.json")));
+  commit(linked, "test.txt", "password=sample-value");
+  const { linkedRow } = await check();
+  assert.equal(linkedRow.subject, null);
+});
+
+test("段階1の相対パスと親設定を維持し、共通 Git の重複を表示して解除できる", async t => {
+  const { main, linked, data, db, run } = gitLab(t);
+  const file = join(data, "試験.json");
+  const path = relative(data, main);
+  const parents = { probe: "main" };
+  writeFileSync(file, JSON.stringify({ repositories: [{ path, parents }, { path: linked }] }));
+  const service = boardService(db, settings(file), run);
+  await service.rescan({});
+  const result = service.list(false);
+  assert.ok(result.partial);
+  assert.equal(result.rows.length, 2);
+  const duplicate = result.projects.find(p => p.issues.includes("duplicate"))!;
+  await assert.rejects(service.configure(duplicate.id, { target: "probe" }), /重複登録/);
+  await service.configure(duplicate.id, { monitoring: false });
+  assert.equal(service.list(false).projects.length, 1);
+  assert.equal(service.list(false).partial, false);
+  const stored = JSON.parse(readFileSync(file, "utf8")).repositories;
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].path, path);
+  assert.deepEqual(stored[0].parents, parents);
+});

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { worktreeId, type RepositoryId, type WorktreeId } from "../contracts.ts";
 
 export const oid = z.string().regex(/^(?!0+$)(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
-const branch = z.string().min(1).refine(name =>
+export const branch = z.string().min(1).refine(name =>
   !/^-|^refs\/|[\x00-\x20\x7f~^:?*\\[]|\.{2}|@{|\/{2}|(^|\/)\.|\.lock(\/|$)|[./]$/.test(name));
 
 const repository = z.strictObject({
@@ -18,7 +18,7 @@ const repository = z.strictObject({
 });
 
 export function parseConfig(input: unknown, base: string) {
-  const config = z.strictObject({ repositories: z.array(repository).min(1) }).parse(input);
+  const config = z.strictObject({ repositories: z.array(repository) }).parse(input);
   return config.repositories.map(item => {
     const path = resolve(base, item.path);
     return { ...item, path, name: item.name ?? basename(path) };
@@ -77,6 +77,10 @@ export type Integration = {
 };
 
 export interface Inspection extends Registration {
+  // 追加前の版1の観測もそのまま読み出す。
+  subject?: string | null;
+  committedAt?: string;
+  base?: { target: string; targetHead: string | null; integration: Integration };
   adminDir: string | null;
   identity: string | null;
   target: string | null;

@@ -1,0 +1,131 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { join } from "node:path";
+import { z } from "zod";
+import type { BoardService } from "./service.ts";
+import { RequestError } from "./settings.ts";
+
+function assets() {
+  const root = join(import.meta.dirname, "../../dist");
+  const files = new Map([["/", { type: "text/html", body: readFileSync(join(root, "index.html")) }]]);
+  for (const name of readdirSync(join(root, "assets"))) {
+    if (!/^[\w.-]+\.(js|css)$/.test(name)) continue;
+    files.set("/assets/" + name, {
+      type: name.endsWith(".js") ? "text/javascript" : "text/css", body: readFileSync(join(root, "assets", name)),
+    });
+  }
+  return files;
+}
+
+async function body(request: IncomingMessage) {
+  if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? "")) {
+    throw new RequestError(415, "JSON を指定してください。");
+  }
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    bytes += chunk.length;
+    if (bytes > 16384) throw new RequestError(413, "入力が長すぎます。");
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  } catch {
+    throw new RequestError(400, "JSON を確認してください。");
+  }
+}
+
+function stream(service: BoardService, res: ServerResponse) {
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Connection": "keep-alive" });
+  const notify = () => {
+    const status = service.diagnostics();
+    res.write("id: " + status.sequence + "\ndata: " + JSON.stringify(status) + "\n\n");
+  };
+  // 再接続時も必ず現在の通番を返す。段階2では手動走査と登録変更を通知する。
+  service.changes.on("change", notify);
+  const ping = setInterval(() => res.write(": ping\n\n"), 15000);
+  res.on("close", () => {
+    clearInterval(ping);
+    service.changes.off("change", notify);
+  });
+  notify();
+}
+
+async function route(service: BoardService, request: IncomingMessage, response: ServerResponse) {
+  const { method, url } = request;
+  if (method === "GET") {
+    if (url === "/api/overview" || url === "/api/history") return service.list(url === "/api/history");
+    if (url === "/api/diagnostics") return service.diagnostics();
+    if (url === "/api/events") return stream(service, response);
+    const match = /^\/api\/worktrees\/([\w-]+)$/.exec(url!);
+    if (match) return service.detail(match[1]!);
+  }
+  if (method === "POST" || method === "PATCH") {
+    const input = await body(request);
+    const edit = /^\/api\/repositories\/([\w-]+)$/.exec(url!);
+    const check = /^\/api\/worktrees\/([\w-]+)\/recheck$/.exec(url!);
+    if (method === "POST" && url === "/api/rescan") await service.rescan(input);
+    else if (method === "POST" && url === "/api/repositories") await service.configure(null, input);
+    else if (method === "PATCH" && edit) await service.configure(edit[1]!, input);
+    else if (method === "POST" && check) {
+      z.strictObject({}).parse(input);
+      return service.recheck(check[1]!);
+    } else throw new RequestError(404, "操作が見つかりません。");
+    return service.diagnostics();
+  }
+  throw new RequestError(404, "操作が見つかりません。");
+}
+
+export async function serve(service: BoardService, port: number, files = assets()) {
+  const token = randomBytes(32).toString("base64url");
+  const server = createServer(async (request, response) => {
+    const { headers, method, url } = request;
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    const json = (status: number, value: unknown) => {
+      response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify(value));
+    };
+    try {
+      const origin = "http://127.0.0.1:" + request.socket.localPort;
+      if (headers.host !== origin.slice(7) || (headers.origin !== undefined && headers.origin !== origin) ||
+          (method !== "GET" && headers.origin !== origin)) {
+        throw new RequestError(403, "許可されていない接続です。");
+      }
+      const asset = files.get(url!);
+      if (asset && method === "GET") {
+        response.writeHead(200, { "Content-Type": asset.type + "; charset=utf-8" });
+        return response.end(asset.body);
+      }
+      if (!url?.startsWith("/api/")) throw new RequestError(404, "ページが見つかりません。");
+      if (headers.authorization !== "Bearer " + token) throw new RequestError(401, "起動時の URL を開き直してください。");
+      const result = await route(service, request, response);
+      if (!response.headersSent) json(200, result);
+    } catch (error) {
+      if (response.headersSent) return response.end();
+      if (error instanceof RequestError) json(error.status, { error: error.message });
+      else if (error instanceof z.ZodError) json(400, { error: "入力を確認してください。比較先にはローカルブランチ名を指定します。" });
+      else json(500, { error: "処理に失敗しました。設定と保存先を確認してください。" });
+    }
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error();
+  const origin = "http://127.0.0.1:" + address.port;
+  return {
+    origin, token,
+    async close() {
+      const stopped = new Promise<void>(resolve => server.close(() => resolve()));
+      server.closeAllConnections();
+      await stopped;
+      await service.idle()?.catch(() => {});
+    },
+  };
+}

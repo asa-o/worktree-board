@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { chromium, type Page } from "playwright-core";
+import { serve } from "../src/board/server.ts";
+import { boardService, type BoardService } from "../src/board/service.ts";
+import { settings } from "../src/board/settings.ts";
+import { createLab } from "../src/probe/lab.ts";
+import { keyword, samples } from "./board-fixture.ts";
+import { gitLab } from "./git-lab.ts";
+
+async function browser(t: TestContext, service: BoardService, zoom = 1) {
+  const lab = createLab();
+  const profile = join(lab.data, "browser");
+  mkdirSync(join(profile, "Default"), { recursive: true });
+  // 既存のユーザープロファイルには触れず、Chromium 自身のページ倍率を変更する。
+  writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({
+    partition: { default_zoom_level: { x: Math.log(zoom) / Math.log(1.2) } },
+  }));
+  const server = await serve(service, 0);
+  const context = await chromium.launchPersistentContext(profile, {
+    channel: process.env.BOARD_BROWSER ?? "chrome", headless: true, timeout: 12000,
+    viewport: { width: 1440, height: 980 }, timezoneId: "Asia/Tokyo", locale: "ja-JP",
+  }).catch(async error => { await server.close(); lab.close(); throw error; });
+  const errors: string[] = [];
+  t.after(async () => {
+    await context.close();
+    await server.close();
+    lab.close();
+    assert.deepEqual(errors, []);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", e => errors.push(e.message));
+  await page.goto(server.origin + "/#" + server.token);
+  await page.getByRole("searchbox").waitFor();
+  assert.equal(page.url(), server.origin + "/");
+  assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
+  return page;
+}
+
+async function checkWidths(page: Page) {
+  const failures = await page.evaluate(() => [...document.querySelectorAll(
+    "html, body, nav, main, .metrics, .row, .inspector, .feature, .grid, .controls, .copy, .settings, .branch, .comparison"
+  )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName));
+  assert.deepEqual(failures, []);
+}
+
+async function capture(page: Page, label: string) {
+  if (!process.env.BOARD_CAPTURE) return;
+  mkdirSync(".local", { recursive: true });
+  await page.screenshot({ path: ".local/" + label + ".png" });
+}
+
+test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード開閉、終了履歴を確認する", async t => {
+  const page = await browser(t, samples(t));
+  const search = page.getByRole("searchbox");
+  const rows = page.locator(".row");
+  const close = page.getByRole("button", { name: "詳細を閉じる" });
+  const detail = page.locator(".inspector");
+  await detail.getByText("判定根拠").waitFor();
+  assert.equal(await rows.count(), 100);
+  await checkWidths(page);
+  await capture(page, "wide");
+  await close.click();
+  await search.fill("detached HEAD");
+  await rows.first().click();
+  await detail.getByText("ローカルの枝・タグから到達不可").waitFor();
+  await close.click();
+  await search.clear();
+  await page.locator(".projects button").filter({ hasText: "音声メモ" }).click();
+  assert.equal(await rows.count(), 25);
+  await rows.first().focus();
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await rows.nth(1).evaluate(el => el.matches(":focus")));
+  await search.fill(keyword);
+  assert.equal(await rows.count(), 1);
+  await rows.first().click();
+  await detail.getByText("先端が未包含").waitFor();
+  assert.match(await detail.innerText(), /main/);
+  assert.match(await detail.innerText(), /未追跡\s*1項目/);
+  await checkWidths(page);
+  await search.fill("存在しない文字列");
+  await detail.getByText(/表示条件から外れています/).waitFor();
+  await search.fill(keyword);
+  await close.click();
+  await page.waitForSelector(".row:focus");
+  await page.reload();
+  await page.getByRole("searchbox").waitFor();
+  assert.equal(await search.inputValue(), keyword);
+  await close.click();
+
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await checkWidths(page);
+    if (width === 390) await capture(page, "narrow");
+    if (width === 1024) await capture(page, "tablet");
+    await rows.first().focus();
+    await page.keyboard.press("Enter");
+    const container = width < 1201 ? "dialog[open] .inspector" : "aside.inspector";
+    await page.locator(container).getByText("判定根拠").waitFor();
+    await checkWidths(page);
+    assert.equal(await page.locator("dialog[open]").count(), width < 1201 ? 1 : 0);
+    if (width === 390) await capture(page, "drawer");
+    await page.keyboard.press("Escape");
+    await detail.waitFor({ state: "hidden" });
+    await page.waitForSelector(".row:focus");
+    await rows.first().click();
+    await close.click();
+    await page.waitForSelector(".row:focus");
+  }
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.getByLabel("プロジェクト", { exact: true }).selectOption("");
+  await page.locator(".switch").getByText("履歴").click();
+  await search.fill("配色を見直す");
+  await rows.first().click();
+  await detail.getByText(/登録終了　/).waitFor();
+  await detail.getByText("祖先").waitFor();
+  await checkWidths(page);
+});
+
+test("履歴画面は登録終了前の記録と、現在の比較先での再照合を区別する", async t => {
+  const { main, linked, check, git, db, configs, run, commit } = gitLab(t);
+  commit(linked, "変更.txt", "表示範囲を記憶する");
+  await check();
+  git(main, "worktree", "remove", linked);
+  await check({}, { seconds: 1 });
+  await check({}, { seconds: 31 });
+  git(main, "merge", "--ff-only", "probe");
+  const config = settings();
+  config.save(configs({}, { path: join(main, "存在しない場所") }));
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  const page = await browser(t, service);
+  await page.getByText(/一部取得不可/).waitFor();
+  await page.locator(".switch").getByText("履歴").click();
+  await page.getByRole("searchbox").fill("表示範囲");
+  await page.locator(".row").click();
+  const detail = page.locator(".inspector");
+  await detail.getByText("現在の比較先と再照合").click();
+  await detail.getByText("再照合 ・ 比較先と同じ").waitFor();
+  await detail.getByText("先端が未包含").waitFor();
+  assert.match(await page.locator(".row").innerText(), /履歴外/);
+});
+
+test("U1 ブラウザの表示倍率200%で長い日本語と詳細を表示し、元の行へ戻る", async t => {
+  const page = await browser(t, samples(t), 2);
+  await page.getByRole("searchbox").fill(keyword);
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 980 });
+    assert.equal(await page.evaluate(() => innerWidth), width / 2);
+    await checkWidths(page);
+    await page.locator(".row").click();
+    await page.locator(".inspector").getByText("判定根拠").waitFor();
+    await checkWidths(page);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".row:focus");
+  }
+});
+
+test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、SSE 切断と再接続、監視停止", async t => {
+  const { main, linked, run, db, git, commit } = gitLab(t);
+  const service = boardService(db, settings(), run);
+  const page = await browser(t, service);
+  const close = page.getByRole("button", { name: "詳細を閉じる" });
+  const search = page.getByRole("searchbox");
+  const rows = page.locator(".row");
+  const detail = page.locator(".inspector");
+  await page.getByRole("button", { name: "プロジェクトを登録" }).click();
+  await page.getByLabel("信頼するローカルリポジトリの絶対パス").fill(main);
+  await page.getByLabel("表示名").fill("手帳");
+  await page.getByLabel(/既定の比較先/).fill("main");
+  await page.getByRole("button", { name: "登録して走査" }).click();
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 1);
+  await rows.first().click();
+  await detail.getByText("同じ先端", { exact: true }).waitFor();
+  git(main, "branch", "develop");
+  await detail.getByText("比較先を変更").click();
+  await detail.getByLabel("この作業場所の比較先").fill("develop");
+  await detail.getByText("保存して再取得").click();
+  await detail.getByText("保存しました。").waitFor();
+  await rows.getByText("develop").waitFor();
+  await search.fill("probe");
+  const id = await rows.first().getAttribute("id");
+  await page.getByLabel("変更の有無").selectOption({ label: "変更なし" });
+  writeFileSync(join(linked, "試験.txt"), "試験");
+  await page.locator(".actions").getByText("再取得", { exact: true }).click();
+  await detail.getByText(/表示条件から外れています/).waitFor();
+  assert.equal(await rows.count(), 0);
+  assert.equal(await page.locator(".metrics b").first().innerText(), "0");
+  await detail.getByText("変更あり 1件", { exact: true }).waitFor();
+  await search.focus();
+  await page.context().setOffline(true);
+  await page.getByText(/更新通知に再接続中/).waitFor();
+  commit(linked, "試験.txt", "駅を検索");
+  await service.rescan({});
+  await page.context().setOffline(false);
+  await rows.first().waitFor({ timeout: 12000 });
+  await detail.getByText("試験 駅を検索").waitFor();
+  assert.ok(await search.evaluate(el => el.matches(":focus")));
+  assert.equal(await page.locator(".row[aria-pressed=true]").getAttribute("id"), id);
+  assert.equal(await rows.count(), 1);
+  assert.equal(await page.locator(".metrics b").first().innerText(), "1");
+  await close.click();
+  await page.getByRole("button", { name: "プロジェクト設定" }).click();
+  await page.getByLabel("操作するプロジェクト").selectOption({ label: "手帳" });
+  await page.getByText("登録を解除…").click();
+  await page.getByText("登録を解除する").click();
+  await page.getByText("プロジェクトを登録しましょう").waitFor();
+  await page.locator(".switch").getByText("履歴").click();
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 1);
+  await rows.first().click();
+  await detail.getByText("試験 駅を検索").waitFor();
+});

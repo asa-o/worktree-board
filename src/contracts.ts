@@ -6,6 +6,10 @@ export type Source = z.infer<typeof source>;
 // 確実に判別できる形式を拒否する。秘密を含まないことの保証には使わない。
 const sensitive = /(?:-----BEGIN [\w ]*PRIVATE KEY-----|(?:api[_-]?key|password|token|secret)\s*[:=]|\bbearer\s+\S+|(?:sk-|github_pat_|gh[pousr]_)[\w-]{12,}|:\/\/[^/\s]+:[^/\s]+@)/i;
 
+export function safeSubject(text: string) {
+  return sensitive.test(text) ? null : text.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 500) || null;
+}
+
 // 製品の生のID・パス・コミットとは別の、ボード内で発行するID。
 function id<const T extends string>(prefix: T) {
   return z.templateLiteral([prefix, "_", z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/)])

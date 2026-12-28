@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import type { WorktreeId } from "../contracts.ts";
+import { safeSubject, type WorktreeId } from "../contracts.ts";
 import { comparator } from "./compare.ts";
 import {
   InspectionError, issueOf, type Discovery, type Inspection, type Issue, type Registration, type Repository,
@@ -56,9 +56,24 @@ function unstable(row: Inspection, original: Registration, current: Registration
   refs: Map<string, string>) {
   if (row.issues.includes("unstable") || JSON.stringify(original) !== JSON.stringify(current)) return true;
   if (row.branch && !row.prunable && row.head !== (refs.get("refs/heads/" + row.branch) ?? null)) return true;
+  if (row.base && row.base.targetHead !== (refs.get("refs/heads/" + row.base.target) ?? null)) return true;
   if (!row.target) return false;
   return row.targetHead !== (refs.get("refs/heads/" + row.target) ?? null) ||
     row.originHead !== (refs.get("refs/remotes/origin/" + row.target) ?? null);
+}
+
+async function describeHead(git: Git, row: Inspection, head: string) {
+  try {
+    const text = await read(git, row.path, "show", "-s", "--no-show-signature", "--no-notes",
+      "--no-decorate", "--format=%cI%x00%s", head, "--");
+    const [date, subject] = text.split("\0");
+    if (!date || !Number.isFinite(Date.parse(date)) || subject === undefined) throw new InspectionError("invalid_output");
+    row.committedAt = new Date(date).toISOString();
+    row.subject = safeSubject(subject);
+  } catch (error) {
+    // 件名の取得失敗は包含判定を無効にしない。
+    row.issues.push(issueOf(error));
+  }
 }
 
 async function inspectTree(git: Git, config: Repository, common: string, entry: Registration,
@@ -101,12 +116,25 @@ async function inspectTree(git: Git, config: Repository, common: string, entry: 
       row.issues.push(issueOf(error));
     }
 
+    if (row.head) await describeHead(git, row, row.head);
     if (!row.head) {
       row.integration = { state: "pending", reason: "unborn" };
     } else if (row.targetHead) {
       row.integration = await compare(row.head, row.targetHead);
     } else if (row.target) {
       pending(row, "missing_ref");
+    }
+    if (row.head && config.target && config.target !== row.target) {
+      const target = config.target;
+      const targetHead = refs.get("refs/heads/" + target) ?? null;
+      try {
+        if (!targetHead) throw new InspectionError("missing_ref");
+        row.base = { target, targetHead, integration: await compare(row.head, targetHead) };
+      } catch (error) {
+        const reason = issueOf(error);
+        row.issues.push(reason);
+        row.base = { target, targetHead, integration: { state: "pending", reason } };
+      }
     }
     if (row.head && row.detached) {
       row.reachable = Boolean((await read(git, row.path, "for-each-ref", "--count=1", "--format=%(objectname)",
@@ -174,6 +202,7 @@ export async function discover(config: Repository, git: Git, lookup: Lookup, see
         for (const row of affected) {
           row.changes = null;
           row.reachable = null;
+          delete row.base;
           pending(row, "unstable");
         }
       }

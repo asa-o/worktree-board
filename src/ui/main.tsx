@@ -1,0 +1,248 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Activity, CheckCircle2, Clock3, GitBranch, GitMerge, History, LayoutGrid, ListFilter,
+  Monitor, Plus, RefreshCw, Search, Settings2, TriangleAlert, X,
+} from "lucide-react";
+import type { Board, BoardRow, Project } from "../board/model.ts";
+import { reasons } from "../git/labels.ts";
+import { useBoard } from "./api.ts";
+import { Inspector, InspectorHead, ProjectMark, Result } from "./Detail.tsx";
+import { Modal, Settings } from "./Settings.tsx";
+import {
+  attention, branchName, categories, changed, changes, changeText, clock, initial, loadFilters, orders,
+  select, stamp, subject, type Filters,
+} from "./view.ts";
+import "./style.css";
+
+type Filter = (patch: Partial<Filters>) => void;
+type View = ReturnType<typeof select>;
+const icons = [LayoutGrid, TriangleAlert, Activity, GitMerge, CheckCircle2];
+const wideScreen = matchMedia("(min-width: 1201px)");
+function watchWidth(render: () => void) {
+  wideScreen.addEventListener("change", render);
+  return () => wideScreen.removeEventListener("change", render);
+}
+
+function Navigation({ board, view, filter, filters, settings }: {
+  board: Board; view: View; filter: Filter; filters: Filters; settings: () => void;
+}) {
+  const projects = board.projects.filter(p => p.monitoring || filters.history || p.id === filters.project);
+  return <nav aria-label="ボード">
+    <div className="brand"><GitBranch />Worktree Board</div>
+    <div className="switch">
+      <button aria-pressed={!filters.history} onClick={() => filter({ history: false, category: "すべて" })}><GitBranch />ワークツリー</button>
+      <button aria-pressed={filters.history} onClick={() => filter({ history: true, category: "すべて" })}><History />履歴</button>
+    </div>
+    <div className="projects">
+      <h2>プロジェクト</h2>
+      <button aria-pressed={!filters.project} onClick={() => filter({ project: "" })}><LayoutGrid />すべて<b>{view.all}</b></button>
+      {projects.map(p => <button key={p.id} onClick={() => filter({ project: p.id })} aria-pressed={filters.project === p.id}
+        title={p.name + "　" + p.path}><ProjectMark project={p} /><span>{p.name}{!p.monitoring && "（停止）"}</span>
+        <b>{view.projectCounts.get(p.id) ?? 0}</b></button>)}
+    </div>
+    <select className="mobile" aria-label="プロジェクト" value={filters.project} onChange={e => filter({ project: e.target.value })}>
+      <option value="">全プロジェクト（{view.all}）</option>
+      {projects.map(p => <option key={p.id} value={p.id}>{p.name}（{view.projectCounts.get(p.id) ?? 0}）</option>)}
+    </select>
+    <button className="settings-button" onClick={settings} aria-label="プロジェクト設定"><Settings2 /><span>プロジェクト設定</span></button>
+    <div className="connections">
+      <h2>連携状態</h2>
+      <p>Claude Code<span>未設定</span></p>
+      <p>Codex<span>未設定</span></p>
+      <p><Monitor />ローカル環境</p>
+    </div>
+  </nav>;
+}
+
+function Metrics({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
+  return <div className="metrics" role="group" aria-label="分類">
+    {categories.map((category, i) => {
+      const Icon = icons[i]!;
+      return <button key={category} aria-pressed={category === filters.category} onClick={() => filter({ category })}>
+        <span>{category}<b>{view.counts[i]}</b></span>
+        <span className={"tile color" + i}><Icon /></span>
+      </button>;
+    })}
+  </div>;
+}
+
+function Controls({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
+  return <div className="controls">
+    <div className="search">
+      <Search /><input type="search" id="search" aria-label="検索" placeholder="件名、ブランチ、パス、IDを検索" value={filters.query}
+        onChange={e => filter({ query: e.target.value })} />
+    </div>
+    <select value={filters.change} aria-label="変更の有無" onChange={e => filter({ change: e.target.value as Filters["change"] })}>
+      {changes.map(value => <option key={value}>{value}</option>)}
+    </select>
+    <select value={filters.target} aria-label="比較先" onChange={e => filter({ target: e.target.value })}>
+      <option value="">すべての比較先</option>
+      {view.targets.map(target => <option key={target}>{target}</option>)}
+    </select>
+    <select value={filters.order} aria-label="並び順" onChange={e => filter({ order: e.target.value as Filters["order"] })}>
+      {orders.map(value => <option key={value}>{value}</option>)}
+    </select>
+  </div>;
+}
+
+function Row({ row, project, selected, choose }: {
+  row: BoardRow; project: Project; selected: boolean; choose: (id: string) => void;
+}) {
+  const { snapshot: s, archived, id } = row;
+  const reason = attention(s);
+  const at = row.endedAt ?? s.observedAt;
+  function move(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const current = event.currentTarget;
+    const next = event.key === "ArrowUp" ? current.previousElementSibling : current.nextElementSibling;
+    if (next instanceof HTMLButtonElement) next.focus();
+  }
+  return <button id={id} className="grid row" aria-pressed={selected} onClick={event => {
+    choose(id);
+    if (event.detail === 0 && wideScreen.matches) {
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".inspector-head button")?.focus());
+    }
+  }} onKeyDown={move}>
+    <span className="feature">
+      <small className="mobile">先端の件名</small>
+      <strong>{subject(s)}</strong>
+      <span className="branch"><ProjectMark project={project} />
+        <span>{project.name}{s.main && "（メイン）"}<span className="slash"> / </span><code>{branchName(s)}</code></span>
+      </span>
+      {reason && <small className="warning"><TriangleAlert />{reason}</small>}
+    </span>
+    <span className="activity">
+      <span>{archived ? archived === "ended" ? "登録終了" : "監視停止" : "未接続"}</span>
+      <small>{archived ? "最終記録" : "段階未報告"}</small>
+    </span>
+    <span className="comparison">
+      <Result value={s} /><small>→ <code>{s.target ?? "未設定"}</code></small>
+    </span>
+    <span className="change">
+      <span className={changed(s) === 0 ? "" : "warning"}>{changeText(s)}</span>
+      <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
+    </span>
+    <time dateTime={at} title={stamp(at)}>{clock(at)}</time>
+  </button>;
+}
+
+function Empty({ board, filters, reset, settings }: {
+  board: Board; filters: Filters; reset: () => void; settings: () => void;
+}) {
+  if (board.scanning && !board.rows.length) return <div className="empty">Git を走査しています…</div>;
+  if (!filters.history && !board.projects.some(p => p.monitoring)) return <div className="empty">
+    <GitBranch /><h2>プロジェクトを登録しましょう</h2>
+    <p>ローカルの Git リポジトリを指定すると、追加のワークツリーを一覧で確認できます。</p>
+    <button className="primary" onClick={settings}><Plus />プロジェクトを登録</button>
+  </div>;
+  if (!board.rows.length && filters.history) return <div className="empty"><History /><h2>履歴はまだありません</h2>
+    <p>登録が終了した作業場所と監視を停止したプロジェクトが表示されます。</p></div>;
+  if (!filters.main && board.rows.length && board.rows.every(r => r.snapshot.main)) return <div className="empty">
+    <GitBranch /><h2>追加の作業場所はありません</h2><p>「メインも表示」を選ぶと管理元も確認できます。</p></div>;
+  return <div className="empty">
+    <ListFilter /><h2>条件に一致する作業場所はありません</h2>
+    {["稼働中", "取り込み待ち"].includes(filters.category) && <p>エージェント連携は未設定です。Git の情報だけではこの分類に入りません。</p>}
+    <button className="secondary" onClick={reset}><X />絞り込みを解除</button>
+  </div>;
+}
+
+function App() {
+  const [filters, setFilters] = useState(loadFilters);
+  const [selected, choose] = useState<string | null>(null);
+  const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
+  const [settings, showSettings] = useState(false);
+  const [message, setMessage] = useState("");
+  const first = useRef(true);
+  const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, selected);
+  const view = board && select(board, filters);
+  const firstRow = view?.rows[0]?.id;
+  const filter: Filter = patch => setFilters(previous => ({ ...previous, ...patch }));
+  useEffect(() => {
+    try { localStorage.setItem("board.filters", JSON.stringify(filters)); } catch { /* 保存は任意。 */ }
+  }, [filters]);
+  useEffect(() => {
+    if (!first.current || !board || (board.scanning && !firstRow)) return;
+    first.current = false;
+    if (firstRow && wide && !selected) choose(firstRow);
+  }, [board, firstRow, wide, selected]);
+  useEffect(() => {
+    if (board && filters.project && !board.projects.some(p => p.id === filters.project)) filter({ project: "" });
+  }, [board, filters.project]);
+
+  function close() {
+    choose(null);
+    requestAnimationFrame(() => (document.getElementById(selected ?? "") ?? document.getElementById("search"))?.focus());
+  }
+  async function rescan() {
+    setMessage("");
+    try { await save("rescan", {}); }
+    catch (e) { setMessage((e as Error).message); }
+  }
+  const open = () => showSettings(true);
+  if (!board || !view) return <main className="empty" role="status">{error || "読み込み中…"}
+    {error && <button className="secondary" onClick={refresh}>再試行</button>}</main>;
+
+  const projects = board.projects.filter(p => p.monitoring);
+  const current = board.projects.find(p => p.id === filters.project);
+  const project = detail && view.projects.get(detail.row.projectId);
+  const conditions = [
+    filters.history ? "履歴" : "ワークツリー", current?.name, !filters.main && "追加のみ", filters.query,
+    filters.category !== "すべて" && filters.category, filters.change !== changes[0] && filters.change, filters.target,
+  ].filter(Boolean).join("・");
+  const inspector = selected && <>
+    <InspectorHead project={project} close={close} />
+    {detailError ? <p className="warning">{detailError}</p> : detail && project ?
+      <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+        outside={view.rows.some(row => row.id === selected) ? "" : conditions} /> : <p>詳細を読み込み中…</p>}
+  </>;
+  const issues = projects.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
+  const warning = error || message || (board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
+    board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
+  return <div className="layout" onKeyDown={event => {
+    if (event.key === "Escape" && wide && selected && !settings && event.target !== document.getElementById("search")) close();
+  }}>
+    <Navigation board={board} view={view} filters={filters} filter={filter} settings={open} />
+    <main>
+      <div className="head">
+        <div>
+          <h1>{filters.history ? "履歴" : "ワークツリー"}<span className="tag">Git のみ</span></h1>
+          <p>{current?.name ?? (filters.history ? "全プロジェクト" : "全" + projects.length + "プロジェクト")}<span className="slash"> / </span>
+            {filters.history ? "保存した記録" : filters.main ? "メインと追加の作業場所" : "追加の作業場所"}</p>
+        </div>
+        <div className="actions">
+          <small role="status" title={board.observedAt ? stamp(board.observedAt) : ""}><Clock3 />
+            {board.scanning ? "Git を走査中…" : board.observedAt ? "最終走査 " + clock(board.observedAt) : "未走査"}</small>
+          <button className="primary" disabled={board.scanning || !projects.length} onClick={rescan}>
+            <RefreshCw className={board.scanning ? "spin" : ""} />再取得</button>
+        </div>
+      </div>
+      {warning && <p className="notice warning" role="status">{warning}</p>}
+      <Metrics filters={filters} view={view} filter={filter} />
+      <div className={selected ? "content selected" : "content"}>
+        <div className="panel list">
+          <Controls filters={filters} view={view} filter={filter} />
+          <div className="list-info">
+            <span role="status">{view.rows.length}件を表示　/　全 {view.counts[0]}件</span>
+            <label><input type="checkbox" checked={filters.main} onChange={e => filter({ main: e.target.checked })} />メインも表示</label>
+          </div>
+          <div className="grid labels">
+            <span>先端の件名 / ブランチ</span><span>{filters.history ? "作業場所" : "稼働 / 段階"}</span>
+            <span>取り込み</span><span>未コミット</span><span>{filters.history ? "記録" : "観測"}</span>
+          </div>
+          <div className="rows" aria-label="作業場所の一覧">
+            {view.rows.map(row => <Row key={row.id} row={row} project={view.projects.get(row.projectId)!} selected={row.id === selected} choose={choose} />)}
+          </div>
+          {!view.rows.length && <Empty board={board} filters={filters} settings={open}
+            reset={() => filter({ ...initial, history: filters.history, main: filters.main })} />}
+        </div>
+        {selected && (wide ? <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">{inspector}</aside> :
+          <Modal drawer close={close} label="作業場所の詳細"><div className="inspector">{inspector}</div></Modal>)}
+      </div>
+    </main>
+    {settings && <Settings projects={board.projects} busy={board.scanning} close={() => showSettings(false)} save={save} />}
+  </div>;
+}
+
+createRoot(document.getElementById("root")!).render(<App />);
