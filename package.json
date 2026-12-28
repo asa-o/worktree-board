@@ -8,6 +8,7 @@
     "test": "node --test \"test/*.test.ts\"",
     "check": "npm run typecheck && npm test",
     "probe": "node src/probe/run.ts",
+    "scan": "node --disable-warning=ExperimentalWarning src/git/cli.ts",
     "report": "node src/probe/report.ts"
   },
   "dependencies": {
