@@ -1,0 +1,1902 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Worktree Board ｜ 画面案</title>
+    <style>
+      :root {
+        --ink: #172b35;
+        --text: #344752;
+        --muted: #5a6d77;
+        --soft: #eef2f4;
+        --line: #dfe6e9;
+        --teal: #066e62;
+        --mint: #e4f5ef;
+        --nav: #102b31;
+        --paper: #f4f7f8;
+        --orange: #a75a12;
+        --blue: #285fa8;
+        --purple: #7650ad;
+        --font: 'Segoe UI', 'Yu Gothic UI', Meiryo, sans-serif;
+        --mono: Consolas, 'Yu Gothic UI', monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p,
+      ol,
+      ul,
+      dl,
+      dd {
+        margin: 0;
+      }
+      body {
+        background: var(--paper);
+        color: var(--ink);
+        font: 14px/1.5 var(--font);
+        font-variant-numeric: tabular-nums;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        background: none;
+        padding: 0;
+        border: none;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #0a9982;
+        outline-offset: 2px;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        text-align: left;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      svg {
+        height: 18px;
+        width: 18px;
+        display: inline-block;
+        vertical-align: middle;
+        flex: none;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .weak {
+        color: var(--muted);
+      }
+      code {
+        font: 13px/1.5 var(--mono);
+        overflow-wrap: anywhere;
+      }
+      #layout {
+        display: grid;
+        grid-template-columns: 211px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+      nav {
+        background: var(--nav);
+        color: #d2e2e3;
+        padding: 26px 13px 21px;
+        display: flex;
+        flex-direction: column;
+        gap: 29px;
+        min-height: 100%;
+        min-width: 0;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        color: #fff;
+        font-weight: 650;
+        font-size: 17px;
+        letter-spacing: -0.35px;
+        gap: 10px;
+        padding-left: 7px;
+        line-height: 1.15;
+      }
+      .brand svg {
+        width: 32px;
+        height: 32px;
+      }
+      nav h2 {
+        margin: 0 11px 10px;
+        font-size: 11.5px;
+        color: #acc4c8;
+        letter-spacing: 0.05em;
+        font-weight: 600;
+      }
+      nav button {
+        padding: 11px;
+        width: 100%;
+        font-weight: 500;
+        gap: 11px;
+        border-radius: 7px;
+        margin: 1px 0;
+        font-size: 13px;
+      }
+      nav button:hover {
+        background: #ffffff0b;
+      }
+      nav button[aria-pressed='true'] {
+        background: #25464c;
+        color: #fff;
+        font-weight: 600;
+      }
+      nav button[aria-pressed='true'] svg {
+        color: #84e0cb;
+      }
+      nav button b {
+        margin-left: auto;
+        font-size: 12px;
+        font-weight: 500;
+        color: #c1d7da;
+      }
+      .project-symbol {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: 650;
+        line-height: 1;
+      }
+      .p0 {
+        color: #185f57;
+        background: #a4e7d3;
+      }
+      .p1 {
+        background: #f7d9b6;
+        color: #89491a;
+      }
+      .p2 {
+        background: #c2d3fc;
+        color: #274787;
+      }
+      .p3 {
+        background: #decef6;
+        color: #5e4080;
+      }
+      .connection {
+        margin-top: auto;
+        padding: 14px 0 0;
+        border-top: 1px solid #ffffff24;
+      }
+      .connection p {
+        display: flex;
+        align-items: center;
+        margin: 12px 11px;
+        gap: 8px;
+        font-size: 13px;
+      }
+      .connection .dot {
+        margin-left: auto;
+      }
+      .connection small {
+        font-size: 11px;
+        color: #a4d8cc;
+      }
+      .local {
+        color: #afc5cb;
+        margin: 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #52c5a1;
+        flex: none;
+      }
+      main {
+        min-width: 0;
+        max-width: 1780px;
+        width: 100%;
+        margin-inline: auto;
+        padding: 25px clamp(16px, 2.1vw, 38px) 24px;
+      }
+      .head,
+      .right,
+      .controls,
+      .titleline,
+      .pane-head,
+      .spread,
+      .chip,
+      .pair,
+      .agent,
+      .switcher,
+      .muted-line,
+      .state,
+      .person {
+        display: flex;
+        align-items: center;
+      }
+      .head,
+      .spread,
+      .pane-head,
+      .controls {
+        justify-content: space-between;
+      }
+      .head {
+        gap: 16px;
+        margin-bottom: 21px;
+        flex-wrap: wrap;
+      }
+      .titleline {
+        gap: 13px;
+      }
+      h1 {
+        font-size: 26px;
+        font-weight: 680;
+        letter-spacing: -0.02em;
+      }
+      .subtitle {
+        color: var(--muted);
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 3px;
+      }
+      .tag {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: #496575;
+        border: 1px solid #cddbe1;
+        background: #eaf0f3;
+        padding: 3px 8px;
+        border-radius: 5px;
+      }
+      .right {
+        gap: 13px;
+        flex-wrap: wrap;
+      }
+      #clock {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      #clock svg {
+        width: 15px;
+        height: 15px;
+      }
+      .action {
+        justify-content: center;
+        background: #096f63;
+        color: white;
+        border: 1px solid #08665b;
+        box-shadow: 0 1px 2px #1d544820;
+        padding: 9px 15px;
+        border-radius: 8px;
+        font-weight: 600;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .action:hover {
+        background: #075d53;
+      }
+      .action svg {
+        width: 16px;
+      }
+      .iconbtn {
+        width: 32px;
+        height: 32px;
+        border-radius: 6px;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        color: var(--muted);
+      }
+      .iconbtn:hover {
+        background: #eaf1f2;
+      }
+      #menu,
+      #navclose {
+        display: none;
+      }
+      #metrics {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 20px;
+      }
+      .metric,
+      .box {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        box-shadow: 0 1px 2px #102b3105;
+      }
+      .metric {
+        display: flex;
+        justify-content: space-between;
+        padding: 16px 18px;
+        gap: 5px;
+        position: relative;
+      }
+      .metric:hover {
+        border-color: #96b8b6;
+      }
+      .metric[aria-pressed='true'] {
+        border-color: #127b6e;
+        box-shadow: 0 0 0 1px #127b6e inset;
+        background: #f5fcfa;
+      }
+      .metric[aria-pressed='true'] .metric-title {
+        color: var(--teal);
+      }
+      .metric-title {
+        display: block;
+        font-size: 13px;
+        font-weight: 550;
+        color: var(--text);
+        white-space: nowrap;
+      }
+      .quantity {
+        display: block;
+        font-size: 29px;
+        font-weight: 620;
+        line-height: 1.17;
+        letter-spacing: -0.5px;
+        margin-top: 4px;
+      }
+      .metric-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+      }
+      .metric-icon svg {
+        width: 20px;
+        height: 20px;
+      }
+      .green {
+        background: #def4ec;
+        color: #0c6a59;
+      }
+      .gold {
+        background: #fff0da;
+        color: #96570d;
+      }
+      .lilac {
+        background: #f0eafa;
+        color: #694397;
+      }
+      .blue {
+        background: #e6efff;
+        color: #2658a1;
+      }
+      .slate {
+        background: #ecf0f4;
+        color: #475e71;
+      }
+      .red {
+        background: #fde8e3;
+        color: #a83c32;
+      }
+      #body-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(310px, 29%);
+        gap: 17px;
+        align-items: start;
+      }
+      #body-grid.closed {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .box {
+        min-width: 0;
+        overflow: hidden;
+      }
+      .controls {
+        padding: 16px;
+        gap: 12px;
+      }
+      .search {
+        flex: 1;
+        min-width: 100px;
+        position: relative;
+        max-width: 415px;
+      }
+      .search svg {
+        position: absolute;
+        top: 11px;
+        left: 12px;
+        color: #627883;
+        width: 16px;
+        height: 16px;
+      }
+      input,
+      select {
+        border: 1px solid #d6e0e4;
+        border-radius: 7px;
+        height: 38px;
+        background: white;
+        min-width: 0;
+        font-size: 13px;
+      }
+      input {
+        width: 100%;
+        padding: 0 12px 0 37px;
+      }
+      input::placeholder {
+        color: #657782;
+      }
+      select {
+        padding: 0 9px;
+      }
+      .fields {
+        display: flex;
+        gap: 8px;
+      }
+      .gridrow {
+        display: grid;
+        grid-template-columns: minmax(176px, 1fr) 95px 111px 128px 56px;
+        gap: 8px;
+        align-items: center;
+        padding-inline: 18px;
+        min-width: 0;
+        width: 100%;
+      }
+      .labels {
+        padding-block: 10px;
+        color: #586e78;
+        background: #f7f9fa;
+        border-block: 1px solid #e6ecee;
+        font-size: 12px;
+        font-weight: 550;
+      }
+      .labels span:last-child,
+      .age {
+        text-align: right;
+      }
+      .row {
+        min-height: 80px;
+        padding-block: 12px;
+        border-bottom: 1px solid #e9eef0;
+        border-radius: 0;
+        transition: background 0.12s;
+      }
+      .row:hover {
+        background: #f7fafa;
+      }
+      .row.chosen {
+        background: #eaf7f3;
+        box-shadow: inset 3px 0 0 #05816c;
+      }
+      .row .name {
+        display: block;
+        font-weight: 600;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+        font-size: 14px;
+      }
+      .feature,
+      .branch {
+        min-width: 0;
+        display: block;
+      }
+      .branch {
+        color: var(--muted);
+        font: 12.5px/1.4 var(--mono);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .muted-line {
+        color: var(--muted);
+        margin-top: 6px;
+        gap: 6px;
+        font-size: 12px;
+      }
+      .muted-line .project-symbol {
+        height: 16px;
+        width: 16px;
+        font-size: 10.5px;
+      }
+      .person,
+      .agent {
+        gap: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+      }
+      .agentlogo {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 21px;
+        height: 21px;
+        border-radius: 6px;
+      }
+      .agentlogo svg {
+        width: 16px;
+        height: 16px;
+      }
+      .claude {
+        background: #fbe8dc;
+        color: #bb531f;
+      }
+      .codex {
+        background: #dfeaff;
+        color: #205cc0;
+      }
+      .none {
+        background: #edf0f2;
+        color: var(--muted);
+      }
+      .activity {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 4px;
+        padding-left: 2px;
+      }
+      .activity .dot {
+        height: 6px;
+        width: 6px;
+        background: #95a4ae;
+      }
+      .activity .live {
+        background: #11956f;
+      }
+      .activity .wait {
+        background: #cf7714;
+      }
+      .chip {
+        gap: 6px;
+        display: inline-flex;
+        padding: 4px 8px;
+        font-weight: 550;
+        font-size: 12px;
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+      .chip svg {
+        height: 14px;
+        width: 14px;
+      }
+      .state {
+        font-size: 12.5px;
+        gap: 6px;
+        font-weight: 550;
+      }
+      .state svg {
+        height: 15px;
+        width: 15px;
+      }
+      .ok {
+        color: #11785c;
+      }
+      .warn {
+        color: #a65811;
+      }
+      .neutral {
+        color: #4d6370;
+      }
+      .conflict {
+        color: #ad4339;
+      }
+      .substate {
+        display: block;
+        margin-top: 3px;
+        font-size: 11.5px;
+      }
+      .age {
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      .table-foot {
+        font-size: 12px;
+        color: var(--muted);
+        gap: 12px;
+        padding: 12px 18px;
+        flex-wrap: wrap;
+      }
+      .empty {
+        text-align: center;
+        padding: 60px 16px;
+      }
+      .empty button {
+        display: inline-flex;
+        color: var(--teal);
+        text-decoration: underline;
+        margin-top: 15px;
+      }
+      #inspector {
+        padding: 17px 19px 20px;
+        position: sticky;
+        top: 14px;
+      }
+      .pane-head {
+        margin-bottom: 11px;
+        gap: 6px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .pair {
+        gap: 7px;
+      }
+      h2 {
+        font-size: 19px;
+        line-height: 1.45;
+        font-weight: 650;
+        overflow-wrap: anywhere;
+      }
+      h3 {
+        font-size: 13.5px;
+        font-weight: 620;
+        line-height: 1.45;
+      }
+      #inspector .status {
+        margin: 10px 0 17px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .next {
+        padding: 14px;
+        background: #e8f5f1;
+        color: #154e44;
+        border-radius: 9px;
+      }
+      .next h3 {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 640;
+        font-size: 13px;
+        color: var(--teal);
+      }
+      .next svg {
+        height: 16px;
+        width: 16px;
+      }
+      .next p,
+      .check-note {
+        margin-top: 6px;
+        font-size: 13px;
+        line-height: 1.65;
+        overflow-wrap: anywhere;
+      }
+      .section {
+        margin-top: 18px;
+      }
+      .section + .section {
+        border-top: 1px solid #e4eaec;
+        padding-top: 16px;
+      }
+      dl {
+        margin-top: 10px;
+        font-size: 13px;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 8px 14px;
+      }
+      dt {
+        color: var(--muted);
+        font-size: 12px;
+        padding-top: 1px;
+      }
+      dd {
+        font-weight: 500;
+        overflow-wrap: anywhere;
+      }
+      dd code {
+        font-size: 12.5px;
+      }
+      .check-note {
+        color: var(--text);
+      }
+      .detail-state {
+        font-size: 12px;
+        font-weight: 580;
+      }
+      .tl {
+        list-style: none;
+        margin-top: 13px;
+        padding: 0;
+      }
+      .tl li {
+        display: grid;
+        grid-template-columns: 20px 1fr;
+        gap: 9px;
+        position: relative;
+        align-items: start;
+        padding-bottom: 14px;
+      }
+      .tl li:last-child {
+        padding: 0;
+      }
+      .tl li:not(:last-child):before {
+        content: '';
+        position: absolute;
+        top: 20px;
+        bottom: -1px;
+        left: 9px;
+        width: 1px;
+        background: #d2dedf;
+      }
+      .tl .small {
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .tl .small b {
+        color: #4f626e;
+        font-weight: 600;
+      }
+      .tl p {
+        font-size: 12.8px;
+        color: var(--text);
+        line-height: 1.45;
+        margin-top: 3px;
+      }
+      #demo:not([hidden]) {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        color: #13584c;
+        background: #dff2ec;
+        font-size: 13px;
+        border-radius: 8px;
+        padding: 12px 16px;
+        margin: 0 0 16px;
+        flex-wrap: wrap;
+      }
+      #demo button {
+        font-size: 13px;
+        font-weight: 620;
+        color: var(--teal);
+        text-decoration: underline;
+        padding: 3px 4px;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      #overlay {
+        display: none;
+      }
+      @media (max-width: 1420px) {
+        #layout {
+          grid-template-columns: 189px minmax(0, 1fr);
+        }
+        nav {
+          padding-inline: 10px;
+        }
+        nav button {
+          gap: 8px;
+          font-size: 12.5px;
+          padding-inline: 8px;
+        }
+        .brand {
+          font-size: 16px;
+          gap: 7px;
+          padding-left: 4px;
+        }
+        main {
+          padding-inline: 19px;
+        }
+        .gridrow {
+          grid-template-columns: minmax(155px, 1fr) 84px 98px 113px 52px;
+          padding-inline: 13px;
+          gap: 6px;
+        }
+        #body-grid {
+          gap: 13px;
+          grid-template-columns: minmax(0, 1fr) minmax(298px, 29%);
+        }
+        #inspector {
+          padding-inline: 16px;
+        }
+        .metric {
+          padding: 14px 15px;
+        }
+        .fields {
+          gap: 6px;
+        }
+        .row .name {
+          font-size: 13.5px;
+        }
+        .controls {
+          padding: 13px;
+        }
+      }
+      @media (max-width: 1200px) {
+        #body-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #inspector {
+          position: fixed;
+          top: 0;
+          right: 0;
+          bottom: 0;
+          left: auto;
+          overflow: auto;
+          z-index: 4;
+          width: min(420px, 95vw);
+          padding: 19px 23px 30px;
+          border-radius: 0;
+        }
+        #overlay.show {
+          display: block;
+          position: fixed;
+          inset: 0;
+          background: #0d242f66;
+          z-index: 3;
+        }
+        .metric {
+          padding: 12px;
+        }
+        .metric-icon {
+          width: 29px;
+          height: 29px;
+        }
+        .metric-icon svg {
+          height: 17px;
+        }
+        #metrics {
+          gap: 8px;
+        }
+        .quantity {
+          font-size: 25px;
+        }
+      }
+      @media (max-width: 930px) {
+        #layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        nav {
+          display: none;
+        }
+        nav.open {
+          display: flex;
+          position: fixed;
+          top: 0;
+          left: 0;
+          bottom: 0;
+          z-index: 5;
+          width: 238px;
+          overflow: auto;
+          min-height: 0;
+        }
+        #menu,
+        #navclose {
+          display: inline-flex;
+        }
+        #navclose {
+          margin-left: auto;
+          color: #d2e2e3;
+        }
+        main {
+          padding: 18px 14px;
+        }
+        h1 {
+          font-size: 23px;
+        }
+        #clock {
+          display: none;
+        }
+        .subtitle {
+          margin-left: 43px;
+        }
+        .titleline {
+          gap: 9px;
+        }
+      }
+      @media (max-width: 745px) {
+        .gridrow {
+          grid-template-columns: minmax(0, 1fr) auto auto;
+          gap: 9px 12px;
+          padding: 14px;
+        }
+        .row .feature {
+          grid-column: 1/3;
+          grid-row: 1;
+        }
+        .row .age {
+          grid-column: 3;
+          grid-row: 1;
+          align-self: start;
+        }
+        .row .state {
+          justify-content: flex-end;
+        }
+        .labels {
+          display: none;
+        }
+        .controls {
+          flex-wrap: wrap;
+          gap: 10px;
+          border-bottom: 1px solid var(--line);
+        }
+        .fields,
+        .search {
+          flex: 1 1 100%;
+          max-width: none;
+        }
+        .fields select {
+          flex: 1;
+        }
+        .metric-icon {
+          display: none;
+        }
+        .metric {
+          padding: 10px;
+          justify-content: center;
+          text-align: center;
+        }
+        .quantity {
+          font-size: 22px;
+        }
+        .metric-title {
+          font-size: 12px;
+        }
+        .tag {
+          font-size: 10.5px;
+        }
+        .action {
+          padding: 8px 10px;
+        }
+        .head {
+          gap: 12px;
+        }
+        .table-foot {
+          padding: 12px;
+        }
+      }
+      @media (max-width: 540px) {
+        main {
+          padding: 14px 10px;
+        }
+        h1 {
+          font-size: 21px;
+        }
+        .subtitle {
+          display: none;
+        }
+        .head {
+          margin-bottom: 13px;
+        }
+        .right {
+          width: 100%;
+          justify-content: space-between;
+          gap: 4px;
+          padding: 0 2px;
+        }
+        #clock {
+          display: flex;
+          font-size: 11.5px;
+        }
+        #metrics {
+          gap: 4px;
+          margin-bottom: 12px;
+          grid-template-columns: 0.86fr 1fr 1fr 1.35fr 1fr;
+        }
+        .metric {
+          padding: 9px 1px;
+          border-radius: 8px;
+        }
+        .metric-title {
+          font-size: 11px;
+        }
+        .quantity {
+          font-size: 20px;
+        }
+        .gridrow {
+          padding: 14px 11px;
+          gap: 10px;
+        }
+        .row .state,
+        .row .chip {
+          font-size: 11.5px;
+        }
+        .agentlogo {
+          width: 18px;
+          height: 18px;
+        }
+        #inspector {
+          width: 100%;
+          padding: 16px 19px;
+        }
+        select,
+        input,
+        .action {
+          height: 42px;
+        }
+        .iconbtn {
+          width: 40px;
+          height: 40px;
+        }
+        .row .substate {
+          text-align: right;
+        }
+      }
+      @media (max-width: 360px) {
+        .gridrow {
+          column-gap: 5px;
+        }
+        .chip {
+          padding: 3px 5px;
+        }
+        .metric-title {
+          white-space: normal;
+        }
+        .tag {
+          padding: 2px 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="layout">
+      <nav id="nav" aria-label="ワークスペース">
+        <div class="brand">
+          <svg viewBox="0 0 34 34" fill="none" aria-hidden="true">
+            <rect width="34" height="34" rx="10" fill="#7ce0bc" />
+            <g stroke="#123a35" stroke-width="2.1">
+              <path d="M11 10v14m0-5c0-4 12-1 12-7v-2" />
+              <circle cx="11" cy="9" r="2.5" fill="#7ce0bc" />
+              <circle cx="23" cy="9" r="2.5" fill="#7ce0bc" />
+              <circle cx="11" cy="25" r="2.5" fill="#7ce0bc" />
+            </g>
+          </svg>
+          Worktree Board<button
+            id="navclose"
+            class="iconbtn"
+            aria-label="メニューを閉じる"
+            data-icon="x"
+          ></button>
+        </div>
+        <div id="views"></div>
+        <div>
+          <h2>プロジェクト</h2>
+          <div id="projects"></div>
+        </div>
+        <div class="connection">
+          <h2>連携状態の例</h2>
+          <p><span data-agent="Claude"></span>Claude Code<span class="dot"></span><small>接続中</small></p>
+          <p><span data-agent="Codex"></span>Codex<span class="dot"></span><small>接続中</small></p>
+        </div>
+        <div class="local"><span data-icon="monitor"></span>ローカル環境</div>
+      </nav>
+      <main>
+        <header id="top">
+          <div class="head">
+            <div>
+              <div class="titleline">
+                <button class="iconbtn" id="menu" aria-label="メニューを開く" data-icon="menu"></button>
+                <h1 id="title">ワークツリー</h1>
+                <span class="tag">画面案 ・ サンプルデータ</span>
+              </div>
+              <p class="subtitle" id="subtitle"></p>
+            </div>
+            <div class="right"><span id="clock"></span><button id="play" class="action"></button></div>
+          </div>
+          <div id="demo" hidden>
+            <span id="notice" role="status"></span><button id="reset">最初の状態に戻す</button>
+          </div>
+          <div id="metrics" aria-label="状態"></div>
+        </header>
+        <div id="body-grid">
+          <section class="box" id="table" aria-label="作業一覧">
+            <div class="controls">
+              <label class="search"
+                ><span data-icon="search"></span
+                ><input
+                  id="query"
+                  type="search"
+                  aria-label="機能名、ブランチ、次の作業を検索"
+                  placeholder="機能名、ブランチを検索"
+              /></label>
+              <div class="fields">
+                <select aria-label="担当を選ぶ" id="owner">
+                  <option value="">すべての担当</option>
+                  <option>Claude</option>
+                  <option>Codex</option>
+                  <option>未接続</option>
+                </select>
+                <select aria-label="並び順" id="sort">
+                  <option value="priority">優先度順</option>
+                  <option value="time">更新順</option>
+                  <option value="name">機能名順</option>
+                </select>
+              </div>
+            </div>
+            <div class="gridrow labels">
+              <span>機能 / ブランチ</span><span>担当</span><span>作業段階</span><span>取り込み</span
+              ><span>更新</span>
+            </div>
+            <div id="rows"></div>
+            <div class="table-foot spread">
+              <span id="count" aria-live="polite"></span><span id="foot"></span>
+            </div>
+          </section>
+          <aside id="inspector" class="box" aria-label="作業の詳細" hidden></aside>
+        </div>
+      </main>
+    </div>
+    <div id="overlay" aria-hidden="true"></div>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const shapes = {
+        tree: 'M6 6v12m0-5c0-4 12-1 12-7 M9 4a3 3 0 1 1-6 0 3 3 0 0 1 6 0M9 20a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M21 4a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+        history: 'M3 4v6h6M3.3 10A9 9 0 1 1 5 18M12 7v5l4 2',
+        grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+        monitor: 'M3 4h18v13H3zM8 21h8m-4-4v4',
+        alert:
+          'M10.2 4.3a2 2 0 0 1 3.6 0l8 14.4a1.5 1.5 0 0 1-1.4 2.3H3.6a1.5 1.5 0 0 1-1.4-2.3z M12 10v4m0 3v.2',
+        pulse: 'M2 12h5l3-9 4 18 3-9h5',
+        merge: 'M6 21V4m-4 4 4-4 4 4M18 17v-3c0-4-7-1-11-7M21 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+        done: 'M21.6 12a9.6 9.6 0 1 1-19.2 0 9.6 9.6 0 0 1 19.2 0M8 12l2.8 2.8 5.4-5.6',
+        clock: 'M21.6 12a9.6 9.6 0 1 1-19.2 0 9.6 9.6 0 0 1 19.2 0M12 6v6l4 2',
+        play: 'M6 4l13 8L6 20z',
+        next: 'M4 12h16m-7-7 7 7-7 7',
+        loop: 'M3 4v6h6M3 10a9 9 0 1 1 1 7',
+        menu: 'M3 6h18M3 12h18M3 18h18',
+        search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M16 16l5.5 5.5',
+        x: 'M6 6l12 12M18 6 6 18',
+        unknown:
+          'M2.5 12a9.5 9.5 0 1 1 19 0 9.5 9.5 0 1 1-19 0M9 9q0-3 3-3c3 0 4 4 1 5.5-1 .5-1 1-1 2.5M12 18v.2',
+        claude:
+          'M12 2v20M2 12h20M5 5l14 14M5 19 19 5M2.8 8.2l18.4 7.6M8.2 2.8l7.6 18.4M8.2 21.2l7.6-18.4M2.8 15.8l18.4-7.6',
+        codex: 'M3 5h18v14H3zM7 9l3 3-3 3m6 0h4',
+        person: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2c0-6 16-6 16 0v2',
+        git: 'M2 12h5m10 0h5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0',
+      };
+      const icon = (key) =>
+        `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="${shapes[key]}"/></svg>`;
+      const names = ['プリーツランチャー', 'わん！ログ', 'J Ranking Lab', 'おうちダーツ道場'];
+      const mark = (p) =>
+        '<span class="project-symbol p' + p + '" aria-hidden="true">' + ['P', 'W', 'J', 'D'][p] + '</span>';
+      function logo(who) {
+        const k = who === 'Claude' ? 'claude' : who === 'Codex' ? 'codex' : 'none';
+        return (
+          '<span class="agentlogo ' +
+          k +
+          '">' +
+          icon(k === 'none' ? (who === 'Git' ? 'git' : 'person') : k) +
+          '</span>'
+        );
+      }
+      document.querySelectorAll('[data-icon]').forEach((e) => (e.innerHTML = icon(e.dataset.icon)));
+      document.querySelectorAll('[data-agent]').forEach((e) => (e.innerHTML = logo(e.dataset.agent)));
+      const stages = {
+        実装中: 'blue',
+        検証中: 'blue',
+        レビュー中: 'blue',
+        レビュー待ち: 'lilac',
+        検証待ち: 'lilac',
+        取り込み待ち: 'gold',
+        保留: 'gold',
+        完了: 'green',
+        未報告: 'slate',
+        設計中: 'blue',
+        中止: 'slate',
+      };
+      const records = [
+        [
+          0,
+          'ホームの余白設定',
+          'feat/home-spacing',
+          'Claude',
+          '応答終了',
+          'レビュー待ち',
+          '履歴外',
+          3,
+          0,
+          '2分前',
+          'a90c121',
+          'Codex にタブレットでの余白と文字の重なりをレビューしてもらう。',
+          '一部のみ',
+          '単体テスト12件は成功。タブレットでの表示は未確認。',
+          1,
+        ],
+        [
+          1,
+          '散歩ルートの色分け',
+          'feat/route-colors',
+          'Codex',
+          '処理中',
+          '実装中',
+          '履歴内',
+          0,
+          2,
+          '1分前',
+          '144d2f2',
+          '取り込み後に増えた2件の変更を確認して、追加作業の範囲を決める。',
+          '未実施',
+          '追加の変更は未確認。過去の検証結果とは分けて扱う。',
+          1,
+        ],
+        [
+          2,
+          '順位表の絞り込み',
+          'feat/standings-filter',
+          'Claude',
+          '応答終了',
+          '取り込み待ち',
+          '履歴外',
+          4,
+          0,
+          '8分前',
+          '7559b91',
+          'レビュー済みの4コミットを main に取り込むか判断する。',
+          '成功',
+          '検索と絞り込みの自動テスト18件が成功。',
+          1,
+        ],
+        [
+          0,
+          'ショートカットの整理',
+          'detached HEAD / 61a2',
+          '未接続',
+          '未接続',
+          '未報告',
+          '判定保留',
+          null,
+          null,
+          '25分前',
+          '9b203a9',
+          '初期化ロックと index の状態を確認する。',
+          '未報告',
+          '検証の記録なし。',
+          1,
+        ],
+        [
+          3,
+          '練習テンポの調整',
+          'feat/practice-tempo',
+          'Codex',
+          '処理中',
+          '検証中',
+          '履歴外',
+          2,
+          3,
+          'たった今',
+          'c7bd291',
+          '連続して練習を開始したときの音の再生間隔を測る。',
+          '実行中',
+          'テスト端末でタイミングを確認中。',
+          0,
+        ],
+        [
+          0,
+          'ドックのページ切り替え',
+          'feat/dock-pages',
+          'Claude',
+          '処理中',
+          '実装中',
+          '履歴外',
+          6,
+          4,
+          '3分前',
+          '684af10',
+          'ページを切り替えた後のアイコン配置を保持する。',
+          '未実施',
+          '実装後に画面回転の確認を予定。',
+          0,
+        ],
+        [
+          1,
+          '散歩記録の月別表示',
+          'feat/walk-calendar',
+          'Claude',
+          '応答終了',
+          '完了',
+          '履歴内',
+          0,
+          0,
+          '44分前',
+          '50fd318',
+          '次の作業はありません。',
+          '成功',
+          '記録の追加、修正、削除と日付の切り替えを確認済み。',
+          0,
+        ],
+        [
+          2,
+          '試合詳細の共有',
+          'feat/share-match',
+          'Codex',
+          '応答終了',
+          '完了',
+          '履歴内',
+          0,
+          0,
+          '2時間前',
+          '04da227',
+          '次の作業はありません。',
+          '成功',
+          '共有リンクを複数の画面幅で確認済み。',
+          0,
+        ],
+        [
+          0,
+          'テーマのプレビュー',
+          'feat/theme-preview',
+          'Claude',
+          '応答終了',
+          '完了',
+          '履歴内',
+          0,
+          0,
+          '昨日',
+          '77c31db',
+          '次の作業はありません。',
+          '成功',
+          '明るいテーマと暗いテーマを確認済み。',
+          0,
+        ],
+        [
+          1,
+          '写真の表示順',
+          'feat/photo-sort',
+          'Claude',
+          'セッション終了',
+          '完了',
+          '対応表で確認',
+          0,
+          0,
+          '12月26日',
+          'e06dc43',
+          '旧履歴からの再取り込みは避ける。',
+          '成功',
+          '書き換え後のコミットを確認済み。',
+          1,
+        ],
+        [
+          3,
+          '終了時の得点集計',
+          'fix/total-score',
+          'Codex',
+          'セッション終了',
+          '完了',
+          '履歴内',
+          0,
+          0,
+          '12月24日',
+          '4ce320f',
+          '作業場所は登録終了。変更の記録を保管済み。',
+          '成功',
+          '合計と平均値のテストが成功。',
+          0,
+        ],
+        [
+          0,
+          'ウィジェットの候補表示',
+          'exp/widget-picker',
+          'Claude',
+          'セッション終了',
+          '中止',
+          '履歴外',
+          2,
+          0,
+          '12月22日',
+          '32dd91c',
+          '案を保管し、採用判断は次回の設計で行う。',
+          '一部のみ',
+          '画面案だけを確認。',
+          0,
+        ],
+      ];
+      const list = records.map(
+        (
+          [
+            p,
+            title,
+            branch,
+            agent,
+            activity,
+            stage,
+            state,
+            unique,
+            changes,
+            age,
+            head,
+            next,
+            test,
+            note,
+            flag,
+          ],
+          id,
+        ) => ({
+          id,
+          p,
+          title,
+          branch,
+          agent,
+          activity,
+          stage,
+          state,
+          unique,
+          changes,
+          age,
+          head,
+          next,
+          test,
+          note,
+          flag,
+          target: p === 1 ? 'develop' : 'main',
+          retired: id >= 9,
+          minutes: [2, 1, 8, 25, 0, 3, 44, 120, 1440, 4200, 7000, 10000][id],
+        }),
+      );
+      const original = structuredClone(list[0]);
+      const steps = [
+        {
+          agent: 'Codex',
+          activity: '処理中',
+          stage: 'レビュー中',
+          flag: 0,
+          next: 'タブレットで縦向きと横向きの余白を確認中。',
+          test: '実行中',
+          note: 'Claude の確認結果を引き継ぎ、文字の重なりを確認中。',
+          message: 'Codex が Claude からレビューを引き継ぎました。',
+        },
+        {
+          agent: 'Codex',
+          activity: '応答終了',
+          stage: '取り込み待ち',
+          flag: 1,
+          next: 'レビュー結果を確認し、main への取り込みを判断する。',
+          test: '成功',
+          note: '単体テスト12件とタブレットの縦横表示を確認。指摘なし。',
+          message: 'Codex が検証の成功を報告。取り込みを待っています。',
+        },
+        {
+          state: '履歴内',
+          unique: 0,
+          flag: 1,
+          next: 'Git で取り込みを確認。担当からの完了報告を待っています。',
+          message: 'Git の走査で main への取り込みを確認。作業の完了報告は別に扱います。',
+        },
+        {
+          stage: '完了',
+          flag: 0,
+          next: '検証と取り込みが終わり、担当から完了報告がありました。',
+          message: 'Codex が完了を報告。作業場所とこれまでの記録は残ります。',
+        },
+      ];
+      const attention = [
+        ['all', 'すべて', 'grid', 'green'],
+        ['watch', '要確認', 'alert', 'gold'],
+        ['live', '稼働中', 'pulse', 'blue'],
+        ['merge', '取り込み待ち', 'merge', 'lilac'],
+        ['in', '履歴内', 'done', 'green'],
+      ];
+      const included = (r) => ['履歴内', '対応表で確認'].includes(r.state);
+      const waiting = (r) => r.stage === '取り込み待ち' && included(r);
+      const match = (r, key) =>
+        ({
+          all: true,
+          watch: r.flag === 1,
+          live: r.activity === '処理中',
+          merge: r.stage === '取り込み待ち' && !included(r),
+          in: included(r),
+        })[key];
+      const historic = (r) => r.retired || ['完了', '中止'].includes(r.stage);
+      const chip = (r) =>
+        '<span class="chip ' +
+        (waiting(r) ? 'gold' : stages[r.stage]) +
+        '">' +
+        (waiting(r) ? '完了報告待ち' : r.stage) +
+        '</span>';
+      const kind = (r) => (included(r) ? 'ok' : r.state === '判定保留' ? 'warn' : 'neutral');
+      const when = ['14:34', '14:35', '14:37', '14:39', '14:40'];
+      let project = -1,
+        category = 'all',
+        historyMode = false,
+        step = 0;
+      const narrow = window.matchMedia('(max-width:1200px)');
+      const compact = window.matchMedia('(max-width:930px)');
+      let selected = narrow.matches ? null : 0;
+      const dataScope = () => list.filter((r) => (historyMode ? historic(r) : !r.retired));
+      const button = (key, state, html, extra = '') =>
+        '<button data-choice="' +
+        key +
+        '" aria-pressed="' +
+        state +
+        '" class="' +
+        extra +
+        '">' +
+        html +
+        '</button>';
+
+      function render() {
+        const scope = dataScope();
+        $('views').innerHTML =
+          button('current', !historyMode, icon('tree') + 'ワークツリー') +
+          button('archive', historyMode, icon('history') + '履歴');
+        $('projects').innerHTML = [-1, 0, 1, 2, 3]
+          .map((p) =>
+            button(
+              p,
+              p === project,
+              (p < 0 ? icon('grid') + 'すべて' : mark(p) + names[p]) +
+                '<b>' +
+                scope.filter((r) => p < 0 || r.p === p).length +
+                '</b>',
+            ),
+          )
+          .join('');
+        $('title').textContent = historyMode ? '作業履歴' : 'ワークツリー';
+        $('subtitle').textContent =
+          (project < 0 ? '全4プロジェクト' : names[project]) +
+          '　/　' +
+          (historyMode ? '完了・中止・登録終了の記録' : '追加の作業場所');
+        $('clock').innerHTML = icon('clock') + '最終更新 ' + when[step] + ' JST';
+        $('play').innerHTML =
+          icon(step === 0 ? 'play' : step === 4 ? 'loop' : 'next') +
+          ['更新を再生', '次へ  2 / 4', '次へ  3 / 4', '次へ  4 / 4', 'もう一度再生'][step];
+        $('demo').hidden = !step;
+        $('notice').textContent = step ? '例 ' + step + ' / 4　' + steps[step - 1].message : '';
+        const q = $('query').value.trim().toLowerCase(),
+          owner = $('owner').value;
+        const filtered = scope.filter(
+          (r) =>
+            (project < 0 || project === r.p) &&
+            (!owner || owner === r.agent) &&
+            [r.title, r.branch, r.head, r.next, names[r.p], r.stage].join(' ').toLowerCase().includes(q),
+        );
+        $('metrics').hidden = historyMode;
+        $('metrics').innerHTML = attention
+          .map(([key, label, sym, color]) =>
+            button(
+              key,
+              category === key,
+              '<span><span class="metric-title">' +
+                label +
+                '</span><span class="quantity">' +
+                filtered.filter((r) => match(r, key)).length +
+                '</span></span><span class="metric-icon ' +
+                color +
+                '">' +
+                icon(sym) +
+                '</span>',
+              'metric',
+            ),
+          )
+          .join('');
+        const show = filtered.filter((r) => match(r, category));
+        const order = $('sort').value;
+        show.sort((a, b) =>
+          order === 'time'
+            ? a.minutes - b.minutes
+            : order === 'name'
+              ? a.title.localeCompare(b.title, 'ja')
+              : b.flag - a.flag || a.id - b.id,
+        );
+        $('rows').innerHTML =
+          show.map(row).join('') ||
+          '<div class="empty">該当する作業はありません。<br><button id="clear">表示条件を解除</button></div>';
+        $('count').textContent = show.length + '件を表示　/　全' + scope.length + '件';
+        $('foot').textContent = historyMode ? '登録終了後も記録を保持' : '比較先はプロジェクトごとに設定';
+        const r = list[selected];
+        $('inspector').hidden = !r;
+        $('body-grid').classList.toggle('closed', !r);
+        if (r) $('inspector').innerHTML = detail(r, show.includes(r));
+        updateModal();
+      }
+      function row(r) {
+        const tag = r.state === '履歴外' ? r.state + ' ' + r.unique + '件' : r.state;
+        const sub =
+          r.changes == null
+            ? '初期化ロック'
+            : r.retired
+              ? '登録終了'
+              : r.changes
+                ? '変更あり ' + r.changes + '件'
+                : '変更なし';
+        const iconKey = included(r) ? 'done' : r.state === '判定保留' ? 'unknown' : 'tree';
+        const dot = r.activity === '処理中' ? 'live' : r.activity === '承認要求' ? 'wait' : '';
+        return `<button class="gridrow row ${selected === r.id ? 'chosen' : ''}" data-id="${r.id}" aria-expanded="${selected === r.id}" aria-controls="inspector">
+  <span class="feature"><span class="name">${r.title}</span><span class="muted-line">${mark(r.p)}<span class="branch">${r.branch}</span></span></span>
+  <span><span class="person">${logo(r.agent)}${r.agent === '未接続' ? '担当不明' : r.agent}</span><span class="activity"><span class="dot ${dot}"></span>${r.activity}</span></span>
+  <span>${chip(r)}</span>
+  <span><span class="state ${kind(r)}">${icon(iconKey)}${tag}</span><span class="substate ${r.changes === 0 ? 'weak' : 'warn'}">${sub}</span></span>
+  <span class="age">${r.age}</span>
+ </button>`;
+      }
+      function timeline(r) {
+        const lines =
+          r.id === 0
+            ? [
+                ['14:32', 'Claude', '実装を終え、レビューを依頼'],
+                ['14:29', 'Claude', '単体テスト12件が成功'],
+                ['14:26', 'Git', '3件の独自コミットを確認'],
+                ['14:10', 'Claude', '余白設定の実装を開始'],
+              ]
+            : [
+                [
+                  r.age,
+                  r.agent === '未接続' || r.retired ? 'Git' : r.agent,
+                  r.retired
+                    ? '作業場所の登録終了を記録'
+                    : r.stage === '未報告'
+                      ? '作業段階の報告なし'
+                      : r.stage + ' の報告',
+                ],
+                [
+                  '前回',
+                  'Git',
+                  r.state === '判定保留' ? 'index の不在を検出' : r.target + ' と先端を照合 ・ ' + r.head,
+                ],
+              ];
+        if (r.id === 0)
+          for (let n = 1; n <= step; n++)
+            lines.unshift([
+              when[n],
+              n === 3 ? 'Git' : 'Codex',
+              [
+                '',
+                'レビューを引き継ぎ',
+                '検証が成功し、取り込みを依頼',
+                'main に先端が入ったことを確認',
+                '作業完了を報告',
+              ][n],
+            ]);
+        return lines
+          .map(
+            ([time, by, text]) =>
+              '<li>' +
+              logo(by) +
+              '<div><div class="small"><b>' +
+              by +
+              '</b><span>' +
+              time +
+              '</span></div><p>' +
+              text +
+              '</p></div></li>',
+          )
+          .join('');
+      }
+      function detail(r, inList) {
+        const folder =
+          'D:/demo/' +
+          ['launcher', 'whan-log', 'j-ranking-lab', 'darts-practice-app'][r.p] +
+          '/' +
+          r.branch.split('/').at(-1).trim();
+        const info =
+          r.state === '履歴外'
+            ? r.target + ' にないコミット ' + r.unique + '件'
+            : r.state === '対応表で確認'
+              ? '旧IDの対応先が ' + r.target + ' に存在'
+              : r.state === '判定保留'
+                ? '初期化ロック・index 不在'
+                : '先端が ' + r.target + ' の履歴に存在';
+        const status = r.changes === null ? '取得不可' : r.changes ? r.changes + '件の変更あり' : '変更なし';
+        const test = r.test === '成功' ? 'ok' : r.test === '一部のみ' ? 'warn' : 'neutral';
+        const field = (a, b) => '<dt>' + a + '</dt><dd>' + b + '</dd>';
+        return (
+          '<div class="pane-head"><span class="pair">' +
+          mark(r.p) +
+          names[r.p] +
+          '</span><button id="close" class="iconbtn" aria-label="詳細を閉じる">' +
+          icon('x') +
+          '</button></div>' +
+          (!inList ? '<p class="warn">現在の表示条件外</p>' : '') +
+          '<h2>' +
+          r.title +
+          '</h2>' +
+          '<div class="status">' +
+          chip(r) +
+          '<span class="person">' +
+          logo(r.agent) +
+          (r.agent === '未接続' ? '担当不明' : r.agent) +
+          '</span><span class="weak">' +
+          r.activity +
+          '</span></div>' +
+          '<div class="next"><h3>' +
+          icon('next') +
+          '次の作業</h3><p>' +
+          r.next +
+          '</p></div>' +
+          '<section class="section"><div class="spread"><h3>取り込み状況</h3><span class="detail-state ' +
+          kind(r) +
+          '">' +
+          r.state +
+          '</span></div><dl>' +
+          field(r.retired ? '旧パス' : '場所', '<code>' + folder + '</code>') +
+          field('ブランチ', '<code>' + r.branch + '</code>') +
+          field('先端', '<code>' + r.head + '</code>') +
+          field('比較先', '<code>' + r.target + '</code>') +
+          field('判定根拠', info) +
+          field(
+            '未コミット',
+            '<span class="' + (r.changes === 0 ? 'neutral' : 'warn') + '">' + status + '</span>',
+          ) +
+          '</dl></section>' +
+          '<section class="section"><div class="spread"><h3>検証結果</h3><span class="detail-state ' +
+          test +
+          '">' +
+          r.test +
+          '</span></div><p class="check-note">' +
+          r.note +
+          '</p></section>' +
+          '<section class="section"><h3>活動履歴</h3><ol class="tl">' +
+          timeline(r) +
+          '</ol></section>'
+        );
+      }
+      function updateModal() {
+        const side = $('nav').classList.contains('open') && compact.matches;
+        const detailOpen = narrow.matches && selected !== null;
+        $('overlay').classList.toggle('show', side || detailOpen);
+        $('top').inert = side || detailOpen;
+        $('table').inert = side || detailOpen;
+        $('nav').inert = detailOpen && !side;
+        $('inspector').inert = side;
+        document.body.style.overflow = side || detailOpen ? 'hidden' : '';
+      }
+      function closeDetails() {
+        const old = selected;
+        selected = null;
+        render();
+        (document.querySelector('[data-id="' + old + '"]') || $('query')).focus({ preventScroll: true });
+      }
+      function closeMenu() {
+        $('nav').classList.remove('open');
+        updateModal();
+        if (compact.matches) $('menu').focus();
+      }
+      function clearFilters() {
+        project = -1;
+        category = 'all';
+        $('query').value = '';
+        $('owner').value = '';
+        $('sort').value = 'priority';
+      }
+      function refresh() {
+        selected = null;
+        render();
+        const first = document.querySelector('.row');
+        if (first && !narrow.matches) {
+          selected = Number(first.dataset.id);
+          render();
+        }
+      }
+      function afterChoice(container, key) {
+        const next = $(container).querySelector('[data-choice="' + key + '"]');
+        if (next && !compact.matches) next.focus({ preventScroll: true });
+      }
+      $('views').addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        historyMode = b.dataset.choice === 'archive';
+        clearFilters();
+        closeMenu();
+        refresh();
+        afterChoice('views', b.dataset.choice);
+      });
+      $('projects').addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        project = Number(b.dataset.choice);
+        closeMenu();
+        refresh();
+        afterChoice('projects', b.dataset.choice);
+      });
+      $('metrics').addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        category = b.dataset.choice;
+        refresh();
+        $('metrics').querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+      });
+      $('query').oninput = refresh;
+      $('owner').onchange = refresh;
+      $('sort').onchange = render;
+      $('rows').onclick = (e) => {
+        if (e.target.closest('#clear')) {
+          clearFilters();
+          refresh();
+          $('query').focus();
+          return;
+        }
+        const b = e.target.closest('.row');
+        if (!b) return;
+        const id = Number(b.dataset.id);
+        if (id === selected) {
+          closeDetails();
+          return;
+        }
+        selected = id;
+        render();
+        $('inspector').scrollTop = 0;
+        if (narrow.matches) $('close').focus();
+        else document.querySelector('[data-id="' + id + '"]').focus({ preventScroll: true });
+      };
+      $('inspector').onclick = (e) => {
+        if (e.target.closest('#close')) closeDetails();
+      };
+      $('menu').onclick = () => {
+        $('nav').classList.add('open');
+        updateModal();
+        $('navclose').focus();
+      };
+      $('navclose').onclick = closeMenu;
+      function dismiss() {
+        if ($('nav').classList.contains('open')) closeMenu();
+        else if (selected !== null) closeDetails();
+      }
+      $('overlay').onclick = dismiss;
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && e.target !== $('query')) dismiss();
+      });
+      function demo(n) {
+        if (n === 1 || n === 0) {
+          clearFilters();
+          historyMode = false;
+          list[0] = structuredClone(original);
+        }
+        step = n;
+        if (n) Object.assign(list[0], steps[n - 1], { age: 'たった今', minutes: 0 });
+        selected = narrow.matches ? null : 0;
+        render();
+        if (!n) $('play').focus();
+      }
+      $('play').onclick = () => demo(step === 4 ? 1 : step + 1);
+      $('reset').onclick = () => demo(0);
+      narrow.addEventListener('change', () => {
+        selected = narrow.matches
+          ? null
+          : document.querySelector('.row')
+            ? Number(document.querySelector('.row').dataset.id)
+            : null;
+        render();
+      });
+      compact.addEventListener('change', () => {
+        $('nav').classList.remove('open');
+        updateModal();
+      });
+      render();
+    </script>
+  </body>
+</html>
