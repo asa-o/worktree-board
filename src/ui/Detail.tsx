@@ -5,6 +5,7 @@ import type { Integration } from "../git/model.ts";
 import { labels, reasons } from "../git/labels.ts";
 import { api, type Save } from "./api.ts";
 import { Override } from "./Settings.tsx";
+import { ActivityHistory, Sessions } from "./Activity.tsx";
 import { attention, branchName, changeText, included, stamp, subject } from "./view.ts";
 
 export function ProjectMark({ project }: { project: Project }) {
@@ -114,6 +115,7 @@ export function Inspector({ detail, project, outside, busy, save }: {
     </div>
     {row.endedAt && <p>登録終了　{stamp(row.endedAt)}</p>}
     {archived && <p className="notice">以下は監視中の最終確認時点の記録です。</p>}
+    <Sessions row={row} />
     {s.presence !== "registered" && <p className="warning">現在値は取得できません。場所・先端・比較先は登録記録です。</p>}
     <section className={"summary" + (reason ? " attention" : "")}>
       <h3><Result value={s} />{reason && <span>{reason}</span>}</h3>
@@ -155,11 +157,7 @@ export function Inspector({ detail, project, outside, busy, save }: {
         {s.committedAt && <><dt>コミット</dt><dd>{stamp(s.committedAt)}</dd></>}
       </dl>
     </section>
-    <section>
-      <h3>担当と進捗</h3>
-      <dl><dt>担当・稼働</dt><dd>担当不明 ・ 未接続</dd>
-        <dt>作業段階</dt><dd>未報告</dd><dt>次の作業</dt><dd>未報告</dd><dt>検証結果</dt><dd>未報告</dd></dl>
-    </section>
+    <ActivityHistory records={detail.activity} />
     <Timeline events={detail.events} />
   </>;
 }

@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
+import { receive } from "../src/activity/receive.ts";
 import { serve } from "../src/board/server.ts";
 import { boardService, type BoardService } from "../src/board/service.ts";
 import { settings } from "../src/board/settings.ts";
@@ -42,7 +43,7 @@ async function browser(t: TestContext, service: BoardService, zoom = 1) {
 
 async function checkWidths(page: Page) {
   const failures = await page.evaluate(() => [...document.querySelectorAll(
-    "html, body, nav, main, .metrics, .row, .inspector, .feature, .grid, .controls, .copy, .settings, .branch, .comparison"
+    "html, body, nav, main, .metrics, .row, .inspector, .feature, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity"
   )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName));
   assert.deepEqual(failures, []);
 }
@@ -54,7 +55,7 @@ async function capture(page: Page, label: string) {
 }
 
 test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード開閉、終了履歴を確認する", async t => {
-  const page = await browser(t, samples(t));
+  const page = await browser(t, samples(t, true));
   const search = page.getByRole("searchbox");
   const rows = page.locator(".row");
   const close = page.getByRole("button", { name: "詳細を閉じる" });
@@ -63,6 +64,8 @@ test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード�
   assert.equal(await rows.count(), 100);
   await checkWidths(page);
   await capture(page, "wide");
+  await detail.getByText("2 セッション").waitFor();
+  await detail.getByText(/承認の判断/).waitFor();
   await close.click();
   await search.fill("detached HEAD");
   await rows.first().click();
@@ -94,6 +97,11 @@ test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード�
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 840 });
     await checkWidths(page);
+    await page.getByRole("button", { name: "連携診断" }).click();
+    const diagnosis = page.getByRole("dialog", { name: "連携診断" });
+    assert.match(await diagnosis.innerText(), /受信あり/);
+    await checkWidths(page);
+    await page.keyboard.press("Escape");
     if (width === 390) await capture(page, "narrow");
     if (width === 1024) await capture(page, "tablet");
     await rows.first().focus();
@@ -145,18 +153,70 @@ test("履歴画面は登録終了前の記録と、現在の比較先での再�
 });
 
 test("U1 ブラウザの表示倍率200%で長い日本語と詳細を表示し、元の行へ戻る", async t => {
-  const page = await browser(t, samples(t), 2);
+  const page = await browser(t, samples(t, true), 2);
   await page.getByRole("searchbox").fill(keyword);
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 980 });
     assert.equal(await page.evaluate(() => innerWidth), width / 2);
     await checkWidths(page);
+    await page.getByRole("button", { name: "連携診断" }).click();
+    await checkWidths(page);
+    await page.keyboard.press("Escape");
     await page.locator(".row").click();
     await page.locator(".inspector").getByText("判定根拠").waitFor();
     await checkWidths(page);
     await page.keyboard.press("Escape");
     await page.waitForSelector(".row:focus");
   }
+});
+
+test("U2 稼働の差分だけを取得し、承認・停止・切断中の再開後も絞り込みと選択を保つ", async t => {
+  const { data, cwd, db, configs, run } = gitLab(t);
+  const config = settings();
+  config.save(configs({}));
+  const root = join(data, "連携");
+  const service = boardService(db, config, run, { root });
+  await service.rescan({});
+  const page = await browser(t, service);
+  const search = page.getByRole("searchbox");
+  const rows = page.locator(".row");
+  const detail = page.locator(".inspector");
+  await detail.getByText("判定根拠").waitFor();
+  const id = await rows.first().getAttribute("id");
+  const requests: string[] = [];
+  page.on("request", request => requests.push(new URL(request.url()).pathname));
+  const send = async (name: string, turn = "t1") => {
+    const event = await receive(root, "codex", {
+      hook_event_name: name, cwd, turn_id: turn, session_id: "demo", prompt: "token=secret-example",
+    });
+    assert.ok(event);
+    service.tick();
+  };
+  await send("UserPromptSubmit");
+  await rows.getByText("処理中").waitFor();
+  await page.getByLabel("担当", { exact: true }).selectOption("codex");
+  await page.locator(".metrics").getByText("稼働中").click();
+  await search.focus();
+  await send("PermissionRequest");
+  await detail.getByText(/承認の判断/).waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.ok(requests.includes("/api/worktrees/" + id));
+  assert.equal(requests.includes("/api/overview"), false);
+  await send("Stop");
+  await detail.getByText(/表示条件から外れています/).waitFor();
+  assert.equal(await rows.count(), 0);
+  assert.equal(await page.locator(".metrics b").nth(2).innerText(), "0");
+  await page.context().setOffline(true);
+  await page.getByText(/更新通知に再接続中/).waitFor();
+  await send("UserPromptSubmit", "t2");
+  await page.context().setOffline(false);
+  await rows.getByText("処理中").waitFor({ timeout: 12000 });
+  assert.ok(requests.includes("/api/overview"));
+  assert.equal(await page.locator(".row[aria-pressed=true]").getAttribute("id"), id);
+  assert.equal(await rows.count(), 1);
+  assert.ok(await search.evaluate(el => el.matches(":focus")));
+  assert.doesNotMatch(await page.locator("body").innerText(), /secret-example/);
+  await checkWidths(page);
 });
 
 test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、SSE 切断と再接続、監視停止", async t => {

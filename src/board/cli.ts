@@ -21,8 +21,9 @@ async function start() {
   const config = settings(values.config ? resolve(values.config) : file === ":memory:" ? undefined : file + ".json");
   const db = openBoard(databasePath(file, config.repositories, false));
   try {
-    const service = boardService(db, config);
+    const service = boardService(db, config, undefined, file === ":memory:" ? {} : { root: file + ".hooks" });
     const server = await serve(service, port);
+    service.watch();
     console.log("次の URL をブラウザで開いてください。認証情報を含むため共有しないでください。");
     console.log(server.origin + "/#" + server.token);
     console.log("画面での登録・比較先の変更は設定に保存されます。終了するには Ctrl+C を押してください。");

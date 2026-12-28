@@ -38,11 +38,11 @@ async function body(request: IncomingMessage) {
 
 function stream(service: BoardService, res: ServerResponse) {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Connection": "keep-alive" });
-  const notify = () => {
-    const status = service.diagnostics();
+  const notify = (changed?: string[]) => {
+    const status = { ...service.diagnostics(), changed };
     res.write("id: " + status.sequence + "\ndata: " + JSON.stringify(status) + "\n\n");
   };
-  // 再接続時も必ず現在の通番を返す。段階2では手動走査と登録変更を通知する。
+  // 初回・再接続と全体走査では changed を省略し、一覧の再取得を促す。
   service.changes.on("change", notify);
   const ping = setInterval(() => res.write(": ping\n\n"), 15000);
   res.on("close", () => {
@@ -125,7 +125,7 @@ export async function serve(service: BoardService, port: number, files = assets(
       const stopped = new Promise<void>(resolve => server.close(() => resolve()));
       server.closeAllConnections();
       await stopped;
-      await service.idle()?.catch(() => {});
+      await service.close();
     },
   };
 }

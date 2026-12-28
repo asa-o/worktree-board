@@ -1,5 +1,8 @@
 import { resolve } from "node:path";
 import type { TestContext } from "node:test";
+import { applyEvents } from "../src/activity/store.ts";
+import type { ActivityEvent, Source, WorktreeId } from "../src/contracts.ts";
+import { createLab } from "../src/probe/lab.ts";
 import { openBoard, saveScan } from "../src/git/database.ts";
 import { parseConfig, type Discovery, type Inspection, type Integration } from "../src/git/model.ts";
 import { boardService } from "../src/board/service.ts";
@@ -44,7 +47,7 @@ function entry(i: number, path: string): Inspection {
   };
 }
 
-export function samples(t: TestContext) {
+export function samples(t: TestContext, activity = false) {
   const db = openBoard(":memory:");
   t.after(() => db.close());
   const config = settings();
@@ -61,5 +64,30 @@ export function samples(t: TestContext) {
   data[0]!.entries.pop();
   saveScan(db, 1, "second", "test", "2026-12-29T04:20:00.000Z", data);
   saveScan(db, 2, "last", "test", instant, data);
-  return boardService(db, config, async () => { throw new Error("試験データの再走査は禁止"); });
+  const noScan = async () => { throw new Error("試験データの再走査は禁止"); };
+  if (!activity) return boardService(db, config, noScan);
+  const lab = createLab();
+  t.after(lab.close);
+  const at = Date.parse(instant);
+  const events: ActivityEvent[] = [];
+  function add(index: number, source: Source, kind: ActivityEvent["kind"], seconds: number) {
+    const row = db.prepare("SELECT id FROM worktrees WHERE path LIKE ?").get("%-feature-" + index)!;
+    const key = (index * 7919 + (source === "claude" ? 86457 : 71145)).toString(16).padStart(8, "b");
+    events.push({
+      schemaVersion: 1, eventId: `evt_${events.length}`, worktreeId: row.id as WorktreeId,
+      sessionKey: `session_${key}`, turnRef: `turn_${key}`, kind, source,
+      observedAt: new Date(at - seconds * 1000).toISOString(),
+    });
+  }
+  add(3, "claude", "turn.started", 240);
+  add(3, "claude", "tool.used", 24);
+  add(3, "codex", "permission.requested", 12);
+  add(1, "codex", "permission.requested", 87);
+  add(0, "claude", "turn.started", 152);
+  add(4, "codex", "turn.stopped", 172);
+  add(5, "claude", "turn.interrupted", 281);
+  add(12, "codex", "tool.used", 360);
+  add(97, "claude", "session.started", 940);
+  applyEvents(db, events, instant);
+  return boardService(db, config, noScan, { now: () => at, root: lab.data });
 }

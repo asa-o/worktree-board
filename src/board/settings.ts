@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, extname, isAbsolute, resolve } from "node:path";
+import { dirname, extname, resolve } from "node:path";
 import { StorageError } from "../git/database.ts";
 import { parseConfig, type Repository } from "../git/model.ts";
-import { databasePath } from "../git/storage.ts";
+import { databasePath, localPath } from "../git/storage.ts";
 
 export class RequestError extends Error {
   readonly status: number;
@@ -13,10 +13,7 @@ export class RequestError extends Error {
   }
 }
 
-export function localPath(path: string) {
-  return isAbsolute(path) && !/^[/\\]{2}/.test(path) &&
-    (process.platform !== "win32" || /^[a-z]:[/\\]/i.test(path));
-}
+export { localPath };
 
 export function settings(file?: string) {
   if (file && (extname(file).toLowerCase() !== ".json" || !localPath(file))) {

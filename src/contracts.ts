@@ -28,6 +28,10 @@ export const activityEvent = z.strictObject({
   eventId: id("evt"),
   source,
   sessionKey: id("session"),
+  parentKey: id("session").optional(),
+  ordinal: z.int().positive().optional(),
+  uncertain: z.enum(["role", "turn", "order"]).optional(),
+  pendingRepository: repositoryId.optional(),
   turnRef: turnRef.optional(),
   worktreeId,
   kind: z.enum([

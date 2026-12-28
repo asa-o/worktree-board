@@ -23,13 +23,39 @@ function observations(product: Source, data: string) {
   });
 }
 
+const activity = process.argv[2] === "--activity";
+
 async function run(product: Source, scenario: Scenario) {
   const lab = createLab();
+  let close: (() => Promise<void>) | undefined;
   try {
+    let root: string | undefined;
+    let collect: (() => string[]) | undefined;
+    if (activity) {
+      const { openBoard } = await import("../git/database.ts");
+      const { boardService } = await import("../board/service.ts");
+      const { settings } = await import("../board/settings.ts");
+      const { reader } = await import("../git/read.ts");
+      root = join(lab.root, "受信 試験");
+      const db = openBoard(":memory:");
+      const service = boardService(db, settings(), reader(10000, lab.env), { root });
+      close = async () => {
+        // 長いシナリオで tick が開始した登録確認も、DB や一時 Git を閉じる前に待つ。
+        try { await service.close(); }
+        finally { db.close(); }
+      };
+      await service.configure(null, { path: lab.main, target: "main" });
+      if (scenario === "stopped") rmdirSync(join(root, "inbox"));
+      collect = () => {
+        service.tick();
+        return db.prepare("SELECT kind FROM events ORDER BY seq").all().map(row => String(row.kind));
+      };
+    }
     if (scenario === "stopped") rmdirSync(lab.data);
     const api = await endpoint(product, lab, scenario);
     try {
-      const client = await probe(product, lab, api, scenario);
+      const client = await probe(product, lab, api, scenario, root);
+      const received = collect?.();
       const events = observations(product, lab.data);
       const count = (name: string, tree?: string) =>
         events.filter(e => e.name === name && (!tree || e.tree === tree)).length;
@@ -53,6 +79,13 @@ async function run(product: Source, scenario: Scenario) {
         "ツール登録": listed === (scenario !== "unsupported"),
         "試験報告": mcp === report && result === report && (!mcp || readFileSync(receipt, "utf8") === "1"),
       };
+      if (received) {
+        checks["稼働受信"] = active ? ["session.started", "turn.started", "turn.stopped"].every(k => received.includes(k))
+          : !received.length;
+        if (scenario === "normal") checks["稼働ツール"] = received.includes("tool.used");
+        if (scenario === "denied" && product === "codex") checks["承認要求"] = received.includes("permission.requested");
+        if (scenario === "interrupt" && product === "codex") checks["稼働中断"] = received.includes("turn.interrupted");
+      }
       if (scenario === "normal") {
         checks["編集"] = edit;
         checks["ツール失敗"] = failedTool;
@@ -75,23 +108,25 @@ async function run(product: Source, scenario: Scenario) {
         unsupported: "MCP 未登録", stopped: "受信先停止、応答は継続",
         interrupt: "中断後に再開", move: "別ツリーでコマンド実行",
       }[scenario];
-      console.log(JSON.stringify({ product, scenario, ...client, status, missing, ...api.seen, peer, mcp, edit, events }));
+      console.log(JSON.stringify({ product, scenario, ...client, status, missing, ...api.seen, peer, mcp, edit, received, events }));
       if (missing.length) process.exitCode = 1;
     } finally {
       api.close();
     }
   } finally {
-    lab.close();
+    try { await close?.(); }
+    finally { lab.close(); }
   }
 }
 
-const product = source.safeParse(process.argv[2]);
-const selected = process.argv[3] ?? "normal";
+const args = process.argv.slice(activity ? 3 : 2);
+const product = source.safeParse(args[0]);
+const selected = args[1] ?? "normal";
 const cases = scenarios.filter(name =>
   (selected === name || selected === "all") &&
   !(name === "untrusted" && product.data === "claude") &&
   !(name === "move" && product.data === "codex"));
-if (!product.success || !cases.length || process.argv.length > 4) {
+if (!product.success || !cases.length || args.length > 2) {
   console.error("使い方  npm run probe -- <claude|codex> [normal|denied|untrusted|unsupported|stopped|interrupt|move|all]");
   process.exitCode = 1;
 } else {

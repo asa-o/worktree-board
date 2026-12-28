@@ -12,6 +12,8 @@
     "check": "npm run typecheck && npm run build && npm test",
     "preboard": "npm run build",
     "board": "node --disable-warning=ExperimentalWarning src/board/cli.ts",
+    "hooks": "node src/activity/preview.ts",
+    "probe:activity": "node --disable-warning=ExperimentalWarning src/probe/run.ts --activity",
     "test:ui": "npm run build && node --test test/board.browser.ts",
     "probe": "node src/probe/run.ts",
     "scan": "node --disable-warning=ExperimentalWarning src/git/cli.ts",

@@ -1,8 +1,14 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { StorageError } from "./database.ts";
 import type { Repository } from "./model.ts";
+
+export class StorageError extends Error {}
+
+export function localPath(path: string) {
+  return isAbsolute(path) && !/^[/\\]{2}/.test(path) &&
+    (process.platform !== "win32" || /^[a-z]:[/\\]/i.test(path));
+}
 
 export function boardFile(option?: string) {
   return option === ":memory:" ? option :

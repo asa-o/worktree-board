@@ -1,0 +1,132 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { ActivityEvent, Source } from "../contracts.ts";
+import type { Activity, ActivityRecord, BoardRow, Session } from "../board/model.ts";
+
+export const silence = 600_000;
+const states = {
+  "session.started": "idle", "session.ended": "ended", "turn.started": "running",
+  "turn.stopped": "stopped", "turn.interrupted": "interrupted", "turn.failed": "failed",
+  "tool.used": "running", "tool.failed": "running", "permission.requested": "permission",
+  "child.started": "running", "child.stopped": "ended",
+} as const;
+
+interface Binding {
+  id: number;
+  worktree_id: string;
+  last_at: string;
+  ordinal: number;
+  state: Activity;
+  turn_ref: string | null;
+  ended_at: string | null;
+}
+
+function hold(event: ActivityEvent, prior: Binding | undefined): ActivityRecord["held"] {
+  if (event.uncertain) return event.uncertain;
+  if (event.kind.startsWith("child.") && !event.parentKey) return "role";
+  const starts = event.kind === "turn.started" || event.kind === "session.started" || event.kind === "child.started";
+  if (!starts && event.kind.startsWith("turn.") && !event.turnRef) return "turn";
+  if (!prior) return null;
+  if (event.observedAt < prior.last_at || (event.ordinal && prior.ordinal >= event.ordinal)) return "order";
+  if (starts) return null;
+  if (prior.ended_at) return "closed";
+  if (prior.worktree_id !== event.worktreeId) return "place";
+  if (event.turnRef && prior.turn_ref && prior.turn_ref !== event.turnRef) return "turn";
+  if (["stopped", "interrupted", "failed"].includes(prior.state) && event.kind !== "session.ended" &&
+      event.kind !== "child.stopped") return "closed";
+  return null;
+}
+
+// 履歴、関連付けの切り替え、現在値を同時に確定する。ファイルの除去・通知は呼び出し元で確定後に行う。
+export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new Date().toISOString()) {
+  const changed = new Set<string>();
+  const rescan = new Set<string>();
+  const current = db.prepare("SELECT * FROM bindings WHERE source=? AND session_key=? ORDER BY id DESC LIMIT 1");
+  const insert = db.prepare(`INSERT INTO events(event_id,source,session_key,parent_key,ordinal,turn_ref,
+    worktree_id,kind,observed_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING`);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const e of events.toSorted((a, b) => a.observedAt.localeCompare(b.observedAt) ||
+        (a.ordinal ?? 0) - (b.ordinal ?? 0))) {
+      const prior = current.get(e.source, e.sessionKey) as unknown as Binding | undefined;
+      const held = hold(e, prior);
+      if (!insert.run(e.eventId, e.source, e.sessionKey, e.parentKey ?? null, e.ordinal ?? 0, e.turnRef ?? null,
+        e.worktreeId, e.kind, e.observedAt, now, held).changes) continue;
+      changed.add(e.worktreeId);
+      if (held) continue;
+
+      const active = prior && !prior.ended_at;
+      const moved = active && prior.worktree_id !== e.worktreeId;
+      if (moved) {
+        db.prepare("UPDATE bindings SET state='moved', ended_at=? WHERE id=?").run(e.observedAt, prior.id);
+        changed.add(prior.worktree_id);
+      }
+      // 圧縮などによる SessionStart は、同じ場所で進行中の応答を待機に戻さない。
+      const keep = active && !moved && e.kind === "session.started" &&
+        (prior.state === "running" || prior.state === "permission");
+      const state = keep ? prior.state : states[e.kind];
+      const end = state === "ended" ? e.observedAt : null;
+      const turn = keep ? prior.turn_ref : e.turnRef ??
+        (active && !moved && !e.kind.endsWith(".started") ? prior.turn_ref : null);
+      if (active && !moved) {
+        db.prepare("UPDATE bindings SET last_at=?, ordinal=?, state=?, turn_ref=?, ended_at=? WHERE id=?")
+          .run(e.observedAt, e.ordinal ?? 0, state, turn, end, prior.id);
+      } else {
+        db.prepare(`INSERT INTO bindings(source,session_key,parent_key,worktree_id,started_at,last_at,
+          ordinal,state,turn_ref,ended_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+          .run(e.source, e.sessionKey, e.parentKey ?? null, e.worktreeId, e.observedAt, e.observedAt,
+            e.ordinal ?? 0, state, turn, end);
+      }
+      if (e.kind.startsWith("turn.") || e.kind.startsWith("tool.")) rescan.add(e.worktreeId);
+    }
+    db.exec("COMMIT");
+    return { changed, rescan };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function short(key: string) { return key.slice(8, 16); }
+
+export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) {
+  const sessions = new Map<string, Session[]>();
+  for (const record of db.prepare(`SELECT *, max(id) FROM bindings
+    GROUP BY worktree_id, source, session_key ORDER BY last_at DESC, id DESC`).iterate()) {
+    const id = String(record.worktree_id);
+    const values = sessions.get(id) ?? [];
+    const state = record.state as Activity;
+    const at = String(record.last_at);
+    values.push({
+      source: record.source as Source, key: short(String(record.session_key)),
+      parent: record.parent_key ? short(String(record.parent_key)) : null, at,
+      state: ["idle", "running", "permission"].includes(state) && now - Date.parse(at) >= silence ? "stale" : state,
+    });
+    sessions.set(id, values);
+  }
+  const changed: string[] = [];
+  for (const row of rows) {
+    const next = sessions.get(row.id) ?? [];
+    if (JSON.stringify(row.sessions) !== JSON.stringify(next)) {
+      changed.push(row.id);
+      row.sessions = next;
+    }
+  }
+  return changed;
+}
+
+export function activityHistory(db: DatabaseSync, id: string) {
+  const history: ActivityRecord[] = [];
+  for (const row of db.prepare(`SELECT source,session_key,kind,observed_at,held FROM events
+    WHERE worktree_id=? ORDER BY observed_at DESC, ordinal DESC, seq DESC LIMIT 200`).iterate(id)) {
+    const previous = history.at(-1);
+    const key = short(String(row.session_key));
+    if (previous && previous.key === key && previous.source === row.source && previous.held === row.held &&
+        previous.kind === row.kind && previous.kind.startsWith("tool.")) {
+      previous.count++;
+    } else {
+      history.push({ source: row.source as Source, key, kind: row.kind as ActivityEvent["kind"],
+        at: String(row.observed_at), held: row.held as ActivityRecord["held"], count: 1 });
+    }
+  }
+  return history;
+}

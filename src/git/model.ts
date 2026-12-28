@@ -98,6 +98,7 @@ export interface Discovery {
   candidates: string[];
   issues: Issue[];
   entries: Inspection[];
+  focused?: boolean;
   attempts: number;
 }
 

@@ -12,18 +12,23 @@ export async function scan(db: DatabaseSync, repositories: Repository[], options
   git?: Git;
   scanId?: string;
   now?: () => Date;
+  focus?: Map<Repository, Set<string>>;
 } = {}): Promise<Scan> {
   const scanId = scanKey.parse(options.scanId ?? randomUUID());
-  const key = createHash("sha256").update(JSON.stringify(repositories)).digest("hex");
-  const replay = readScan(db, scanId, key);
+  const key = createHash("sha256").update(JSON.stringify(repositories));
+  const focus = options.focus;
+  if (focus?.size) key.update(JSON.stringify(repositories.map(repo => [...(focus.get(repo) ?? [])].sort())));
+  const configKey = key.digest("hex");
+  const replay = readScan(db, scanId, configKey);
   if (replay) return replay;
   const before = sequence(db);
   const git = options.git ?? reader();
   const seen = new Set<string>();
   const data: Discovery[] = [];
   for (const config of repositories) {
-    data.push(await discover(config, git, (common, admin, identity) => lookupWorktree(db, common, admin, identity), seen));
+    data.push(await discover(config, git, (common, admin, identity) => lookupWorktree(db, common, admin, identity),
+      seen, options.focus?.get(config)));
   }
   const at = (options.now?.() ?? new Date()).toISOString();
-  return saveScan(db, before, scanId, key, at, data);
+  return saveScan(db, before, scanId, configKey, at, data);
 }

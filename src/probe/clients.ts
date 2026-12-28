@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { channel, initialize, interruptClaude, interruptCodex } from "./control.ts";
 import type { endpoint, Scenario } from "./endpoint.ts";
 import type { Source } from "../contracts.ts";
+import { additions } from "../activity/setup.ts";
 import type { Lab } from "./lab.ts";
 import { hookNames, ProbeError } from "./layout.ts";
 
@@ -21,7 +22,7 @@ function command(product: Source) {
   return existsSync(npm) ? [process.execPath, npm] : ["codex"];
 }
 
-function hooks(product: Source, lab: Lab) {
+function hooks(product: Source, lab: Lab, activity?: string) {
   const args = [join(import.meta.dirname, "hook.ts"), product, lab.root];
   if (args.some(arg => /["$%\x60\r\n]/.test(arg))) throw new ProbeError("試験用パスを引用できません");
   const command = "node " + args.map(s => quote(s.replaceAll("\\", "/"))).join(" ");
@@ -33,10 +34,20 @@ function hooks(product: Source, lab: Lab) {
   const settings = Object.fromEntries(hookNames(product).map(name => [
     name, [{ hooks: name === "UserPromptSubmit" ? [peer, handler] : [handler] }],
   ]));
+  const commands = [handler.command, peer.command];
+  let count = hookNames(product).length + 1;
+  if (activity) {
+    const diff = additions(product, activity, { hooks: settings });
+    for (const [name, groups] of Object.entries(diff.append)) {
+      settings[name]!.push(...groups);
+      commands.push(groups[0]!.hooks[0]!.command);
+      count++;
+    }
+  }
   const file = join(product === "claude" ? lab.env.CLAUDE_CONFIG_DIR : lab.env.CODEX_HOME,
     product === "claude" ? "settings.json" : "hooks.json");
   writeFileSync(file, quote({ hooks: settings }));
-  return { file, commands: [handler.command, peer.command] };
+  return { file, commands, count };
 }
 
 function codexConfig(lab: Lab, base: string, scenario: Scenario) {
@@ -81,12 +92,13 @@ async function listHooks(bin: string[], lab: Lab): Promise<Hook[]> {
   }
 }
 
-export async function probe(product: Source, lab: Lab, api: Awaited<ReturnType<typeof endpoint>>, scenario: Scenario) {
+export async function probe(product: Source, lab: Lab, api: Awaited<ReturnType<typeof endpoint>>, scenario: Scenario,
+  activity?: string) {
   const bin = command(product);
   const options = { cwd: scenario === "denied" ? lab.main : lab.cwd, env: lab.env, windowsHide: true };
   const version = spawnSync(bin[0]!, [...bin.slice(1), "--version"], { ...options, timeout: 8000, encoding: "utf8" });
   if (version.status !== 0) throw new ProbeError("CLI を起動できません");
-  const definitions = hooks(product, lab);
+  const definitions = hooks(product, lab, activity);
   const args: string[] = [];
   const prompt = "接続を試験します。";
   const interrupt = scenario === "interrupt";
@@ -105,7 +117,7 @@ export async function probe(product: Source, lab: Lab, api: Awaited<ReturnType<t
   } else {
     const config = codexConfig(lab, api.base, scenario);
     const entries = await listHooks(bin, lab);
-    if (entries.length !== hookNames(product).length + 1 || entries.some(entry =>
+    if (entries.length !== definitions.count || entries.some(entry =>
       resolve(entry.sourcePath) !== definitions.file || !definitions.commands.includes(entry.command) ||
       entry.trustStatus !== "untrusted")) {
       throw new ProbeError("試験用のフックと一致しません");

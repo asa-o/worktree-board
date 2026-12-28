@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -33,7 +33,7 @@ test("CLI は相対パスの明示設定を読み、DB の再オープン後も�
   assert.deepEqual(JSON.parse(historic.stdout), [saved]);
   const reopened = openBoard(file, true);
   try {
-    assert.equal(reopened.prepare("PRAGMA user_version").get()!.user_version, 1);
+    assert.equal(reopened.prepare("PRAGMA user_version").get()!.user_version, 2);
     assert.equal(reopened.prepare("PRAGMA journal_mode").get()!.journal_mode, "wal");
     assert.equal(reopened.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
     assert.equal(sequence(reopened), 2);
@@ -84,6 +84,34 @@ test("初期化時に別用途や将来版の DB を更新しない", t => {
     assert.throws(() => openBoard(path), StorageError);
     assert.deepEqual(readFileSync(path), bytes);
   }
+});
+
+test("版1の WAL を含む整合した控えを残し、作業場所IDと走査履歴を維持したまま版2に移行する", async t => {
+  const { data, run, configs } = gitLab(t);
+  const path = join(data, "旧版.sqlite");
+  const old = openBoard(path);
+  try {
+    old.exec("DROP TABLE bindings; DROP TABLE events; DROP TABLE hook_namespace; PRAGMA user_version=1");
+    const expected = await scan(old, configs({}), { git: run });
+    const read = openBoard(path, true);
+    assert.equal(read.prepare("PRAGMA user_version").get()!.user_version, 1);
+    read.close();
+    assert.ok(!readdirSync(data).some(file => file.includes(".v1-")));
+    const current = openBoard(path);
+    try {
+      assert.equal(current.prepare("PRAGMA user_version").get()!.user_version, 2);
+      assert.deepEqual(history(current), [expected]);
+      assert.equal(current.prepare("SELECT count(*) n FROM events").get()!.n, 0);
+    } finally { current.close(); }
+    const backups = readdirSync(data).filter(file => file.includes(".v1-"));
+    assert.equal(backups.length, 1);
+    const backup = openBoard(join(data, backups[0]!), true);
+    try {
+      assert.equal(backup.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
+      assert.equal(backup.prepare("PRAGMA user_version").get()!.user_version, 1);
+      assert.deepEqual(history(backup), [expected]);
+    } finally { backup.close(); }
+  } finally { old.close(); }
 });
 
 test("保存途中の異常は全体をロールバックし、同じ走査IDで再試行できる", async t => {

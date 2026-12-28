@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { activitySchema } from "../activity/schema.ts";
+import { StorageError } from "./storage.ts";
 import type { RepositoryId, WorktreeId } from "../contracts.ts";
 import type { Discovery, Inspection, Observation, RepositoryResult, Scan } from "./model.ts";
 
@@ -39,7 +41,7 @@ CREATE TABLE observations (
 CREATE INDEX by_worktree ON observations(worktree_id, id);
 `;
 
-export class StorageError extends Error {}
+export { StorageError };
 
 export function openBoard(path: string, readOnly = false) {
   const db = new DatabaseSync(path, { readOnly, timeout: 3000, enableForeignKeyConstraints: true });
@@ -50,9 +52,16 @@ export function openBoard(path: string, readOnly = false) {
       // 版0は空のDBに限定。既存データを伴う移行はこの分岐で行わない。
       db.exec("BEGIN IMMEDIATE");
       db.exec(schema);
-      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=1; COMMIT");
-    } else if (app !== application || version !== 1) {
+      db.exec(activitySchema);
+      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=2; COMMIT");
+    } else if (app !== application || (version !== 1 && version !== 2)) {
       throw new StorageError("未対応のデータベースです");
+    } else if (version === 1 && !readOnly) {
+      // WAL を含む整合した控えができてから移行する。読み取り専用の履歴表示では移行しない。
+      db.prepare("VACUUM INTO ?").run(path + ".v1-" + randomUUID() + ".sqlite");
+      db.exec("BEGIN IMMEDIATE");
+      db.exec(activitySchema);
+      db.exec("PRAGMA user_version=2; COMMIT");
     }
     if (!readOnly) db.exec("PRAGMA journal_mode=WAL");
     return db;
@@ -175,11 +184,13 @@ function reconcile(db: DatabaseSync, repo: RepositoryId, data: Discovery, at: st
   }
 
   const absent: Observation[] = [];
-  const complete = !data.issues.length && data.entries.every(entry => entry.identity);
+  const complete = !data.focused && !data.issues.length && data.entries.every(entry => entry.identity);
   for (const old of remaining) {
+    // 優先走査で省いた場所の存在と最終観測時刻は変更しない。
+    const replaced = data.entries.some(row => row.adminDir === old.admin_dir && row.identity !== old.identity);
+    if (data.focused && !replaced) continue;
     const previous = db.prepare("SELECT payload FROM observations WHERE worktree_id=? ORDER BY id DESC LIMIT 1").get(old.id)!;
     const last: Observation = JSON.parse(String(previous.payload));
-    const replaced = data.entries.some(row => row.adminDir === old.admin_dir && row.identity !== old.identity);
     const since = old.missing_since ?? (complete || replaced ? at : null);
     const endedAt = complete && since && Date.parse(at) - Date.parse(since) >= 30000 ? at : null;
     db.prepare("UPDATE worktrees SET missing_since=?, ended_at=? WHERE id=?").run(since, endedAt, old.id);

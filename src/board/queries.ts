@@ -67,7 +67,7 @@ export function readRows(db: DatabaseSync, projects: Project[]) {
     const archived = item.ended_at ? "ended" : active.has(projectId) ? null : "stopped";
     const latest = snapshot(String(item.payload));
     const past = archived && latest.presence !== "registered" ? lastSeen.get(id) : undefined;
-    rows.push({ id, projectId, archived, endedAt: item.ended_at as string | null,
+    rows.push({ id, projectId, archived, endedAt: item.ended_at as string | null, sessions: [],
       snapshot: past ? snapshot(String(past.payload)) : latest });
   }
   // 管理先を照合できなかった場所には、同じパスの古いIDを流用しない。
@@ -79,7 +79,7 @@ export function readRows(db: DatabaseSync, projects: Project[]) {
       WHERE r.repo_id=sr.repo_id ORDER BY s.seq DESC LIMIT 1)`).all()) {
     const projectId = item.repo_id as RepositoryId;
     if (active.has(projectId)) rows.push({ id: "ob_" + item.id, projectId,
-      snapshot: snapshot(String(item.payload)), archived: null, endedAt: null });
+      snapshot: snapshot(String(item.payload)), archived: null, endedAt: null, sessions: [] });
   }
   return rows;
 }

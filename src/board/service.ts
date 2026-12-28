@@ -2,10 +2,12 @@ import { EventEmitter } from "node:events";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { repositoryId, worktreeId, type RepositoryId } from "../contracts.ts";
+import { inbox } from "../activity/inbox.ts";
+import { activityHistory, attachSessions, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
 import { canonical } from "../git/inspect.ts";
 import { branch, issueOf, parseConfig, type Repository } from "../git/model.ts";
-import { parseRefs } from "../git/parse.ts";
+import { parseList, parseRefs } from "../git/parse.ts";
 import { read, reader, type Git } from "../git/read.ts";
 import { scan } from "../git/scan.ts";
 import type { Board, Detail, Diagnostics, Recheck } from "./model.ts";
@@ -22,17 +24,37 @@ const update = z.union([
   z.strictObject({ worktreeId, target: branch.nullable() }),
 ]);
 
-export function boardService(db: DatabaseSync, config: Settings, git: Git = reader()) {
+export function boardService(db: DatabaseSync, config: Settings, git: Git = reader(),
+  options: { root?: string; now?: () => number } = {}) {
+  const now = options.now ?? Date.now;
   let state = readState(db, config.repositories);
+  const receiver = inbox(db, options.root);
+  attachSessions(db, state.rows, now());
+  let sequence = state.sequence + Number(db.prepare("SELECT coalesce(max(seq),0) AS n FROM events").get()!.n);
   const changes = new EventEmitter();
   let failed = false;
   let editing = false;
   let running: Promise<void> | undefined;
-  const queued = new Set<Repository>();
+  const queued = new Map<Repository, Set<string> | undefined>();
+  let timer: NodeJS.Timeout | undefined;
+  const priority = new Map<string, number>();
+  let lastActive = now(), lastList = now(), lastFull = now(), lastExpiry = now();
+  let listing: Promise<void> | undefined;
+
+  function notify(ids?: string[]) {
+    if (!ids || ids.length) sequence++;
+    changes.emit("change", ids);
+  }
+
+  function reload(scanned: RepositoryId[] = []) {
+    state = readState(db, config.repositories);
+    attachSessions(db, state.rows, now());
+    receiver.sync(state.projects, scanned);
+  }
 
   function diagnostics(): Diagnostics {
-    const { sequence, observedAt, partial } = state;
-    return { sequence, observedAt, partial, scanning: !!running, failed };
+    const { observedAt, partial } = state;
+    return { sequence, observedAt, partial, scanning: !!running, failed, reception: receiver.status };
   }
 
   function list(history: boolean): Board {
@@ -50,7 +72,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
 
   function detail(id: string): Detail {
     const row = findRow(id);
-    return { sequence: state.sequence, row, events: timeline(db, row) };
+    return { sequence, row, events: timeline(db, row), activity: activityHistory(db, id) };
   }
 
   function registered(id: RepositoryId) {
@@ -62,17 +84,32 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
 
   async function drain() {
     while (queued.size) {
-      const repos = Array.from(queued);
+      const repos = Array.from(queued.keys());
+      const focus = new Map<Repository, Set<string>>();
+      for (const [repo, paths] of queued) if (paths) focus.set(repo, paths);
       queued.clear();
-      await scan(db, repos, { git });
-      state = readState(db, config.repositories);
+      const result = await scan(db, repos, { git, focus, now: () => new Date(now()) });
+      const before = state;
+      reload(result.repositories.flatMap((r, i) => r.repositoryId && !r.issues.length && !focus.has(repos[i]!) ?
+        [r.repositoryId] : []));
       failed = false;
-      changes.emit("change");
+      const ids = result.repositories.flatMap(r => r.worktrees.map(w => w.worktreeId));
+      const sameList = focus.size === repos.length && state.rows.length === before.rows.length &&
+        state.rows.every((row, i) => row.id === before.rows[i]?.id && row.archived === before.rows[i]?.archived) &&
+        state.projects.every((p, i) => {
+          const old = before.projects[i];
+          return old?.id === p.id && JSON.stringify(p.candidates) === JSON.stringify(old.candidates) &&
+            JSON.stringify(p.issues) === JSON.stringify(old.issues);
+        });
+      notify(sameList && ids.every(id => id !== null) ? ids : undefined);
     }
   }
 
-  function schedule(repositories: Repository[]) {
-    for (const repo of repositories) queued.add(repo);
+  function schedule(repositories: Repository[], paths?: Set<string>) {
+    for (const repo of repositories) {
+      if (!queued.has(repo) || !paths) queued.set(repo, paths && new Set(paths));
+      else for (const path of paths) queued.get(repo)?.add(path);
+    }
     if (!running && queued.size) {
       running = drain().catch(() => {
         queued.clear();
@@ -80,11 +117,89 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
         throw new RequestError(500, "再取得に失敗しました。保存済みの結果を表示しています。");
       }).finally(() => {
         running = undefined;
-        changes.emit("change");
+        notify([]);
       });
-      changes.emit("change");
+      notify([]);
     }
     return running;
+  }
+
+  function background(repos: Repository[], paths?: Set<string>) {
+    void schedule(repos, paths)?.catch(() => { /* 失敗は診断に反映済み。 */ });
+  }
+
+  async function checkRegistrations() {
+    for (const repo of config.repositories) {
+      const project = state.projects.find(p => p.monitoring && p.path === repo.path);
+      const rows = state.rows.filter(row => row.projectId === project?.id && !row.archived);
+      let changed = true;
+      try {
+        const list = parseList(await read(git, repo.path, "worktree", "list", "--porcelain", "-z"));
+        changed = !!project?.issues.length || list.length !== rows.length || rows.some(({ snapshot: s }) =>
+          s.presence !== "registered" || !list.some(entry => entry.path === s.path && entry.head === s.head &&
+            entry.branch === s.branch && entry.locked === s.locked && entry.prunable === s.prunable));
+      } catch { /* 通常の走査で取得失敗を記録する。 */ }
+      if (changed && !editing && config.repositories.includes(repo)) background([repo]);
+    }
+  }
+
+  // ファイル監視の取りこぼし、起動前の通知、保存先が一時的に利用できない場合も再読込で回復する。
+  function tick() {
+    const at = now();
+    const status = JSON.stringify(receiver.status);
+    const { changed, rescan, discover } = receiver.collect(state.projects, at);
+    if (changed.size || at - lastExpiry >= 1000) {
+      lastExpiry = at;
+      for (const id of attachSessions(db, state.rows, at)) changed.add(id);
+    }
+    if (changed.size || status !== JSON.stringify(receiver.status)) notify([...changed]);
+    for (const id of rescan) if (!priority.has(id)) priority.set(id, at + 500);
+    for (const id of discover) background([registered(id)]);
+    if (editing) return;
+    if (at - lastFull >= 300_000) {
+      lastFull = lastList = lastActive = at;
+      priority.clear();
+      background(config.repositories);
+      return;
+    }
+    if (at - lastList >= 30_000 && !listing) {
+      lastList = at;
+      listing = checkRegistrations().finally(() => { listing = undefined; });
+    }
+    if (at - lastActive >= 15_000) {
+      lastActive = at;
+      for (const row of state.rows) {
+        if (row.sessions.some(s => (s.state === "running" || s.state === "permission") &&
+            at - Date.parse(s.at) < silence)) priority.set(row.id, at);
+      }
+    }
+    const targets = new Map<Repository, Set<string>>();
+    for (const [id, due] of priority) {
+      if (due > at) continue;
+      priority.delete(id);
+      const row = state.rows.find(r => r.id === id && !r.archived);
+      if (!row) continue;
+      const repo = registered(row.projectId);
+      const paths = targets.get(repo) ?? new Set<string>();
+      paths.add(row.snapshot.path);
+      targets.set(repo, paths);
+    }
+    for (const [repo, paths] of targets) background([repo], paths);
+  }
+
+  function watch() {
+    if (timer) return;
+    receiver.sync(state.projects);
+    tick();
+    timer = setInterval(tick, 250);
+    timer.unref();
+  }
+
+  async function close() {
+    clearInterval(timer);
+    timer = undefined;
+    await listing;
+    await running?.catch(() => {});
   }
 
   async function rescan(input: unknown) {
@@ -150,8 +265,8 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
         }
       }
       config.save(next);
-      state = readState(db, config.repositories);
-      changes.emit("change");
+      reload();
+      notify();
       if (changed) await schedule([changed]);
     } finally {
       editing = false;
@@ -185,6 +300,6 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  return { changes, diagnostics, list, detail, rescan, configure, recheck, idle: () => running };
+  return { changes, diagnostics, list, detail, rescan, configure, recheck, watch, tick, close, idle: () => running };
 }
 export type BoardService = ReturnType<typeof boardService>;

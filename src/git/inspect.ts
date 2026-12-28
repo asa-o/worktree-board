@@ -16,7 +16,7 @@ export function canonical(path: string) {
   return resolve(value).replace(/^[a-z]:/, drive => drive.toUpperCase());
 }
 
-function identityOf(admin: string) {
+export function identityOf(admin: string) {
   const info = statSync(admin, { bigint: true });
   return [info.dev, info.ino, info.birthtimeNs].join(":");
 }
@@ -168,7 +168,8 @@ async function parallel<T, R>(items: T[], processItem: (item: T) => Promise<R>):
   return results;
 }
 
-export async function discover(config: Repository, git: Git, lookup: Lookup, seen: Set<string>): Promise<Discovery> {
+export async function discover(config: Repository, git: Git, lookup: Lookup, seen: Set<string>,
+  focus?: Set<string>): Promise<Discovery> {
   const result: Discovery = { config, commonDir: null, entries: [], candidates: [], issues: [], attempts: 0 };
   try {
     const cwd = canonical(config.path);
@@ -185,7 +186,11 @@ export async function discover(config: Repository, git: Git, lookup: Lookup, see
     for (let attempt = 1; attempt <= 2; attempt++) {
       result.attempts = attempt;
       const start = await snapshot(git, cwd);
-      const registrations = parseList(start.list);
+      const all = parseList(start.list);
+      const selected = focus?.size ? all.filter(entry => focus.has(entry.path)) : undefined;
+      // 優先走査中に対象が移動・消失したら、登録全体を照合し直す。
+      const registrations = selected && selected.length === focus?.size ? selected : all;
+      result.focused = registrations.length < all.length;
       const compare = comparator(git, cwd, dirs[1] === "true", config.mappings);
       result.candidates = [...start.refs.keys()].filter(ref => ref.startsWith("refs/heads/")).map(ref => ref.slice(11));
       const rows = await parallel(registrations, entry => inspectTree(git, config, common, entry, start.refs, compare, lookup));

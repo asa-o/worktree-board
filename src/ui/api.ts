@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import type { Board, Detail } from "../board/model.ts";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import type { Board, Detail, Update } from "../board/model.ts";
 
 function credentials() {
   const token = location.hash.slice(1);
@@ -27,7 +27,7 @@ export async function api<T>(path: string, input?: object, method = input ? "POS
 }
 
 // Authorization を URL に含めずに SSE を受け取る。接続し直したら必ず一覧を取り直す。
-function subscribe(invalidate: () => void, status: (message: string) => void) {
+function subscribe(update: (message: Update, signal: AbortSignal) => Promise<void>, status: (message: string) => void) {
   const controller = new AbortController();
   const { signal } = controller;
   let retry = 0;
@@ -44,9 +44,11 @@ function subscribe(invalidate: () => void, status: (message: string) => void) {
         buffer += value;
         const events = buffer.split("\n\n");
         buffer = events.pop()!;
-        if (events.some(event => event.includes("data: "))) {
+        for (const event of events) {
+          const line = event.split("\n").find(line => line.startsWith("data: "));
+          if (!line || signal.aborted) continue;
           status("");
-          invalidate();
+          await update(JSON.parse(line.slice(6)), signal);
         }
       }
     } catch { /* 接続が戻ったら再取得する。 */ }
@@ -64,35 +66,77 @@ export function useBoard(history: boolean, selected: string | null) {
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const [data, setData] = useState<{ board: Board; history: boolean }>();
   const [detail, setDetail] = useState<Detail>();
+  const [detailRevision, reloadDetail] = useState(0);
   const [connection, setConnection] = useState("");
   const [error, setError] = useState("");
   const [detailError, setDetailError] = useState("");
+  const applyDetail = useEffectEvent((value: Detail) => {
+    if (value.row.id !== selected) return;
+    setDetailError("");
+    setDetail(old => old?.row.id === selected && old.sequence > value.sequence ? old : value);
+  });
   useEffect(() => {
-    let stop = subscribe(refresh, setConnection);
+    const controller = new AbortController();
+    const path = history ? "history" : "overview";
+    let current: Board | undefined;
+    function show(board: Board) {
+      current = board;
+      setData({ board, history });
+      setError("");
+    }
+    async function load(signal: AbortSignal) {
+      try {
+        const board = await api<Board>(path, undefined, "GET", signal);
+        if (!signal.aborted) {
+          show(board);
+          reloadDetail(n => n + 1);
+        }
+      } catch (e) {
+        if (!signal.aborted) {
+          current = undefined;
+          setError((e as Error).message);
+        }
+      }
+    }
+    const first = load(controller.signal);
+    let initial = true;
+    async function update({ changed, ...status }: Update, signal: AbortSignal) {
+      await first;
+      if (signal.aborted) return;
+      const opening = initial;
+      initial = false;
+      if (opening && current && current.sequence === status.sequence) {
+        show({ ...current, ...status });
+        return;
+      }
+      // 行の追加・削除、通番の飛び、再接続時は件数を含め全体を照合し直す。
+      if (!current || !changed || status.sequence > current.sequence + (changed.length ? 1 : 0)) return load(signal);
+      if (status.sequence < current.sequence) return;
+      try {
+        const values = await Promise.all(changed.map(id => api<Detail>("worktrees/" + id, undefined, "GET", signal)));
+        if (signal.aborted) return;
+        const patch = new Map(values.map(value => [value.row.id, value]));
+        show({ ...current, ...status, rows: current.rows.map(row => patch.get(row.id)?.row ?? row) });
+        for (const value of values) applyDetail(value);
+      } catch {
+        if (!signal.aborted) await load(signal);
+      }
+    }
+    let stop = subscribe(update, setConnection);
     // オフラインに切り替わっても既存のストリームが直ちに閉じないブラウザがある。
     const reconnect = () => {
       stop();
       setConnection("更新通知に再接続中です。表示は前回の取得時点です。");
-      stop = subscribe(refresh, setConnection);
+      stop = subscribe(update, setConnection);
     };
     window.addEventListener("offline", reconnect);
     window.addEventListener("online", reconnect);
     return () => {
+      controller.abort();
       window.removeEventListener("offline", reconnect);
       window.removeEventListener("online", reconnect);
       stop();
     };
-  }, [refresh]);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    api<Board>(history ? "history" : "overview", undefined, "GET", signal).then(board => {
-      if (!signal.aborted) {
-        setData({ board, history });
-        setError("");
-      }
-    }).catch(e => { if (!signal.aborted) setError(e.message); });
-    return () => controller.abort();
   }, [history, revision]);
   useEffect(() => {
     setDetailError("");
@@ -100,10 +144,10 @@ export function useBoard(history: boolean, selected: string | null) {
     const controller = new AbortController();
     const { signal } = controller;
     api<Detail>("worktrees/" + selected, undefined, "GET", signal).then(value => {
-      if (!signal.aborted) setDetail(value);
+      if (!signal.aborted) applyDetail(value);
     }).catch(e => { if (!signal.aborted) setDetailError(e.message); });
     return () => controller.abort();
-  }, [selected, revision]);
+  }, [selected, detailRevision]);
   const save: Save = async (path, body, method = "POST") => {
     try { await api(path, body, method); }
     finally { refresh(); }

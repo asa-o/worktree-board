@@ -2,16 +2,17 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent }
 import { createRoot } from "react-dom/client";
 import {
   Activity, CheckCircle2, Clock3, GitBranch, GitMerge, History, LayoutGrid, ListFilter,
-  Monitor, Plus, RefreshCw, Search, Settings2, TriangleAlert, X,
+  Monitor, Plus, Radio, RefreshCw, Search, Settings2, TriangleAlert, X,
 } from "lucide-react";
 import type { Board, BoardRow, Project } from "../board/model.ts";
 import { reasons } from "../git/labels.ts";
 import { useBoard } from "./api.ts";
+import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, ProjectMark, Result } from "./Detail.tsx";
 import { Modal, Settings } from "./Settings.tsx";
 import {
   attention, branchName, categories, changed, changes, changeText, clock, initial, loadFilters, orders,
-  select, stamp, subject, type Filters,
+  products, select, stamp, subject, type Filters,
 } from "./view.ts";
 import "./style.css";
 
@@ -48,8 +49,9 @@ function Navigation({ board, view, filter, filters, settings }: {
     <button className="settings-button" onClick={settings} aria-label="プロジェクト設定"><Settings2 /><span>プロジェクト設定</span></button>
     <div className="connections">
       <h2>連携状態</h2>
-      <p>Claude Code<span>未設定</span></p>
-      <p>Codex<span>未設定</span></p>
+      {(["claude", "codex"] as const).map(source =>
+        <p key={source}>{products[source]}<span data-status={connection(board.reception, source)}>
+          {connection(board.reception, source)}</span></p>)}
       <p><Monitor />ローカル環境</p>
     </div>
   </nav>;
@@ -73,6 +75,9 @@ function Controls({ filters, view, filter }: { filters: Filters; view: View; fil
       <Search /><input type="search" id="search" aria-label="検索" placeholder="件名、ブランチ、パス、IDを検索" value={filters.query}
         onChange={e => filter({ query: e.target.value })} />
     </div>
+    <select value={filters.source} aria-label="担当" onChange={e => filter({ source: e.target.value as Filters["source"] })}>
+      <option value="">全担当</option><option value="claude">Claude Code</option><option value="codex">Codex</option>
+    </select>
     <select value={filters.change} aria-label="変更の有無" onChange={e => filter({ change: e.target.value as Filters["change"] })}>
       {changes.map(value => <option key={value}>{value}</option>)}
     </select>
@@ -90,8 +95,8 @@ function Row({ row, project, selected, choose }: {
   row: BoardRow; project: Project; selected: boolean; choose: (id: string) => void;
 }) {
   const { snapshot: s, archived, id } = row;
-  const reason = attention(s);
-  const at = row.endedAt ?? s.observedAt;
+  const reason = attention(s, archived ? [] : row.sessions);
+  const at = row.endedAt ?? row.sessions[0]?.at ?? s.observedAt;
   function move(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
@@ -113,10 +118,7 @@ function Row({ row, project, selected, choose }: {
       </span>
       {reason && <small className="warning"><TriangleAlert />{reason}</small>}
     </span>
-    <span className="activity">
-      <span>{archived ? archived === "ended" ? "登録終了" : "監視停止" : "未接続"}</span>
-      <small>{archived ? "最終記録" : "段階未報告"}</small>
-    </span>
+    <ActivityCell row={row} />
     <span className="comparison">
       <Result value={s} /><small>→ <code>{s.target ?? "未設定"}</code></small>
     </span>
@@ -124,7 +126,7 @@ function Row({ row, project, selected, choose }: {
       <span className={changed(s) === 0 ? "" : "warning"}>{changeText(s)}</span>
       <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
     </span>
-    <time dateTime={at} title={stamp(at)}>{clock(at)}</time>
+    <time dateTime={at} title={(row.endedAt ? "登録終了 " : row.sessions.length ? "最終活動 " : "Git 観測 ") + stamp(at)}>{clock(at)}</time>
   </button>;
 }
 
@@ -143,7 +145,8 @@ function Empty({ board, filters, reset, settings }: {
     <GitBranch /><h2>追加の作業場所はありません</h2><p>「メインも表示」を選ぶと管理元も確認できます。</p></div>;
   return <div className="empty">
     <ListFilter /><h2>条件に一致する作業場所はありません</h2>
-    {["稼働中", "取り込み待ち"].includes(filters.category) && <p>エージェント連携は未設定です。Git の情報だけではこの分類に入りません。</p>}
+    {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
+    {filters.category === "取り込み待ち" && <p>作業段階の報告は未対応です。</p>}
     <button className="secondary" onClick={reset}><X />絞り込みを解除</button>
   </div>;
 }
@@ -153,6 +156,7 @@ function App() {
   const [selected, choose] = useState<string | null>(null);
   const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
   const [settings, showSettings] = useState(false);
+  const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
   const first = useRef(true);
   const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, selected);
@@ -189,6 +193,7 @@ function App() {
   const project = detail && view.projects.get(detail.row.projectId);
   const conditions = [
     filters.history ? "履歴" : "ワークツリー", current?.name, !filters.main && "追加のみ", filters.query,
+    filters.source && products[filters.source],
     filters.category !== "すべて" && filters.category, filters.change !== changes[0] && filters.change, filters.target,
   ].filter(Boolean).join("・");
   const inspector = selected && <>
@@ -198,16 +203,21 @@ function App() {
         outside={view.rows.some(row => row.id === selected) ? "" : conditions} /> : <p>詳細を読み込み中…</p>}
   </>;
   const issues = projects.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
+  const receptionIssue = board.reception.failure || (["claude", "codex"] as const)
+    .some(source => connection(board.reception, source) === "保存失敗");
   const warning = error || message || (board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
   return <div className="layout" onKeyDown={event => {
-    if (event.key === "Escape" && wide && selected && !settings && event.target !== document.getElementById("search")) close();
+    if (event.key === "Escape" && wide && selected && !settings && !diagnosis && event.target !== document.getElementById("search")) close();
   }}>
     <Navigation board={board} view={view} filters={filters} filter={filter} settings={open} />
     <main>
       <div className="head">
         <div>
-          <h1>{filters.history ? "履歴" : "ワークツリー"}<span className="tag">Git のみ</span></h1>
+          <h1>{filters.history ? "履歴" : "ワークツリー"}
+            <button className={receptionIssue ? "tag error" : "tag"} onClick={() => showDiagnosis(true)}>
+              <Radio />連携診断{receptionIssue && "・要確認"}</button>
+          </h1>
           <p>{current?.name ?? (filters.history ? "全プロジェクト" : "全" + projects.length + "プロジェクト")}<span className="slash"> / </span>
             {filters.history ? "保存した記録" : filters.main ? "メインと追加の作業場所" : "追加の作業場所"}</p>
         </div>
@@ -228,8 +238,8 @@ function App() {
             <label><input type="checkbox" checked={filters.main} onChange={e => filter({ main: e.target.checked })} />メインも表示</label>
           </div>
           <div className="grid labels">
-            <span>先端の件名 / ブランチ</span><span>{filters.history ? "作業場所" : "稼働 / 段階"}</span>
-            <span>取り込み</span><span>未コミット</span><span>{filters.history ? "記録" : "観測"}</span>
+            <span>先端の件名 / ブランチ</span><span>{filters.history ? "作業場所" : "担当 / 稼働"}</span>
+            <span>取り込み</span><span>未コミット</span><span>{filters.history ? "記録" : "最終"}</span>
           </div>
           <div className="rows" aria-label="作業場所の一覧">
             {view.rows.map(row => <Row key={row.id} row={row} project={view.projects.get(row.projectId)!} selected={row.id === selected} choose={choose} />)}
@@ -242,6 +252,7 @@ function App() {
       </div>
     </main>
     {settings && <Settings projects={board.projects} busy={board.scanning} close={() => showSettings(false)} save={save} />}
+    {diagnosis && <Diagnostics reception={board.reception} close={() => showDiagnosis(false)} />}
   </div>;
 }
 

@@ -1,0 +1,364 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { additions, handler } from "../src/activity/setup.ts";
+import { receive } from "../src/activity/receive.ts";
+import { activityEvent, type Source } from "../src/contracts.ts";
+import { boardService } from "../src/board/service.ts";
+import { settings } from "../src/board/settings.ts";
+import { openBoard, sequence } from "../src/git/database.ts";
+import { initial, select } from "../src/ui/view.ts";
+import { gitLab } from "./git-lab.ts";
+
+const hook = join(import.meta.dirname, "../src/activity/hook.ts");
+const products: Source[] = ["claude", "codex"];
+const secret = "token=example-test-only";
+const clock = Date.parse("2026-12-29T01:00:00.000Z");
+
+async function prepare(t: TestContext) {
+  const lab = gitLab(t);
+  const config = settings();
+  config.save(lab.configs({}));
+  const root = join(lab.data, "通知 試験");
+  const folder = join(root, "inbox");
+  let time = clock;
+  const service = boardService(lab.db, config, lab.run, { root, now: () => time });
+  await service.rescan({});
+  const id = service.list(false).rows.find(r => !r.snapshot.main)!.id;
+  const detail = () => service.detail(id);
+  const send = (source: Source, name: string, fields = {}) => receive(root, source, {
+    hook_event_name: name, cwd: lab.cwd, session_id: "demo-session", ...fields,
+  }, new Date(++time).toISOString());
+  function advance(ms = 0) {
+    time += ms;
+    service.tick();
+  }
+  return { ...lab, config, root, folder, service, id, detail, send, advance };
+}
+
+for (const source of products) {
+  test("A1 " + source + " 開始、承認、子、ツール、中断、再開、終了は稼働だけに反映する", async t => {
+    const { service, send, advance, detail, id } = await prepare(t);
+    const snapshot = detail().row.snapshot;
+    const state = () => detail().row.sessions.find(s => !s.parent)?.state;
+    const turn = source === "codex" ? { turn_id: "a" } : {};
+    const notify = async (name: string, fields = {}) => {
+      const result = await send(source, name, fields);
+      assert.ok(result);
+      advance();
+      return result;
+    };
+    await notify("SessionStart");
+    assert.equal(state(), "idle");
+    const start = await notify("UserPromptSubmit", turn);
+    assert.ok(start.turnRef);
+    assert.equal(state(), "running");
+    await notify("PermissionRequest", turn);
+    assert.equal(state(), "permission");
+    const active = select(service.list(false), { ...initial, source, category: "稼働中" });
+    assert.deepEqual(active.counts.slice(0, 4), [1, 1, 1, 0]);
+    assert.equal(active.rows[0]?.id, id);
+    await notify("SessionStart");
+    assert.equal(state(), "permission");
+    const child = { ...turn, agent_id: "child-1" };
+    await notify("SubagentStart", child);
+    await notify("PostToolUse", child);
+    await notify("SubagentStop", child);
+    assert.equal(state(), "permission");
+    assert.equal(detail().row.sessions.length, 2);
+    assert.equal(detail().row.sessions.find(s => s.parent)?.state, "ended");
+    await notify("SubagentStop");
+    assert.equal(detail().activity[0]?.held, "role");
+    assert.equal(state(), "permission");
+    const used = await notify("PostToolUse", { ...turn, tool_use_id: "tool1", tool_response: secret });
+    assert.equal(used.turnRef, start.turnRef);
+    assert.equal(state(), "running");
+    await notify("PostToolUse", { ...turn, tool_use_id: "tool2" });
+    assert.equal(detail().activity[0]?.count, 2);
+    if (source === "claude") {
+      await notify("PostToolUseFailure");
+      assert.equal(state(), "running");
+    }
+    await notify("Interrupt", turn);
+    assert.equal(state(), "interrupted");
+    const next = source === "codex" ? { turn_id: "b" } : {};
+    assert.notEqual((await notify("UserPromptSubmit", next)).turnRef, start.turnRef);
+    assert.equal(state(), "running");
+    await notify("Stop", next);
+    assert.equal(state(), "stopped");
+    assert.equal(select(service.list(false), { ...initial, category: "稼働中" }).rows.length, 0);
+    await notify("SessionEnd");
+    assert.equal(state(), "ended");
+    assert.deepEqual(detail().row.snapshot, snapshot);
+    assert.doesNotMatch(JSON.stringify(detail()), /"stage"|"verification"|demo-session|example-test-only/);
+  });
+
+  test("A2 " + source + " 通知の再送・逆順・過去の終了と同じ場所の別セッションを分離する", async t => {
+    const { folder, service, send, advance, detail, db } = await prepare(t);
+    const native = (n: number) => source === "codex" ? { turn_id: "turn" + n } : {};
+    await send(source, "UserPromptSubmit", native(1));
+    const stop = await send(source, "Stop", native(1));
+    assert.ok(stop);
+    const stopFile = readdirSync(folder).find(file => readFileSync(join(folder, file), "utf8").includes(stop.eventId))!;
+    renameSync(join(folder, stopFile), join(folder, "遅延.tmp"));
+    await send(source, "UserPromptSubmit", native(2));
+    await send(source, "UserPromptSubmit", { ...native(2), session_id: "other" });
+    advance();
+    renameSync(join(folder, "遅延.tmp"), join(folder, stopFile));
+    advance();
+    assert.equal(detail().row.sessions.length, 2);
+    assert.ok(detail().row.sessions.every(s => s.state === "running"));
+    assert.equal(detail().activity.find(e => e.kind === "turn.stopped")?.held, "order");
+    const tool = { ...native(2), tool_use_id: "tool-used-only-once" };
+    await send(source, "PostToolUse", tool);
+    await send(source, "PostToolUse", tool);
+    await send(source, "UserPromptSubmit", native(3));
+    await send(source, "Stop", native(2));
+    advance();
+    assert.equal(db.prepare("SELECT count(*) n FROM events WHERE kind='tool.used'").get()!.n, 1);
+    assert.equal(detail().activity[0]?.held, "turn");
+    assert.ok(detail().row.sessions.every(s => s.state === "running"));
+    await send(source, "Stop", { ...native(2), session_id: "other" });
+    advance();
+    assert.deepEqual(detail().row.sessions.map(s => s.state), ["stopped", "running"]);
+    assert.equal(select(service.list(false), { ...initial, category: "稼働中" }).rows.length, 1);
+    assert.equal(readdirSync(folder).length, 0);
+  });
+
+  test("A3 " + source + " 停止中も保存し、トランザクション中断と確定後の再送から復旧する", async t => {
+    const lab = gitLab(t);
+    const config = settings();
+    config.save(lab.configs({}));
+    const file = join(lab.data, "履歴.sqlite");
+    const root = file + ".hooks";
+    const folder = join(root, "inbox");
+    const db = openBoard(file);
+    try { await boardService(db, config, lab.run, { root }).rescan({}); }
+    finally { db.close(); }
+    const payload = { session_id: secret, cwd: lab.cwd, turn_id: secret,
+      prompt: secret, last_assistant_message: secret, tool_input: { command: secret } };
+    const invoke = (name: string) => {
+      const result = spawnSync(process.execPath, [hook, source, root], {
+        cwd: lab.cwd, env: lab.env, windowsHide: true, timeout: 5000, encoding: "utf8",
+        input: JSON.stringify({ ...payload, hook_event_name: name }),
+      });
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout + result.stderr, "");
+    };
+    invoke("UserPromptSubmit");
+    const names = readdirSync(folder);
+    assert.equal(names.length, 1);
+    const stored = readFileSync(join(folder, names[0]!), "utf8");
+    assert.ok(!stored.includes(secret) && !stored.includes("配下"));
+    const saved = activityEvent.parse(JSON.parse(stored));
+    assert.equal(saved.kind, "turn.started");
+    const interrupted = openBoard(file);
+    try {
+      interrupted.exec("CREATE TEMP TRIGGER stop BEFORE INSERT ON bindings BEGIN SELECT RAISE(ABORT,'試験中断'); END");
+      const first = boardService(interrupted, config, lab.run, { root });
+      first.tick();
+      assert.equal(first.diagnostics().reception.failure, "database");
+      assert.equal(interrupted.prepare("SELECT count(*) n FROM events").get()!.n, 0);
+      assert.deepEqual(readdirSync(folder), names);
+    } finally { interrupted.close(); }
+    const resumed = openBoard(file);
+    try {
+      const service = boardService(resumed, config, lab.run, { root });
+      service.tick();
+      assert.equal(service.detail(saved.worktreeId).row.sessions[0]?.state, "running");
+      assert.deepEqual(readdirSync(folder), []);
+      const revision = service.diagnostics().sequence;
+      writeFileSync(join(folder, "再送.ready"), stored);
+      writeFileSync(join(folder, "途中.tmp"), "未完成");
+      service.tick();
+      assert.equal(service.diagnostics().sequence, revision);
+      assert.equal(resumed.prepare("SELECT count(*) n FROM events").get()!.n, 1);
+      assert.deepEqual(readdirSync(folder), ["途中.tmp"]);
+      renameSync(folder, folder + "-off");
+      writeFileSync(folder, "");
+      for (const kind of ["UserPromptSubmit", "PermissionRequest", "Stop"]) invoke(kind);
+      renameSync(folder, folder + "-file");
+      renameSync(folder + "-off", folder);
+      service.tick();
+      assert.equal(service.diagnostics().reception.sources[source].error?.issue, "write");
+      assert.ok(!JSON.stringify(service.diagnostics()).includes(secret));
+    } finally { resumed.close(); }
+  });
+}
+
+test("A1 10分の更新途絶と復帰・別の作業場所への移動を独立して扱う", async t => {
+  const { service, detail, send, advance, main } = await prepare(t);
+  await send("codex", "UserPromptSubmit", { turn_id: "t1" });
+  advance();
+  advance(600000);
+  assert.equal(detail().row.sessions[0]?.state, "stale");
+  assert.equal(select(service.list(false), { ...initial, category: "稼働中" }).rows.length, 0);
+  await service.idle();
+  await send("codex", "PostToolUse", { turn_id: "t1" });
+  advance();
+  assert.equal(detail().row.sessions[0]?.state, "running");
+  await send("codex", "UserPromptSubmit", { turn_id: "t2", cwd: main });
+  await send("codex", "Stop", { turn_id: "t1" });
+  advance();
+  assert.equal(detail().row.sessions[0]?.state, "moved");
+  assert.equal(detail().activity[0]?.held, "place");
+  assert.equal(service.list(false).rows.find(r => r.snapshot.main)?.sessions[0]?.state, "running");
+});
+
+test("A2 同じセッションの別プロセスからの同時受信を排他し、500msで対象だけを走査する", async t => {
+  const { service, db, env, root, folder, cwd, linked, main, detail, advance } = await prepare(t);
+  const before = service.list(false).rows.find(r => r.snapshot.main)?.snapshot.observedAt;
+  writeFileSync(join(linked, "追加"), "試験");
+  writeFileSync(join(main, "対象外"), "試験");
+  await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+    const child = spawn(process.execPath, [hook, "codex", root], { env, cwd, windowsHide: true });
+    child.stdin.end(JSON.stringify({ hook_event_name: "PostToolUse", cwd, session_id: "a", turn_id: "b", tool_use_id: String(i) }));
+    const code = await new Promise<number | null>(resolve => child.once("close", resolve));
+    assert.equal(code, 0);
+  }));
+  assert.equal(readdirSync(folder).length, 6);
+  const ordinals = readdirSync(folder).map(name => JSON.parse(readFileSync(join(folder, name), "utf8")).ordinal);
+  assert.deepEqual(ordinals.sort(), [1, 2, 3, 4, 5, 6]);
+  advance();
+  advance(499);
+  assert.equal(sequence(db), 1);
+  advance(1);
+  await service.idle();
+  assert.equal(sequence(db), 2);
+  assert.equal(detail().row.snapshot.changes?.untracked, 1);
+  assert.equal(service.list(false).rows.find(r => r.snapshot.main)?.snapshot.observedAt, before);
+});
+
+test("対象外・入れ子・未登録・未知・上限超過・不正な受信ファイルを取り込まない", async t => {
+  const { service, main, linked, cwd, root, folder, env, advance, detail, send } = await prepare(t);
+  const nested = join(cwd, "入れ子");
+  const sibling = linked + "別";
+  mkdirSync(join(nested, ".git"), { recursive: true });
+  mkdirSync(sibling);
+  for (const value of [nested, sibling, root, "相対", ""]) {
+    assert.equal(await send("claude", "SessionStart", { cwd: value }), undefined);
+  }
+  writeFileSync(join(sibling, ".git"), "gitdir: " + join(main, ".git"));
+  assert.equal(await send("claude", "SessionStart", { cwd: sibling }), undefined);
+  for (const input of ["{", null, { hook_event_name: "SessionStart", cwd, session_id: "s", prompt: "x".repeat(1024 * 1024) }]) {
+    const result = spawnSync(process.execPath, [hook, "claude", root], { env, cwd, windowsHide: true,
+      input: JSON.stringify(input), timeout: 5000, encoding: "utf8" });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout + result.stderr, "");
+  }
+  assert.equal(await send("codex", "WorktreeCreate"), undefined);
+  assert.equal(await send("codex", "Stop", { session_id: undefined }), undefined);
+  assert.deepEqual(readdirSync(folder), []);
+  writeFileSync(join(folder, "古い.ready"), "{");
+  writeFileSync(join(folder, "長い.ready"), "a".repeat(4097));
+  const event = await send("codex", "SessionStart");
+  writeFileSync(join(folder, "不正.ready"), JSON.stringify({ ...event, eventId: "evt_extra", prompt: secret }));
+  advance();
+  assert.equal(service.diagnostics().reception.invalid, 3);
+  assert.equal(detail().activity.length, 1);
+  await service.configure(detail().row.projectId, { monitoring: false });
+  assert.equal(await send("codex", "SessionStart"), undefined);
+  assert.deepEqual(readdirSync(folder), []);
+});
+
+test("実体パスで最も近い作業場所を選び、登録先から外の Git へのリンクは観測しない", async t => {
+  const { linked, cwd, data, send, id, folder } = await prepare(t);
+  const outside = join(cwd, "外部");
+  const inside = join(data, "追加作業へ");
+  try {
+    symlinkSync(data, outside, process.platform === "win32" ? "junction" : "dir");
+    symlinkSync(linked, inside, process.platform === "win32" ? "junction" : "dir");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    return t.skip("この環境では試験用リンクを作成できません");
+  }
+  assert.equal(await send("codex", "SessionStart", { cwd: outside }), undefined);
+  assert.deepEqual(readdirSync(folder), []);
+  assert.equal((await send("codex", "SessionStart", { cwd: inside }))?.worktreeId, id);
+});
+
+test("受信箱の消失から定期監視を再開し、同じIDの両製品を別々に扱う", async t => {
+  const { folder, service, send, detail } = await prepare(t);
+  renameSync(folder, folder + "-off");
+  assert.equal(await send("claude", "Stop"), undefined);
+  service.watch();
+  try {
+    await t.waitFor(() => assert.equal(service.diagnostics().reception.failure, null), { timeout: 3000 });
+    assert.equal(service.diagnostics().reception.sources.claude.error?.issue, "write");
+    await Promise.all(products.map(source => send(source, "UserPromptSubmit", { turn_id: "same" })));
+    await t.waitFor(() => assert.equal(detail().row.sessions.length, 2), { timeout: 3000 });
+    assert.equal(new Set(detail().row.sessions.map(s => s.key)).size, 2);
+    const current = select(service.list(false), { ...initial, category: "要確認" });
+    assert.equal(current.rows.length, 1);
+    assert.equal(current.counts[2], 1);
+  } finally { await service.close(); }
+});
+
+test("活動中は15秒で再取得し、30秒で新設を検出して5分で全体を走査する", async t => {
+  const { service, advance, send, git, main, linked, data, db, detail } = await prepare(t);
+  await send("claude", "UserPromptSubmit");
+  advance();
+  advance(500);
+  await service.idle();
+  writeFileSync(join(linked, "編集"), "試験");
+  advance(14500);
+  await service.idle();
+  assert.equal(detail().row.snapshot.changes?.untracked, 1);
+  await send("claude", "SessionEnd");
+  advance();
+  git(main, "worktree", "add", "-q", "-b", "timer", join(data, "定期取得"));
+  advance(15000);
+  await t.waitFor(() => assert.equal(service.list(false).rows.length, 3), { timeout: 15000 });
+  const count = sequence(db);
+  advance(270000);
+  await service.idle();
+  assert.equal(sequence(db), count + 1);
+});
+
+test("登録済みの共通 Git に追加された直後は仮名で保留し、走査後に一致した世代にだけ反映する", async t => {
+  const { main, git, root, folder, send, service, advance } = await prepare(t);
+  const path = join(root, "..", "..", "新しい 作業");
+  git(main, "worktree", "add", "-q", "-b", "new", path);
+  const result = await send("claude", "UserPromptSubmit", { cwd: path });
+  assert.ok(result?.pendingRepository);
+  assert.ok(!JSON.stringify(result).includes("新しい"));
+  advance();
+  assert.equal(service.diagnostics().reception.pending, 1);
+  await service.idle();
+  advance();
+  assert.deepEqual(readdirSync(folder), []);
+  const row = service.list(false).rows.find(row => row.snapshot.branch === "new")!;
+  assert.equal(row.sessions[0]?.state, "running");
+  assert.notEqual(row.id, result.worktreeId);
+});
+
+test("導入は受信済みの種類だけを追記する差分で、既存のコマンドや権限を表示・変更しない", t => {
+  const { data } = gitLab(t);
+  for (const source of products) {
+    const root = join(data, "保存 先");
+    const definition = handler(source, root);
+    const previous = {
+      permissions: { allow: [secret] }, disableAllHooks: true, hooks: {
+        SessionStart: [{ matcher: "resume", hooks: [{ type: "command", command: secret }] }],
+        Stop: [{ hooks: [definition] }],
+        SessionEnd: [{ hooks: [handler(source, data)] }],
+      },
+    };
+    const snapshot = structuredClone(previous);
+    const diff = additions(source, root, previous);
+    assert.deepEqual(previous, snapshot);
+    assert.equal(diff.disabled, true);
+    assert.deepEqual(diff.present, ["Stop"]);
+    assert.deepEqual(diff.review, ["SessionEnd"]);
+    assert.deepEqual(diff.append.SessionStart, [{ hooks: [definition] }]);
+    assert.equal(diff.append.WorktreeCreate, undefined);
+    assert.equal(!!diff.append.Interrupt, source === "codex");
+    assert.equal(!!diff.append.PostToolUseFailure, source === "claude");
+    assert.ok(!JSON.stringify(diff).includes(secret));
+    assert.ok(definition.command.includes("保存 先"));
+    assert.throws(() => additions(source, root, { hooks: { Stop: {} } }));
+    assert.throws(() => handler(source, root + "$HOME"));
+  }
+});

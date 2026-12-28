@@ -2,6 +2,8 @@
 
 [概要](../README.md) ｜ [実装計画](implementation-plan.md#phase-2) ｜ [段階1の設定と判定](phase-1.md) ｜ [画面の仕様](specification.md)
 
+以下は段階2時点の記録。現在の稼働表示、定期走査、DB 版2への移行は[段階3](phase-3.md)を参照。
+
 ## 起動と保存先
 
 Windows の PowerShell で Node.js 24.12 以上の 24 系と Git を使う。
