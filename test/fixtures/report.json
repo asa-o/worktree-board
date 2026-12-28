@@ -1,0 +1,16 @@
+{
+  "requestId": "req_23",
+  "turnRef": "turn_local_41",
+  "worktreeId": "wt_12",
+  "taskId": "task_04",
+  "expectedRevision": 3,
+  "title": "設定画面の検索",
+  "stage": "awaiting_review",
+  "next": "キーボード操作で候補を選べるか確認",
+  "verification": {
+    "status": "partial",
+    "checked": "検索条件の単体テスト12件が成功",
+    "remaining": "実機でのキーボード操作"
+  },
+  "head": "1234567890abcdef1234567890abcdef12345678"
+}

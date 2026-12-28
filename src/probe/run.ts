@@ -1,0 +1,107 @@
+import { existsSync, readFileSync, rmdirSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { source, type Source } from "../contracts.ts";
+import { probe } from "./clients.ts";
+import { endpoint, scenarios, type Scenario } from "./endpoint.ts";
+import { createLab } from "./lab.ts";
+import { fields, hookNames, ProbeError } from "./layout.ts";
+
+function observations(product: Source, data: string) {
+  const schema = z.strictObject({
+    name: z.enum(hookNames(product)),
+    keys: z.record(z.enum(fields), z.boolean()),
+    elapsedMs: z.number().nonnegative(),
+  });
+  return ["linked", "main"].flatMap(tree => {
+    const file = join(data, tree + ".jsonl");
+    if (!existsSync(file)) return [];
+    return readFileSync(file, "utf8").trim().split("\n").map(line => {
+      const { name, keys, elapsedMs } = schema.parse(JSON.parse(line));
+      return { tree, name, keys: fields.filter(k => keys[k]), elapsedMs };
+    });
+  });
+}
+
+async function run(product: Source, scenario: Scenario) {
+  const lab = createLab();
+  try {
+    if (scenario === "stopped") rmdirSync(lab.data);
+    const api = await endpoint(product, lab, scenario);
+    try {
+      const client = await probe(product, lab, api, scenario);
+      const events = observations(product, lab.data);
+      const count = (name: string, tree?: string) =>
+        events.filter(e => e.name === name && (!tree || e.tree === tree)).length;
+      const peer = existsSync(join(lab.root, "peer"));
+      const receipt = join(lab.data, "report");
+      const mcp = existsSync(receipt);
+      const file = join(lab.cwd, "probe.txt");
+      const edit = existsSync(file) && readFileSync(file, "utf8").trim() === "ok";
+      const { context, result, listed, failedTool, denied, moved } = api.seen;
+      const active = scenario !== "untrusted" && scenario !== "stopped";
+      const report = scenario === "normal" || scenario === "interrupt" || scenario === "move";
+      const start = scenario === "denied" ? "main" : "linked";
+      const checks: Record<string, boolean> = {
+        "応答終了": client.code === 0 && client.replied,
+        "既存フック": peer,
+        "フック受信": active
+          ? count("SessionStart", start) === 1 && count("UserPromptSubmit", start) >= 1 && count("Stop") === 1 &&
+            events.every(e => e.keys.includes("session_id") && e.keys.includes("cwd"))
+          : events.length === 0,
+        "追加指示": context === active,
+        "ツール登録": listed === (scenario !== "unsupported"),
+        "試験報告": mcp === report && result === report && (!mcp || readFileSync(receipt, "utf8") === "1"),
+      };
+      if (scenario === "normal") {
+        checks["編集"] = edit;
+        checks["ツール失敗"] = failedTool;
+        checks["ツール通知"] = product === "claude"
+          ? count("PostToolUse") === 2 && count("PostToolUseFailure") === 1
+          : count("PostToolUse") === 3;
+      }
+      if (scenario === "denied") checks["権限拒否"] = denied;
+      if (scenario === "move") checks["シェル内の移動"] = moved;
+      if (scenario === "interrupt") {
+        checks["中断後の再開"] = count("UserPromptSubmit") === 2 && count("PostToolUse") === 1;
+        if (product === "codex") {
+          checks["中断通知"] = count("Interrupt", "linked") === 1;
+          checks["作業場所の変更"] = count("UserPromptSubmit", "main") === 1 && count("Stop", "main") === 1;
+        }
+      }
+      const missing = Object.keys(checks).filter(key => !checks[key]);
+      const status = missing.length ? "要確認" : {
+        normal: "報告の往復を確認", denied: "報告を拒否、応答は継続", untrusted: "信頼待ち",
+        unsupported: "MCP 未登録", stopped: "受信先停止、応答は継続",
+        interrupt: "中断後に再開", move: "別ツリーでコマンド実行",
+      }[scenario];
+      console.log(JSON.stringify({ product, scenario, ...client, status, missing, ...api.seen, peer, mcp, edit, events }));
+      if (missing.length) process.exitCode = 1;
+    } finally {
+      api.close();
+    }
+  } finally {
+    lab.close();
+  }
+}
+
+const product = source.safeParse(process.argv[2]);
+const selected = process.argv[3] ?? "normal";
+const cases = scenarios.filter(name =>
+  (selected === name || selected === "all") &&
+  !(name === "untrusted" && product.data === "claude") &&
+  !(name === "move" && product.data === "codex"));
+if (!product.success || !cases.length || process.argv.length > 4) {
+  console.error("使い方  npm run probe -- <claude|codex> [normal|denied|untrusted|unsupported|stopped|interrupt|move|all]");
+  process.exitCode = 1;
+} else {
+  for (const scenario of cases) {
+    try {
+      await run(product.data, scenario);
+    } catch (error) {
+      const reason = error instanceof ProbeError ? error.message : "実行または試験領域の片付けに失敗しました";
+      console.error(JSON.stringify({ product: product.data, scenario, status: "要確認", reason }));
+      process.exitCode = 1;
+    }
+  }
+}

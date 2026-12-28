@@ -2,7 +2,7 @@
 
 Windows 上で複数の Git リポジトリを横断し、Claude Code と Codex の並行作業を見渡すためのローカル管理画面です。機能名から作業場所を見つけ、誰が何を待っているか、どの変更が取り込み先に入ったかを確認します。
 
-**現在は設計段階です。** 実際の Git 取得、フック、データベース、常駐プロセスは未実装です。下の画面案は架空のデータだけで動きます。
+**段階0の接続試験を実装しました。** Claude Code と Codex の CLI で、フック受信、追加指示、stdio MCP の試験報告を確認しました。モデルの応答はローカルで固定しています。デスクトップ版と実モデルの挙動は未確認です。常用の Git 走査、データベース、常駐プロセスは未実装で、下の画面案は架空のデータだけで動きます。
 
 [画面案を開く](docs/preview.html) ｜ [仕様](docs/specification.md) ｜ [自動更新の設計](docs/automation.md) ｜ [データとGitの設計](docs/architecture.md) ｜ [実装計画](docs/implementation-plan.md)
 
@@ -22,4 +22,20 @@ Windows 上で複数の Git リポジトリを横断し、Claude Code と Codex 
 - 各エージェントのフックで稼働を自動記録し、作業の節目には共通ツール経由で機能名、段階、検証、残作業を受け取る。
 - 作業の完了、コミットの取り込み、ワークツリーの片付けを独立して扱う。削除後も機能名やブランチから経緯をたどれるようにする。
 
-最初の実装は [段階0の接続確認](docs/implementation-plan.md#phase-0) から始めます。標準の作業手順やエージェントの設定は、このリポジトリを開いただけでは変わりません。
+## 段階0の接続試験
+
+Windows の PowerShell で Node.js 24.12 以上の 24 系と Git を使います。型検査と契約テストには両製品の CLI は不要です。
+
+```powershell
+npm ci --ignore-scripts
+npm run check
+```
+
+次のコマンドは、指定した製品のインストール済み CLI を使います。通常の作業場所と追加ワークツリー、試験用の設定を一時領域に作り、試験後に片付けます。普段の設定や他プロジェクトには導入しません。
+
+```powershell
+npm run probe -- claude all
+npm run probe -- codex all
+```
+
+[試験の条件・結果・再現方法](docs/phase-0.md) ｜ [段階0の合格条件](docs/implementation-plan.md#phase-0)

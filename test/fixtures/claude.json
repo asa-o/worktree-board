@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "demo-claude",
+  "cwd": "C:\\試験\\追加 作業\\配下",
+  "prompt": "架空の入力"
+}

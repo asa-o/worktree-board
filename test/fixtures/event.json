@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "eventId": "evt_01",
+  "source": "claude",
+  "sessionKey": "session_local_8",
+  "turnRef": "turn_local_41",
+  "worktreeId": "wt_12",
+  "kind": "turn.started",
+  "observedAt": "2026-12-29T01:10:00.000Z"
+}
