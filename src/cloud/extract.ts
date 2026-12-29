@@ -1,4 +1,4 @@
-import { isQuestion, type Board, type BoardRow } from "../board/model.ts";
+import { isFollowUp, type Board, type BoardRow } from "../board/model.ts";
 import { row, textFields, type Field, type Row } from "../cloud-contract/sync.ts";
 import { attention, comparisonState, isMain, live } from "../ui/view.ts";
 
@@ -32,9 +32,9 @@ export function extract(board: Board, project: string, allow: Field[], identify:
     const activity: Row["activity"] = [];
     for (const session of sessions) {
       const child = !!session.parent;
-      // 質問はローカル表示に限定。応答途中の入力待ちは共有先で応答終了にしない。
-      const state = isQuestion(session.state) ?
-        (session.source === "codex" && !session.questionId ? "idle" : "stopped") : session.state;
+      // 質問・操作の依頼はローカル表示に限定。応答途中の入力待ちは共有先で応答終了にしない。
+      const state = isFollowUp(session.state) ?
+        (session.source === "codex" && session.state === "awaiting_answer" && !session.questionId ? "idle" : "stopped") : session.state;
       const found = activity.find(a => a.source === session.source && a.child === child && a.state === state);
       if (found) {
         found.count++;

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Activity, Check, CircleAlert, LoaderCircle, Radio, Undo2, X } from "lucide-react";
-import type { Board, BoardRow, Detail, Reception, Session } from "../board/model.ts";
+import { isAction, isWaiting, type Board, type BoardRow, type Detail, type Reception, type Session } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
 import type { Save } from "./api.ts";
 import { Modal } from "./Settings.tsx";
@@ -57,7 +57,7 @@ function SessionState({ state, archived = false }: { state: Session["state"]; ar
   const label = states[state];
   return <span className={"state " + state}>
     {!archived && state === "running" ? <span className="signal working"><LoaderCircle aria-hidden="true" />{label}</span> :
-      !archived && (state === "permission" || state === "awaiting_answer") ? <Waiting label={label} /> : label}
+      !archived && (state === "permission" || isWaiting(state)) ? <Waiting label={label} /> : label}
   </span>;
 }
 
@@ -67,7 +67,7 @@ export function ActivityCell({ row }: { row: BoardRow }) {
   // 同じ場所で別のセッションが進行中でも、承認要求や回答待ちを件数の中に隠さない。
   const shown = new Set<Session["state"]>();
   const visible = (session ? [session, ...row.sessions.filter(s => s !== session)] : []).flatMap(s => {
-    if (s !== session && !live(s) && s.state !== "awaiting_answer") return [];
+    if (s !== session && !live(s) && !isWaiting(s.state)) return [];
     const badges = sessionStates(s).filter(state => !shown.has(state));
     for (const state of badges) shown.add(state);
     return badges.length ? [{ s, badges }] : [];
@@ -98,9 +98,11 @@ export function ActivityCell({ row }: { row: BoardRow }) {
   </span>;
 }
 
-function QuestionAction({ place, questionId, handled, source, save }: {
-  place: string; questionId: string; handled: boolean; source: Source; save: Save;
+function FollowUpAction({ place, questionId, state, source, save }: {
+  place: string; questionId: string; state: Session["state"]; source: Source; save: Save;
 }) {
+  const action = isAction(state);
+  const handled = state === "question_handled" || state === "action_handled";
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   async function change() {
@@ -112,10 +114,11 @@ function QuestionAction({ place, questionId, handled, source, save }: {
   }
   return <div className="question-action">
     <small role="status">{handled ? "ボード上で対応済みにしました。" :
+      action ? "Codex の返答から操作待ちと推定しました。必要な操作を Codex で確認してください。" :
       source === "codex" ? "質問の後に入力がないまま処理が終了しました。返信が不要なら対応済みにできます。" :
       "Claude の返答から回答待ちと推定しました。返信が不要な場合も、ここで対応済みにできます。"}</small>
     <button className={handled ? "secondary" : "primary"} disabled={saving} onClick={change}>
-      {handled ? <Undo2 /> : <Check />}{saving ? "保存中…" : handled ? "回答待ちに戻す" : "対応済みにする"}
+      {handled ? <Undo2 /> : <Check />}{saving ? "保存中…" : handled ? (action ? "操作待ちに戻す" : "回答待ちに戻す") : "対応済みにする"}
     </button>
     {error && <small className="warning" role="alert">{error}</small>}
   </div>;
@@ -134,8 +137,8 @@ export function Sessions({ row, save }: { row: BoardRow; save: Save }) {
       {!row.archived && s.awaitingReply && <small>Codex で質問を確認してください。次の入力で回答待ちを解除します。</small>}
       {!row.archived && s.source === "codex" && s.state === "awaiting_answer" && !s.questionId &&
         <small>Codex で質問を確認してください。</small>}
-      {!row.archived && s.questionId && <QuestionAction place={row.id} questionId={s.questionId} source={s.source}
-        handled={s.state === "question_handled"} save={save} />}
+      {!row.archived && s.questionId && <FollowUpAction place={row.id} questionId={s.questionId} source={s.source}
+        state={s.state} save={save} />}
     </div>)}
     {!row.archived && sessions.filter(s => !s.parent && live(s)).length > 1 &&
       <p className="warning">複数セッションが稼働中です。編集するファイルの重複に注意してください。</p>}

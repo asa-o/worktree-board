@@ -6,6 +6,7 @@ import { z } from "zod";
 import { activityEvent, turnRef, type ActivityEvent, type Source } from "../contracts.ts";
 import { digest, directory, loadCatalog, publish, readFile, recordFailure } from "./files.ts";
 import { locate } from "./locate.ts";
+import { asksForAction } from "./action.ts";
 
 const kinds = {
   SessionStart: "session.started", SessionEnd: "session.ended", UserPromptSubmit: "turn.started",
@@ -179,6 +180,8 @@ export async function receive(root: string, product: Source, raw: unknown, obser
       // 通常の Stop と同じイベントID・終了処理を使い、照合できた親の通知だけを区別する。
       if (product === "claude" && kind === "turn.stopped" && !child && !event.uncertain &&
           asksForReply(value.last_assistant_message)) event.kind = "turn.question";
+      if (product === "codex" && kind === "turn.stopped" && !child && !event.uncertain &&
+          previous && event.turnRef === previous && asksForAction(value.last_assistant_message)) event.kind = "turn.action";
       const checked = activityEvent.parse(event);
       publish(target, state);
       publish(join(folder, randomUUID() + ".ready"), checked);

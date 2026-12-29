@@ -9,7 +9,7 @@ import { applyReport, envelope, receipt, type Envelope } from "../progress/store
 
 const incoming = activityEvent.required({ ordinal: true }).refine(e =>
   (e.kind !== "turn.question" || (e.source === "claude" && !e.parentKey && !!e.turnRef)) &&
-  (!e.kind.startsWith("question.") || (e.source === "codex" && !e.parentKey && !!e.turnRef)) &&
+  (!(e.kind === "turn.action" || e.kind.startsWith("question.")) || (e.source === "codex" && !e.parentKey && !!e.turnRef)) &&
   /^evt_(?:[a-f0-9]{64}|[a-f0-9-]{36})$/.test(e.eventId) && /^session_[a-f0-9]{64}$/.test(e.sessionKey) &&
   (!e.parentKey || /^session_[a-f0-9]{64}$/.test(e.parentKey)) &&
   (!e.turnRef || /^turn_[a-f0-9]{64}$/.test(e.turnRef)));
@@ -21,7 +21,7 @@ export function inbox(db: DatabaseSync, root?: string) {
     const reports = db.prepare(`SELECT max(reported_at) AS last, count(*) FILTER
       (WHERE status IN ('pending','conflict') AND decision IS NULL) AS pending
       FROM reports WHERE source=?`).get(product)!;
-    const missing = db.prepare(`SELECT count(*) n FROM events e WHERE source=? AND kind IN ('turn.stopped','turn.question')
+    const missing = db.prepare(`SELECT count(*) n FROM events e WHERE source=? AND kind IN ('turn.stopped','turn.question','turn.action')
       AND held IS NULL AND parent_key IS NULL AND turn_ref IS NOT NULL AND NOT EXISTS
         (SELECT 1 FROM reports r WHERE r.source=e.source AND r.session_key=e.session_key AND r.turn_ref=e.turn_ref)`)
       .get(product)!;

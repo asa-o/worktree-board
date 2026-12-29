@@ -30,18 +30,18 @@ function messages(res: ServerResponse, id: string, tool: Tool | undefined, quest
   send(res, "message_stop", {});
 }
 
-function responses(res: ServerResponse, id: string, tool?: Tool) {
+function responses(res: ServerResponse, id: string, tool?: Tool, text = "試験終了") {
   const response = { id: "resp_" + id, object: "response", status: "in_progress", output: [] };
   send(res, "response.created", { response });
   const item = tool
     ? { type: "function_call", id: "fc_" + id, call_id: "call_" + id, namespace: tool.namespace, name: tool.name, arguments: JSON.stringify(tool.input) }
-    : { type: "message", id: "msg_" + id, role: "assistant", content: [{ type: "output_text", text: "試験終了" }] };
+    : { type: "message", id: "msg_" + id, role: "assistant", content: [{ type: "output_text", text }] };
   send(res, "response.output_item.added", { output_index: 0, item });
   send(res, "response.output_item.done", { output_index: 0, item });
   send(res, "response.completed", { response: { ...response, status: "completed", output: [item] } });
 }
 
-export const scenarios = ["normal", "denied", "untrusted", "unsupported", "stopped", "interrupt", "move", "question", "async-question"] as const;
+export const scenarios = ["normal", "denied", "untrusted", "unsupported", "stopped", "interrupt", "move", "question", "async-question", "action"] as const;
 export type Scenario = typeof scenarios[number];
 
 export type Step = (round: number, input: string, last: string, tools: string) =>
@@ -96,7 +96,7 @@ export async function endpoint(product: Source, lab: Lab, scenario: Scenario, st
       tool = product === "claude"
         ? { name: "Read", input: { file_path: join(lab.cwd, "absent.txt") } }
         : { name: "exec_command", input: { cmd: "exit 7", login: false } };
-    } else if (scenario !== "question" && seen.requests === reportAt && seen.listed && seen.context && turnRef) {
+    } else if (scenario !== "question" && scenario !== "action" && seen.requests === reportAt && seen.listed && seen.context && turnRef) {
       if (scenario === "normal") {
         seen.failedTool = product === "claude" ? /does not exist|not found/i.test(last) : /(?:exited with code|exit code:) 7/i.test(last);
       }
@@ -117,7 +117,8 @@ export async function endpoint(product: Source, lab: Lab, scenario: Scenario, st
     }
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
     if (product === "claude") messages(res, String(seen.requests), tool, scenario === "question");
-    else responses(res, String(seen.requests), tool);
+    else responses(res, String(seen.requests), tool,
+      scenario === "action" ? "試験終了。架空の認証画面でサインインしてください。完了後にお知らせください。" : undefined);
     res.end();
   });
   server.listen(0, "127.0.0.1");

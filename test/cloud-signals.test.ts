@@ -17,7 +17,7 @@ test("C9 通信状態の180秒境界はサーバー時刻で決める", () => {
     s === 179 ? "online" : "offline");
 });
 
-function timeline(t: TestContext) {
+function timeline(t: TestContext, product: "claude" | "codex" = "claude") {
   const board = samples(t).confirmed();
   const item = board.rows[0]!, worktreeId = item.snapshot.worktreeId!, project = item.projectId;
   const source = openBoard(":memory:"), lab = createLab(), db = openState(lab.data, randomUUID(), true);
@@ -29,7 +29,7 @@ function timeline(t: TestContext) {
   const start = Date.now(), stamp = (s: number) => new Date(start + s * 1000).toISOString();
   let n = 0;
   function event(kind: ActivityEvent["kind"], at: number, child = false) {
-    applyEvents(source, [{ schemaVersion: 1, kind, source: "claude", observedAt: stamp(at), worktreeId,
+    applyEvents(source, [{ schemaVersion: 1, kind, source: product, observedAt: stamp(at), worktreeId,
       sessionKey: child ? "session_child" : "session_demo", ...(child ? { parentKey: "session_demo" as const } : {}),
       turnRef: "turn_demo", eventId: `evt_${++n}` }]);
   }
@@ -41,7 +41,7 @@ function timeline(t: TestContext) {
   let task: string | undefined, revision = 0;
   function report(stage: string, verification: string, at: number, defer = false) {
     const head = "a".repeat(40);
-    const value = applyReport(source, "claude", { requestId: "req_" + ++n, ...(!task ? { create: true } : { taskId: task }),
+    const value = applyReport(source, product, { requestId: "req_" + ++n, ...(!task ? { create: true } : { taskId: task }),
       expectedRevision: revision, turnRef: "turn_demo", worktreeId, head, title: "架空の作業", stage,
       verification: { status: verification }, ...(defer && { defer: true }) }, stamp(at), head);
     if (value.status === "accepted") { task = value.taskId; revision++; }
@@ -76,6 +76,14 @@ test("C10 60秒未報告と後着の完了を別々に残す", t => {
   assert.deepEqual(tick(60).map(s => s.kind), ["missing"]);
   report("done", "partial", 61);
   assert.deepEqual(tick(62).map(s => s.kind), ["missing", "done"]);
+});
+test("C10 操作待ちの直後にセッションを終了しても報告の有無を判定する", t => {
+  const { event, tick, handle } = timeline(t, "codex");
+  event("turn.action", 0);
+  event("session.ended", 1);
+  assert.deepEqual(tick(59), []);
+  assert.ok(handle());
+  assert.deepEqual(tick(60).map(s => s.kind), ["missing"]);
 });
 test("C10 回答待ちでも60秒の猶予と報告の有無を従来どおり判定する", t => {
   const missing = timeline(t);

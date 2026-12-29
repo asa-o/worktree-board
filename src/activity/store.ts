@@ -1,12 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ActivityEvent, Source } from "../contracts.ts";
-import { isQuestion, type Activity, type ActivityRecord, type BoardRow, type Session } from "../board/model.ts";
+import { isAction, isFollowUp, type Activity, type ActivityRecord, type BoardRow, type Session } from "../board/model.ts";
 import { digest } from "./files.ts";
 
 export const silence = 600_000;
 const states = {
   "session.started": "idle", "session.ended": "ended", "turn.started": "running",
   "turn.stopped": "stopped", "turn.question": "awaiting_answer", "turn.interrupted": "interrupted", "turn.failed": "failed",
+  "turn.action": "awaiting_action",
   "tool.used": "running", "tool.failed": "running", "permission.requested": "permission",
   "question.asked": "running", "question.waiting": "running", "question.resolved": "running",
   "child.started": "running", "child.stopped": "ended",
@@ -38,7 +39,7 @@ function hold(event: ActivityEvent, prior: Binding | undefined): ActivityRecord[
   if (prior.ended_at) return "closed";
   if (prior.worktree_id !== event.worktreeId) return "place";
   if (event.turnRef && prior.turn_ref && prior.turn_ref !== event.turnRef) return "turn";
-  if ((isQuestion(prior.state) || ["stopped", "interrupted", "failed"].includes(prior.state)) && event.kind !== "session.ended" &&
+  if ((isFollowUp(prior.state) || ["stopped", "interrupted", "failed"].includes(prior.state)) && event.kind !== "session.ended" &&
       event.kind !== "child.stopped") return "closed";
   return null;
 }
@@ -66,6 +67,18 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
 
       const active = prior && !prior.ended_at;
       const moved = active && prior.worktree_id !== e.worktreeId;
+      // CLI は Stop の直後に終了することがある。セッションを閉じても未処理の依頼は残す。
+      if (prior && isAction(prior.state)) {
+        if (e.kind === "session.ended") {
+          db.prepare("UPDATE bindings SET ended_at=? WHERE id=?").run(e.observedAt, prior.id);
+          continue;
+        }
+        if (e.kind === "session.started" && prior.worktree_id === e.worktreeId) continue;
+        if (prior.ended_at) {
+          db.prepare("UPDATE bindings SET state='ended' WHERE id=?").run(prior.id);
+          changed.add(prior.worktree_id);
+        }
+      }
       if (moved) {
         db.prepare("UPDATE bindings SET state='moved', ended_at=? WHERE id=?").run(e.observedAt, prior.id);
         changed.add(prior.worktree_id);
@@ -100,21 +113,22 @@ function short(key: string) { return key.slice(8, 16); }
 
 // 短縮表示が同じ会話も区別する。保持期限で通知履歴が消えた後も現在の質問を操作できる。
 function questionId(b: Record<string, unknown>) {
-  if (!isQuestion(b.state) || b.parent_key || b.ended_at || !b.turn_ref) return;
+  if (!isFollowUp(b.state) || b.parent_key || (b.ended_at && !isAction(b.state)) || !b.turn_ref) return;
   return digest(String(b.session_key), "question", String(b.worktree_id), String(b.id), String(b.turn_ref),
     String(b.last_at), String(b.ordinal));
 }
 
 export function setQuestionHandled(db: DatabaseSync, place: string, id: string, handled: boolean) {
-  const binding = db.prepare(`SELECT * FROM bindings WHERE worktree_id=? AND ended_at IS NULL
-    AND parent_key IS NULL AND state IN ('awaiting_answer','question_handled')`)
+  const binding = db.prepare(`SELECT * FROM bindings WHERE worktree_id=?
+    AND parent_key IS NULL AND state IN ('awaiting_answer','question_handled','awaiting_action','action_handled')`)
     .all(place).find(b => questionId(b) === id);
   if (!binding) return false;
-  const state = handled ? "question_handled" : "awaiting_answer";
+  const action = isAction(binding.state);
+  const state = action ? (handled ? "action_handled" : "awaiting_action") : (handled ? "question_handled" : "awaiting_answer");
   if (binding.state === state) return true;
   // フックの日時・順序と報告は維持し、画面を開いた後の別の質問には適用しない。
   return db.prepare(`UPDATE bindings SET state=? WHERE id=? AND worktree_id=? AND turn_ref=?
-    AND last_at=? AND ordinal=? AND state=? AND ended_at IS NULL`).run(state, binding.id!, place,
+    AND last_at=? AND ordinal=? AND state=?`).run(state, binding.id!, place,
       binding.turn_ref!, binding.last_at!, binding.ordinal!, binding.state!).changes === 1;
 }
 
@@ -127,7 +141,7 @@ export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) 
         SELECT seq FROM events WHERE worktree_id=b.worktree_id AND held IS NULL AND parent_key IS NULL
           AND kind LIKE 'turn.%' ORDER BY observed_at DESC, seq DESC LIMIT 1)
         AND e.source=b.source AND e.session_key=b.session_key AND e.turn_ref=b.turn_ref
-        AND e.kind IN ('turn.stopped','turn.question')
+        AND e.kind IN ('turn.stopped','turn.question','turn.action')
         AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.source=e.source AND r.session_key=e.session_key
           AND r.turn_ref=e.turn_ref)
     ) AS missing_report FROM bindings b WHERE id IN

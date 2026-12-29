@@ -80,7 +80,8 @@ async function run(product: Source, scenario: Scenario) {
         "試験報告": mcp === report && result === report && (!mcp || readFileSync(receipt, "utf8") === "1"),
       };
       if (received) {
-        const stop = product === "claude" && scenario === "question" ? "turn.question" : "turn.stopped";
+        const stop = scenario === "action" ? "turn.action" :
+          product === "claude" && scenario === "question" ? "turn.question" : "turn.stopped";
         checks["稼働受信"] = active ? ["session.started", "turn.started", stop].every(k => received.includes(k))
           : !received.length;
         if (scenario === "normal") checks["稼働ツール"] = received.includes("tool.used");
@@ -114,6 +115,7 @@ async function run(product: Source, scenario: Scenario) {
         interrupt: "中断後に再開", move: "別ツリーでコマンド実行",
         question: product === "claude" ? "質問で終了した通知を確認" : "質問で停止し回答後に再開",
         "async-question": "質問後も処理を継続し途中入力で解除",
+        action: "手動操作の依頼を終了時に検出",
       }[scenario];
       console.log(JSON.stringify({ product, scenario, ...client, status, missing, ...api.seen, peer, mcp, edit, received, events }));
       if (missing.length) process.exitCode = 1;
@@ -132,11 +134,11 @@ const selected = args[1] ?? "normal";
 const cases = scenarios.filter(name =>
   (selected === name || selected === "all") &&
   (name !== "question" || activity) &&
-  (name !== "async-question" || (activity && product.data === "codex")) &&
+  (!(name === "async-question" || name === "action") || (activity && product.data === "codex")) &&
   !(name === "untrusted" && product.data === "claude") &&
   !(name === "move" && product.data === "codex"));
 if (!product.success || !cases.length || args.length > 2) {
-  console.error("使い方  npm run probe -- <claude|codex> [normal|denied|untrusted|unsupported|stopped|interrupt|move|all] または npm run probe:activity -- <claude|codex> question / codex async-question");
+  console.error("使い方  npm run probe -- <claude|codex> [normal|denied|untrusted|unsupported|stopped|interrupt|move|all] または npm run probe:activity -- <claude|codex> question / codex <async-question|action>");
   process.exitCode = 1;
 } else {
   for (const scenario of cases) {

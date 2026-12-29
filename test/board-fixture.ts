@@ -95,6 +95,9 @@ export function samples(t: TestContext, activity: boolean | "questions" = false,
     add(1, "codex", "question.asked", 18);
     add(1, "codex", "tool.used", 8);
     add(12, "codex", "question.waiting", 26);
+    add(9, "codex", "turn.started", 105);
+    add(9, "codex", "turn.action", 14);
+    add(9, "codex", "session.ended", 13);
   } else add(1, "codex", "permission.requested", 87);
   add(0, "claude", "turn.started", 152);
   add(4, "codex", "turn.stopped", 172);
@@ -118,6 +121,7 @@ export function samples(t: TestContext, activity: boolean | "questions" = false,
   }
   report(3, "claude", "本棚の並び順を記憶", "implementing", "並び替えの競合を解消し、保存した順序で開くか確認する", 60);
   report(1, "codex", "録音タイマーのずれを修正", "testing", "一時停止からの復帰を確認する", 95);
+  if (activity === "questions") report(9, "codex", "録音の保存先を連携", "testing", "サインイン後に保存先の接続を確認する", 25);
   report(0, "claude", "訪問日の地図ラベル", "awaiting_merge", "本流への反映を確認", 90);
   report(5, "claude", "再生速度の設定", "awaiting_review", "速度の選択肢をレビュー", 310);
   report(6, "claude", "カレンダーの祝日表示", "designing", "祝日の配色を決める", 72);

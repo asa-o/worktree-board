@@ -124,7 +124,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       questionId: z.string().regex(/^[0-9a-f]{64}$/), handled: z.boolean(),
     }).parse(input);
     if (findRow(place).archived || !setQuestionHandled(db, place, questionId, handled)) {
-      throw new RequestError(409, "質問の状態が変わりました。最新の「担当と稼働」を確認してください。");
+      throw new RequestError(409, "依頼の状態が変わりました。最新の「担当と稼働」を確認してください。");
     }
     const changed = refreshActivity(now());
     if (changed.size) notify([...changed]);

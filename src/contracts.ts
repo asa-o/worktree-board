@@ -36,7 +36,7 @@ export const activityEvent = z.strictObject({
   turnRef: turnRef.optional(),
   worktreeId,
   kind: z.enum([
-    "session.started", "session.ended", "turn.started", "turn.stopped", "turn.question", "turn.interrupted",
+    "session.started", "session.ended", "turn.started", "turn.stopped", "turn.question", "turn.action", "turn.interrupted",
     "question.asked", "question.waiting", "question.resolved",
     "turn.failed", "tool.used", "tool.failed", "permission.requested", "child.started", "child.stopped",
   ]),

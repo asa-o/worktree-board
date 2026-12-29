@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { additions, handler } from "../src/activity/setup.ts";
+import { asksForAction } from "../src/activity/action.ts";
 import { receive } from "../src/activity/receive.ts";
 import { activityEvent, type Source } from "../src/contracts.ts";
 import { boardService } from "../src/board/service.ts";
@@ -195,6 +196,73 @@ for (const source of products) {
     } finally { resumed.close(); }
   });
 }
+
+test("A1 Codex の操作依頼を案内、引用、任意の提案、完了報告から区別する", () => {
+  for (const message of [
+    "確認画面を開きました。ログイン作業を行ってください。",
+    "内蔵ブラウザで **ログイン** してください。完了後はこちらで再開します。",
+    "ブラウザでサインインをお願いします。", "認証を完了してください。",
+    "端末で本人確認を承認してください。", "「次へ」ボタンを押してください。",
+    "ログインが完了したら「完了」とお知らせください。",
+    "Please sign in using the browser. Let me know when you're done.",
+  ]) assert.equal(asksForAction(message), true, message);
+  for (const message of [
+    undefined, 42, "ログインしました。確認してください。", "どちらにしますか？",
+    "ログインしてください。\n認証が完了しました。", "必要であればサインインしてください。",
+    "画面の文言は「ログインしてください」です。", "> ブラウザでサインインしてください。",
+    "\`\`\`\nログインしてください。\n\`\`\`", "確認画面を開きました。", "ログインの実装を完了しました。",
+    "テストの結果を確認してください。", "If needed, please sign in again.",
+  ]) assert.equal(asksForAction(message), false, String(message));
+});
+
+test("A1 Codex の操作待ちは同じ親の終了だけで判定し、手動解除・取り消し・再開を分ける", async t => {
+  const { id, db, service, send, advance, detail, folder } = await prepare(t);
+  const turn = { turn_id: "sample" };
+  const action = { ...turn, last_assistant_message: secret + "。開いた画面でサインインしてください。" };
+  const current = () => detail().row.sessions.find(s => !s.parent)!;
+  await send("codex", "UserPromptSubmit", turn);
+  assert.equal((await send("codex", "Stop", { ...action, turn_id: "other" }))?.kind, "turn.stopped");
+  assert.equal((await send("codex", "Stop", { ...action, agent_id: "child" }))?.kind, "turn.stopped");
+  assert.equal((await send("codex", "Stop", action))?.kind, "turn.action");
+  for (const name of readdirSync(folder)) {
+    assert.doesNotMatch(readFileSync(join(folder, name), "utf8"), /example-test-only|サインイン/);
+  }
+  advance();
+  assert.equal(current().state, "awaiting_action");
+  assert.equal(current().missingReport, true);
+  assert.equal(service.diagnostics().reception.sources.codex.missingReports, 1);
+  assert.deepEqual(concern(detail().row), [2, "Codex で必要な操作を確認"]);
+  const find = () => select(service.list(false), { ...initial, query: "操作待ち" });
+  assert.deepEqual(find().counts.slice(0, 3), [1, 1, 0]);
+  const { questionId, at } = current();
+  assert.ok(questionId);
+  await send("codex", "PostToolUse", turn);
+  advance(600000);
+  assert.equal(current().state, "awaiting_action");
+  assert.equal(detail().activity[0]?.held, "closed");
+  await send("codex", "SessionEnd");
+  advance();
+  assert.equal(current().state, "awaiting_action");
+  assert.equal(current().questionId, questionId);
+  assert.ok(db.prepare("SELECT ended_at FROM bindings WHERE parent_key IS NULL").get()?.ended_at);
+  service.changeQuestion(id, { questionId, handled: true });
+  assert.equal(current().state, "action_handled");
+  assert.equal(current().missingReport, true);
+  assert.equal(find().rows.length, 0);
+  service.changeQuestion(id, { questionId, handled: false });
+  assert.equal(current().state, "awaiting_action");
+  assert.equal(current().at, at);
+  await send("codex", "SessionStart");
+  advance();
+  assert.equal(current().state, "awaiting_action");
+  await send("codex", "UserPromptSubmit", { turn_id: "next" });
+  advance();
+  assert.equal(current().state, "running");
+  assert.equal(current().questionId, undefined);
+  assert.throws(() => service.changeQuestion(id, { questionId, handled: true }));
+  assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM events").all()), /example-test-only|サインイン/);
+  await service.close();
+});
 
 test("A1 Codex の非同期質問は作業と併記し、同じターンの入力で質問だけを解除する", async t => {
   const { service, send, advance, detail, folder, db, root } = await prepare(t);

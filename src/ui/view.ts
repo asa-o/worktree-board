@@ -1,4 +1,4 @@
-import { lastActivity, type Activity, type Board, type BoardRow, type Project, type Session, type Snapshot } from "../board/model.ts";
+import { isWaiting, lastActivity, type Activity, type Board, type BoardRow, type Project, type Session, type Snapshot } from "../board/model.ts";
 import type { ActivityEvent, BoardReport, Stage } from "../contracts.ts";
 import type { Reporter } from "../progress/model.ts";
 import { labels, reasons } from "../git/labels.ts";
@@ -19,6 +19,7 @@ export const results: Record<NonNullable<BoardReport["verification"]>["status"],
 };
 export const states: Record<Activity, string> = {
   idle: "待機", running: "処理中", permission: "承認要求", awaiting_answer: "回答待ち", question_handled: "対応済み",
+  awaiting_action: "操作待ち", action_handled: "対応済み",
   stopped: "応答終了", interrupted: "中断",
   failed: "応答エラー", ended: "セッション終了", moved: "移動済み", stale: "更新途絶",
 };
@@ -26,6 +27,7 @@ export const notifications: Record<ActivityEvent["kind"], string> = {
   "session.started": "セッション開始", "session.ended": "セッション終了", "turn.started": "処理開始",
   "turn.stopped": "応答終了", "turn.question": "質問を残して終了", "turn.interrupted": "中断", "turn.failed": "応答エラー", "tool.used": "ツール実行",
   "question.asked": "質問を表示して処理を継続", "question.waiting": "質問で処理を一時停止", "question.resolved": "回答待ちを解除",
+  "turn.action": "操作を依頼して終了（推定）",
   "tool.failed": "ツールエラー", "permission.requested": "承認要求", "child.started": "子の開始", "child.stopped": "子の終了",
 };
 export interface Filters {
@@ -107,7 +109,7 @@ export function sessionStates(s: Session): Activity[] {
 
 export function primary(sessions: Session[]) {
   return sessions.find(s => s.state === "permission") ?? sessions.find(s => s.awaitingReply) ?? sessions.find(s => !s.parent && live(s)) ??
-    sessions.find(live) ?? sessions.find(s => s.state === "awaiting_answer") ?? sessions.find(s => !s.parent) ?? sessions[0];
+    sessions.find(live) ?? sessions.find(s => isWaiting(s.state)) ?? sessions.find(s => !s.parent) ?? sessions[0];
 }
 
 export function attention(row: Snapshot, sessions: Session[] = []) {
@@ -150,6 +152,7 @@ export function concern({ snapshot: s, archived, sessions, progress, stalledSinc
   if (task?.verification?.status === "failed") return [1, "検証失敗"];
   if (progress?.pending) return [2, "関連付け待ち"];
   if (active.some(a => a.state === "permission")) return [2, "元の製品で承認を確認"];
+  if (active.some(a => a.state === "awaiting_action")) return [2, "Codex で必要な操作を確認"];
   const asking = active.find(a => a.awaitingReply || a.state === "awaiting_answer");
   if (asking) return [2, asking.source === "codex" ? "Codex の質問を確認" : "Claude の質問を確認"];
   if (task?.stage === "awaiting_merge") return [2, included(s) ? "取り込みを確認・完了報告待ち" : "取り込み待ち"];

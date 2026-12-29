@@ -33,11 +33,20 @@ export function lastActivity(row: BoardRow) {
     .filter((at): at is string => !!at).sort().at(-1) ?? row.snapshot.committedAt;
 }
 
-export type Activity = "idle" | "running" | "permission" | "awaiting_answer" | "question_handled" | "stopped" | "interrupted" |
+export type Activity = "idle" | "running" | "permission" | "awaiting_answer" | "question_handled" |
+  "awaiting_action" | "action_handled" | "stopped" | "interrupted" |
   "failed" | "ended" | "moved" | "stale";
 
-export function isQuestion(state: unknown): state is "awaiting_answer" | "question_handled" {
-  return state === "awaiting_answer" || state === "question_handled";
+export function isWaiting(state: unknown): state is "awaiting_answer" | "awaiting_action" {
+  return state === "awaiting_answer" || state === "awaiting_action";
+}
+
+export function isAction(state: unknown): state is "awaiting_action" | "action_handled" {
+  return state === "awaiting_action" || state === "action_handled";
+}
+
+export function isFollowUp(state: unknown): state is "awaiting_answer" | "awaiting_action" | "question_handled" | "action_handled" {
+  return isAction(state) || state === "awaiting_answer" || state === "question_handled";
 }
 
 export interface Session {

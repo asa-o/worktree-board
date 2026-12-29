@@ -239,7 +239,7 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .state { color: var(--ink); font-weight: 600; font-size: 12px; }
 .state:has(.signal) { min-width: min(88px, 100%); }
 .state.failed, .state.stale { color: var(--warning); }
-.state.question_handled { color: var(--teal); }
+.state.question_handled, .state.action_handled { color: var(--teal); }
 .signal {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   position: relative; isolation: isolate; overflow: hidden; vertical-align: middle;

@@ -58,6 +58,20 @@ test("C1 Codex の応答中の質問は共有先に処理中または待機だ�
   }
 });
 
+test("C1 操作待ちと対応済みを共有先では応答終了にまとめる", t => {
+  const board = samples(t, "questions").confirmed();
+  const item = board.rows.find(r => r.sessions[0]?.state === "awaiting_action")!;
+  const session = item.sessions[0]!;
+  for (const state of ["awaiting_action", "action_handled"] as const) {
+    session.state = state;
+    const { rows } = extract(board, item.projectId, [], () => randomUUID());
+    assert.deepEqual(rows.flatMap(r => r.activity).filter(a => a.at === session.at), [
+      { source: "codex", child: false, state: "stopped", at: session.at, count: 1 },
+    ]);
+    assert.doesNotMatch(JSON.stringify(rows), /awaiting_action|action_handled|questionId/);
+  }
+});
+
 test("C3 Windows の現在のユーザーだけで復号する DPAPI 往復", { skip: process.platform !== "win32" }, () => {
   const input = randomBytes(32);
   const saved = dpapi(input, true);

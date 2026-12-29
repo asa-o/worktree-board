@@ -1000,6 +1000,37 @@ test("U1 ブラウザの表示倍率200%で長い日本語と詳細を表示し�
   }
 });
 
+test("U2 Codex の操作待ちを一覧と詳細で示し、対応済みと取り消しを狭幅でも確認する", async t => {
+  const page = await browser(t, samples(t, "questions"));
+  const search = page.getByRole("searchbox");
+  const row = page.locator(".row").filter({ hasText: "録音の保存先を連携" });
+  const detail = page.locator(".inspector");
+  await search.fill("操作待ち");
+  await row.click();
+  await detail.getByText(/操作待ちと推定/).waitFor();
+  await detail.locator(".session .waiting").waitFor();
+  assert.deepEqual(await row.locator(".state").allTextContents(), ["操作待ち"]);
+  assert.equal(await row.locator(".waiting").evaluate(el => getComputedStyle(el, "::before").animationName), "breathe");
+  assert.match(await row.innerText(), /検証中/);
+  assert.deepEqual((await page.locator(".metrics b").allTextContents()).slice(0, 3), ["1", "1", "0"]);
+  await detail.getByRole("button", { name: "対応済みにする" }).scrollIntoViewIfNeeded();
+  await checkWidths(page);
+  await capture(page, "manual-action");
+  await detail.getByRole("button", { name: "対応済みにする" }).click();
+  await row.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 390, height: 840 });
+  await detail.getByRole("button", { name: "操作待ちに戻す" }).waitFor();
+  assert.equal(await detail.locator(".session .waiting").count(), 0);
+  await checkWidths(page);
+  await detail.getByRole("button", { name: "操作待ちに戻す" }).click();
+  await detail.locator(".session .waiting").waitFor();
+  await checkWidths(page);
+  await page.keyboard.press("Escape");
+  await row.locator(".awaiting_action .waiting").waitFor();
+  await checkWidths(page);
+  await capture(page, "manual-action-mobile");
+});
+
 test("U2 Codex の質問は処理の継続と停止を一覧と詳細で区別する", async t => {
   const page = await browser(t, samples(t, "questions"));
   const search = page.getByRole("searchbox");
