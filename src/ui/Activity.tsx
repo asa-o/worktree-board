@@ -1,5 +1,5 @@
-import { Activity, Radio, X } from "lucide-react";
-import type { Board, BoardRow, Detail, Reception } from "../board/model.ts";
+import { Activity, CircleAlert, LoaderCircle, Radio, X } from "lucide-react";
+import type { Board, BoardRow, Detail, Reception, Session } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
 import { Modal } from "./Settings.tsx";
 import { included, live, notifications, primary, products, stages, stamp, states } from "./view.ts";
@@ -47,25 +47,48 @@ export function Diagnostics({ board, close }: { board: Board; close: () => void 
   </Modal>;
 }
 
+export function Waiting({ label }: { label: string }) {
+  return <span className="signal waiting"><CircleAlert aria-hidden="true" />{label}</span>;
+}
+
+function SessionState({ state, archived = false }: { state: Session["state"]; archived?: boolean }) {
+  const label = states[state];
+  return <span className={"state " + state}>
+    {!archived && state === "running" ? <span className="signal working"><LoaderCircle aria-hidden="true" />{label}</span> :
+      !archived && (state === "permission" || state === "awaiting_answer") ? <Waiting label={label} /> : label}
+  </span>;
+}
+
 export function ActivityCell({ row }: { row: BoardRow }) {
   const session = primary(row.sessions);
   const task = row.progress?.task;
-  const count = row.sessions.filter(s => s !== session && s.state !== "ended" && s.state !== "moved").length;
-  if (task) return <span className="activity">
-    <span>{products[task.source]}</span>
-    <span className={"stage " + task.stage}>{task.stage === "awaiting_merge" && included(row.snapshot)
-      ? "完了報告待ち" : stages[task.stage]}</span>
-    {row.archived ? <small>{row.archived === "task" ? "保管済み" : row.archived === "ended" ? "登録終了" : "監視停止"}</small> :
-      session ? <span className={"state " + session.state}>
-        {task.source !== session.source && <span>{session.source === "claude" ? "Claude " : "Codex "}</span>}
-        {states[session.state]}{count > 0 && " +" + count}</span> : <small>未接続</small>}
-  </span>;
+  // 同じ場所で別のセッションが進行中でも、承認要求や回答待ちを件数の中に隠さない。
+  const visible = session ? [session] : [];
+  for (const s of row.sessions) {
+    if ((live(s) || s.state === "awaiting_answer") && !visible.some(v => v.state === s.state)) visible.push(s);
+  }
+  const count = row.sessions.filter(s => !visible.includes(s) && s.state !== "ended" && s.state !== "moved").length;
+  const archived = row.archived === "task" ? "保管済み" : row.archived === "ended" ? "登録終了" : "監視停止";
   return <span className="activity">
-    {row.archived ? <><span>{row.archived === "ended" ? "登録終了" : "監視停止"}</span>
-      <small>{session ? products[session.source] : "最終記録"}</small></> : <>
-      {session && <span>{session.source === "claude" ? "Claude" : "Codex"}{session.parent && "（子）"}{count > 0 && " +" + count}</span>}
-      {session ? <span className={"state " + session.state}>{states[session.state]}</span> : <span>未接続</span>}
-      <small>段階未報告</small>
+    {task && <>
+      <span>{products[task.source]}</span>
+      <span className={"stage " + task.stage}>{task.stage === "awaiting_merge" && included(row.snapshot)
+        ? "完了報告待ち" : stages[task.stage]}</span>
+    </>}
+    {row.archived ? <>
+      <small>{archived}</small>
+      {!task && <small>{session ? products[session.source] : "最終記録"}</small>}
+    </> : <>
+      {!!(row.progress?.pending || row.progress?.conflicts) && <Waiting label="報告の判断待ち" />}
+      {visible.map(s => <span className="activity-item" key={s.state}>
+        {(task?.source !== s.source || visible.length > 1) && <span>
+          {s.source === "claude" ? "Claude" : "Codex"}{s.parent && "（子）"}
+        </span>}
+        <SessionState state={s.state} />
+      </span>)}
+      {count > 0 && <small>ほか {count}件</small>}
+      {!session && <small>未接続</small>}
+      {!task && <small>段階未報告</small>}
     </>}
   </span>;
 }
@@ -76,7 +99,7 @@ export function Sessions({ row }: { row: BoardRow }) {
     <h3>担当と稼働<span>{sessions.length ? sessions.length + " セッション" : "未接続"}</span></h3>
     {sessions.map(s => <div className="session" key={s.source + s.key}>
       <span>{products[s.source]} <code>{s.key}</code>{s.parent && "（子）"}</span>
-      <span className={"state " + s.state}>{states[s.state]}</span>
+      <SessionState state={s.state} archived={!!row.archived} />
       <small>{stamp(s.at)}{s.parent && " ・ 親 " + s.parent}
         {s.missingReport && <span className="warning"> ・ 今回の報告なし</span>}</small>
     </div>)}

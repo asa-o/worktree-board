@@ -14,7 +14,7 @@ import { keyword, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 import { graphSample } from "./graph-fixture.ts";
 
-async function browser(t: TestContext, service: BoardService, zoom = 1) {
+async function browser(t: TestContext, service: BoardService, zoom = 1, animate = false) {
   const lab = createLab();
   const profile = join(lab.data, "browser");
   mkdirSync(join(profile, "Default"), { recursive: true });
@@ -37,7 +37,8 @@ async function browser(t: TestContext, service: BoardService, zoom = 1) {
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("pageerror", e => errors.push(e.message));
-  await page.goto(server.origin + "/#" + server.token);
+  if (animate) await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(server.origin + "/#" + server.token + (animate ? "&motion=on" : ""));
   await page.getByRole("searchbox").waitFor();
   assert.equal(page.url(), server.origin + "/");
   assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
@@ -585,14 +586,12 @@ test("未登録の3項目と編集内容を保存データの往復で失わず�
   assert.equal(service.list(false).projects[0]?.name, "週末の日記");
 });
 
-test("U1 要確認の優先順位・最終活動・処理中のアニメーションと動作軽減を確認する", async t => {
+test("U1 要確認の優先順位・最終活動を確認する", async t => {
   const page = await browser(t, samples(t, true));
   const rows = page.locator(".row");
   const order = page.getByLabel("並び順", { exact: true });
   const help = page.getByRole("button", { name: "優先順位の基準" });
   const guide = page.locator("#order-guide");
-  const running = rows.locator(".state.running").first();
-  const animation = (el: Element) => getComputedStyle(el, "::before").animationName;
   assert.equal(await order.inputValue(), "要確認を優先");
   assert.equal(await rows.first().locator(".priority").innerText(), "優先1");
   assert.match(await rows.first().innerText(), /競合あり/);
@@ -602,11 +601,6 @@ test("U1 要確認の優先順位・最終活動・処理中のアニメーシ�
   assert.match(await rows.filter({ hasText: "訪問日の地図ラベル" }).locator("time").getAttribute("title") ?? "", /進捗報告/);
   const unknown = rows.filter({ has: page.getByText("feature/keyboard-2", { exact: true }) });
   assert.equal(await unknown.locator(".row-time").innerText(), "—");
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  assert.equal(await running.evaluate(animation), "pulse");
-  assert.equal(await rows.locator(".state.permission").first().evaluate(animation), "none");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  assert.equal(await running.evaluate(animation), "none");
   await page.getByRole("button", { name: "連携診断" }).click();
   await page.getByText(/Git の最終走査/).waitFor();
   await page.keyboard.press("Escape");
@@ -629,6 +623,69 @@ test("U1 要確認の優先順位・最終活動・処理中のアニメーシ�
     assert.equal(await order.inputValue(), current);
     assert.equal(await page.getByRole("searchbox").inputValue(), "メイン");
   }
+});
+
+test("U1 処理と対応待ちの両方が動き、動作軽減と手動の切り替えに従う", async t => {
+  const page = await browser(t, samples(t, true));
+  const motion = page.getByLabel("状態の動き");
+  const rows = page.locator(".row");
+  const working = rows.first().locator(".running .signal");
+  const permission = rows.first().locator(".permission .signal");
+  const question = rows.locator(".awaiting_answer .signal").first();
+  const animation = (el: Element) => getComputedStyle(el, "::before").animationName;
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.locator('[data-motion="on"]').waitFor();
+  assert.equal(await motion.inputValue(), "auto");
+  assert.equal(await working.evaluate(animation), "sweep");
+  assert.equal(await permission.evaluate(animation), "breathe");
+  assert.equal(await question.evaluate(animation), "breathe");
+  assert.equal(await page.locator(".inspector .running .signal").evaluate(animation), "sweep");
+  assert.equal(await page.locator(".inspector .permission .signal").evaluate(animation), "breathe");
+  // アニメーションの指定だけでなく、実際に帯の位置と面の濃さが変わることを確認する。
+  for (const high of [false, true]) {
+    await Promise.all([
+      page.waitForFunction(peak => {
+        const band = getComputedStyle(document.querySelector(".row .working")!, "::before");
+        const offset = new DOMMatrix(band.transform).m41;
+        return peak ? offset > 20 : offset < -20;
+      }, high),
+      page.waitForFunction(peak => {
+        const light = getComputedStyle(document.querySelector(".row .waiting")!, "::before");
+        return peak ? Number(light.opacity) > .6 : Number(light.opacity) < .3;
+      }, high),
+    ]);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator('[data-motion="off"]').waitFor();
+  assert.equal(await working.evaluate(animation), "none");
+  assert.equal(await question.evaluate(animation), "none");
+  await motion.selectOption("on");
+  await page.reload();
+  assert.equal(await motion.inputValue(), "on");
+  assert.equal(await working.evaluate(animation), "sweep");
+  assert.equal(await permission.evaluate(animation), "breathe");
+  await motion.selectOption("off");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.equal(await working.evaluate(animation), "none");
+  assert.equal(await permission.evaluate(animation), "none");
+  assert.equal(await working.locator("svg").evaluate(el => getComputedStyle(el).animationName), "none");
+  await motion.selectOption("auto");
+  await page.locator('[data-motion="on"]').waitFor();
+  await page.getByRole("button", { name: "作業履歴" }).click();
+  await page.locator('[data-motion="off"]').waitFor();
+  assert.equal(await page.locator(".signal").count(), 0);
+});
+
+test("U1 起動時に状態の動きを指定したブラウザでは端末設定に関係なく動き、オフにも戻せる", async t => {
+  const page = await browser(t, samples(t, true), 1, true);
+  const motion = page.getByLabel("状態の動き");
+  assert.equal(await motion.inputValue(), "on");
+  assert.ok(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches));
+  await page.locator('[data-motion="on"]').waitFor();
+  await motion.selectOption("off");
+  await page.reload();
+  assert.equal(await motion.inputValue(), "off");
+  await page.locator('[data-motion="off"]').waitFor();
 });
 
 test("U1 メインの目印と先端、種類別の集計、旧設定からの移行と表示条件の復元", async t => {
@@ -994,6 +1051,7 @@ test("U2 Claude の設計中の質問を要確認に出し、次の依頼で回�
   assert.equal(await counts.nth(2).innerText(), "1");
   await send("Stop", "配色案をまとめました。");
   await row.getByText("応答終了", { exact: true }).waitFor();
+  assert.equal(await row.locator(".signal").count(), 0);
   assert.match(await row.innerText(), /設計中/);
 });
 
@@ -1234,10 +1292,13 @@ test("A4〜A6・U2 報告の差分・競合の採用、切断中の変更、訂�
   assert.equal(await page.locator(".row[aria-pressed=true]").getAttribute("id"), id);
   await send("claude", { ...update, requestId: "req_conflict", stage: "on_hold", next: "再現手順を確認" });
   await detail.getByText("この報告を採用").waitFor();
+  await rows.locator(".waiting", { hasText: "報告の判断待ち" }).waitFor();
+  await detail.locator(".candidate-report .waiting").waitFor();
   await page.setViewportSize({ width: 390, height: 840 });
   await checkWidths(page);
   await detail.getByText("この報告を採用").click();
   await detail.locator(".next").getByText("再現手順を確認").waitFor();
+  await rows.locator(".waiting").waitFor({ state: "detached" });
   assert.equal(service.detail(id).row.progress!.task!.revision, 3);
   await detail.getByText("報告を訂正").click();
   await checkWidths(page);

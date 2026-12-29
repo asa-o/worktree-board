@@ -3,6 +3,7 @@ import { ClipboardCheck, GitPullRequestArrow } from "lucide-react";
 import type { Detail } from "../board/model.ts";
 import type { Content, Reason, ReportRecord, Task } from "../progress/model.ts";
 import type { Save } from "./api.ts";
+import { Waiting } from "./Activity.tsx";
 import { CopyValue } from "./CopyValue.tsx";
 import { changed, included, products, results, stages, stamp } from "./view.ts";
 
@@ -123,7 +124,8 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
       </dl>
     </>}
     {pending.map(r => <div className="candidate-report" key={r.requestId}>
-      <h3>{r.reason && reasons[r.reason]}<span>期待版 {r.expectedRevision}</span></h3>
+      <h3>{available ? <Waiting label={r.reason ? reasons[r.reason] : "報告の判断待ち"} /> : r.reason && reasons[r.reason]}
+        <span>期待版 {r.expectedRevision}</span></h3>
       <Report report={r} />
       {r.taskId && r.taskId !== task?.taskId && <p>対象 <code>{r.taskId}</code> ・ 版{r.targetRevision}</p>}
       {task && task.taskId !== r.taskId && <p>別の作業に切り替えると、現在の作業は履歴に残ります。</p>}

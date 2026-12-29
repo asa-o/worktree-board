@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import type { Board, BoardRow, Project } from "../board/model.ts";
 import { reasons } from "../git/labels.ts";
-import { useBoard } from "./api.ts";
+import { animateOnOpen, useBoard } from "./api.ts";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, MainBadge, ProjectMark, Result } from "./Detail.tsx";
 import { GitHistory, WorktreeGraph } from "./GitHistory.tsx";
@@ -21,10 +21,26 @@ import { MemoButton, Memos } from "./Memos.tsx";
 type Filter = (patch: Partial<Filters>) => void;
 type View = ReturnType<typeof select>;
 const icons = [LayoutGrid, TriangleAlert, Activity, GitMerge, CheckCircle2];
-const wideScreen = matchMedia("(min-width: 1201px)");
-function watchWidth(render: () => void) {
-  wideScreen.addEventListener("change", render);
-  return () => wideScreen.removeEventListener("change", render);
+function media(query: string) {
+  const condition = matchMedia(query);
+  return {
+    subscribe(render: () => void) {
+      condition.addEventListener("change", render);
+      return () => condition.removeEventListener("change", render);
+    },
+    matches: () => condition.matches,
+  };
+}
+const wideScreen = media("(min-width: 1201px)");
+const reduceMotion = media("(prefers-reduced-motion: reduce)");
+type Motion = "auto" | "on" | "off";
+function loadMotion(): Motion {
+  if (animateOnOpen) return "on";
+  try {
+    const motion = localStorage.getItem("board.motion");
+    if (motion === "on" || motion === "off") return motion;
+  } catch { /* 保存できない場合は端末の設定を使う。 */ }
+  return "auto";
 }
 
 function Navigation({ board, view, filter, filters, register, settings, graphId, showGraph }: {
@@ -118,7 +134,9 @@ function Controls({ filters, view, filter }: { filters: Filters; view: View; fil
   </div>;
 }
 
-function ListInfo({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
+function ListInfo({ filters, view, filter, motion, setMotion, reduced }: {
+  filters: Filters; view: View; filter: Filter; motion: Motion; setMotion: (value: Motion) => void; reduced: boolean;
+}) {
   const [explain, setExplain] = useState(false);
   return <>
     <div className="list-info">
@@ -126,6 +144,13 @@ function ListInfo({ filters, view, filter }: { filters: Filters; view: View; fil
       <button className="order-help" aria-expanded={explain} aria-controls="order-guide" onClick={() => setExplain(!explain)}>
         <CircleHelp />優先順位の基準
       </button>
+      {!filters.history && <label className="motion-setting">状態の動き
+        <select value={motion} onChange={e => setMotion(e.target.value as Motion)}>
+          <option value="auto">自動（{reduced ? "オフ" : "オン"}）</option>
+          <option value="on">オン</option>
+          <option value="off">オフ</option>
+        </select>
+      </label>}
       <div className="scope" role="group" aria-label="作業場所の種類">
         {scopes.map(scope => <button key={scope} aria-pressed={scope === filters.scope}
           onClick={() => filter({ scope })}>{scope}</button>)}
@@ -169,7 +194,7 @@ function Row({ row, project, selected, choose }: {
   }
   return <button id={id} className={rowClass} aria-pressed={selected} onClick={event => {
     choose(id);
-    if (event.detail === 0 && wideScreen.matches) {
+    if (event.detail === 0 && wideScreen.matches()) {
       requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".inspector-head .icon")?.focus());
     }
   }} onKeyDown={move}>
@@ -228,7 +253,10 @@ function App() {
   // undefined は選べる行を待っている状態。明示的に閉じた場合は null のままにする。
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
-  const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
+  const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
+  const reduced = useSyncExternalStore(reduceMotion.subscribe, reduceMotion.matches);
+  const [motion, setMotion] = useState(loadMotion);
+  const animate = motion === "auto" ? !reduced : motion === "on";
   const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
   const [draft, setDraft] = useState(emptyRegistration);
   const [memoScope, openMemos] = useState<string | null>(null);
@@ -237,6 +265,11 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
   const previousFilters = useRef(filters);
   const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, graphId === null ? selected ?? null : null);
+  const connected = !!board;
+  useEffect(() => {
+    if (!connected) return;
+    try { localStorage.setItem("board.motion", motion); } catch { /* このタブでは切り替えられる。 */ }
+  }, [connected, motion]);
   const view = board && select(board, filters);
   const firstRow = view?.rows.find(row => row.snapshot.integration.reason !== "inspecting")?.id;
   const inList = view?.rows.some(row => row.id === selected);
@@ -305,7 +338,7 @@ function App() {
   const warning = error || message || (board.maintenanceFailed ? "期限を過ぎた記録を整理できません。保存先と空き容量を確認してください。" :
     board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
-  return <div className="layout" onKeyDown={event => {
+  return <div className="layout" data-motion={animate && !filters.history ? "on" : "off"} onKeyDown={event => {
     if (event.key === "Escape" && wide && selected && !graph && !dialog && !diagnosis && memoScope === null &&
         event.target !== document.getElementById("search")) close();
   }}>
@@ -334,7 +367,7 @@ function App() {
       <div className={selected ? "content selected" : "content"}>
         <div className="panel list">
           <Controls filters={filters} view={view} filter={filter} />
-          <ListInfo filters={filters} view={view} filter={filter} />
+          <ListInfo filters={filters} view={view} filter={filter} motion={motion} setMotion={setMotion} reduced={reduced} />
           <div className="grid labels">
             <span>機能名 / ブランチ</span><span>担当 / 段階</span>
             <span>取り込み / 先端</span><span>未コミット</span><span>{filters.history ? "記録" : "最終活動"}</span>

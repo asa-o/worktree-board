@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import type { Board, Detail, Update } from "../board/model.ts";
 
+// 起動時の表示指定も認証情報と一緒にアドレス欄から取り除く。API に渡すのは鍵だけ。
+const startup = /^#([\w-]+)&motion=on$/.exec(location.hash);
+export const animateOnOpen = !!startup;
+
 function credentials() {
-  const token = location.hash.slice(1);
+  const token = startup?.[1] ?? location.hash.slice(1);
   if (token) history.replaceState(null, "", location.pathname);
   try {
     if (token) sessionStorage.setItem("board.key", token);
