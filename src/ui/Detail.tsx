@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CheckCircle2, CircleDashed, FileText, GitBranch, GitCommitHorizontal, GitGraph, House, RefreshCw, X } from "lucide-react";
 import { CopyValue } from "./CopyValue.tsx";
 import type { BoardRow, Detail, Project, Recheck, Snapshot } from "../board/model.ts";
@@ -179,13 +179,15 @@ export function Inspector({ detail, project, busy, save, resumed }: {
   </>;
 }
 
-export function InspectorHead({ project, close, tree, switchView }: {
+export function InspectorHead({ project, close, tree, switchView, memos }: {
+  memos: ReactNode;
   project: Project | undefined; close: () => void; tree: boolean; switchView: ((tree: boolean) => void) | undefined;
 }) {
   return <header className="inspector-top">
     <div className="inspector-head">
       {project && <span><ProjectMark project={project} />{project.name}</span>}
-      <button className="icon" aria-label="詳細を閉じる" onClick={close}><X /></button>
+        {memos}
+        <button className="icon" aria-label="詳細を閉じる" onClick={close}><X /></button>
     </div>
     {switchView && <div className="inspector-switch" role="group" aria-label="作業場所の表示"
       onClick={event => event.currentTarget.closest("aside, dialog")?.scrollTo(0, 0)}>

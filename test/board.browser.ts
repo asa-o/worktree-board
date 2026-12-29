@@ -45,7 +45,7 @@ async function browser(t: TestContext, service: BoardService, zoom = 1) {
 
 async function checkWidths(page: Page) {
   const failures = await page.evaluate(() => [...document.querySelectorAll(
-    "html, body, nav, main, .metrics, .row, .inspector, .feature, .caption, .scope, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history, .commit-line, .commit-parent"
+    "html, body, nav, main, .metrics, .row, .inspector, .feature, .caption, .scope, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history, .commit-line, .commit-parent, .memos, .memo-item, .memo-search, .memo-tools, .memo-markdown, .memo-scope"
   )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName));
   assert.deepEqual(failures, []);
 }
@@ -55,6 +55,152 @@ async function capture(page: Page, label: string) {
   mkdirSync(".local/screens", { recursive: true });
   await page.screenshot({ path: ".local/screens/" + label + ".png" });
 }
+
+test("メモの追加、検索、編集、移動、ピン留め、原文コピーと削除を確認する", async t => {
+  const service = samples(t, true);
+  const page = await browser(t, service);
+  const button = page.getByRole("button", { name: "メモ", exact: true });
+  const dialog = page.getByRole("dialog", { name: "メモ", exact: true });
+  const draft = dialog.getByLabel("新しいメモ");
+  const scope = dialog.getByLabel("保存先");
+  const entries = dialog.getByRole("article");
+  const more = entries.first().getByLabel("その他の操作");
+  const shelf = service.list(false).projects.find(p => p.name === "本棚")!;
+  await page.locator(".inspector").getByText("判定根拠").waitFor();
+  await button.click();
+  await dialog.getByText("まだメモはありません").waitFor();
+  assert.equal(await scope.inputValue(), "");
+  assert.ok(await draft.evaluate(el => el.matches(":focus")));
+  await draft.fill("次に試すこと");
+  await draft.dispatchEvent("keydown", { key: "Enter", ctrlKey: true, isComposing: true });
+  await draft.press("Enter");
+  assert.equal(await entries.count(), 0);
+  await draft.press("Control+Enter");
+  await entries.first().waitFor();
+  await more.click();
+  await dialog.getByText("移動", { exact: true }).click();
+  await dialog.getByLabel("移動先").selectOption(shelf.id);
+  await dialog.getByText("移動する").click();
+  await dialog.getByText("表示", { exact: true }).click();
+  await entries.first().getByText("次に試すこと").waitFor();
+  assert.equal(await scope.inputValue(), shelf.id);
+  await entries.first().getByText("編集", { exact: true }).click();
+  const body = "### 表紙がない本の表示を確認\n- **長いタイトル**が途中で切れないか\n- 著者が複数いる本も試す";
+  await dialog.getByLabel("メモを編集").fill(body);
+  await dialog.getByText("保存", { exact: true }).click();
+  await entries.locator("li strong").getByText("長いタイトル").waitFor();
+  await draft.fill("読み終えた本は、背表紙の色を少し薄くしてはどうか。");
+  await draft.press("Control+Enter");
+  await entries.nth(1).getByLabel("ピン留め", { exact: true }).click();
+  await entries.first().getByLabel("ピン留めを解除").waitFor();
+  assert.equal(await entries.first().locator("li").count(), 2);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", { value: async (text: string) => { document.body.dataset.copied = text; } });
+  });
+  await more.click();
+  await dialog.getByText("Markdown をコピー").click();
+  await dialog.getByText("Markdown をコピーしました").waitFor();
+  assert.equal(await page.evaluate(() => document.body.dataset.copied), body);
+  const find = dialog.getByRole("searchbox");
+  await find.fill("著者 確認");
+  assert.equal(await entries.count(), 1);
+  await find.clear();
+  await draft.fill("検索結果から戻ったときに、スクロール位置を覚えておく。");
+  await scope.selectOption("");
+  await dialog.getByText("まだメモはありません").waitFor();
+  await scope.selectOption(shelf.id);
+  await entries.nth(1).waitFor();
+  assert.match(await draft.inputValue(), /スクロール/);
+  await capture(page, "memos");
+  await entries.first().getByLabel("ピン留めを解除").click();
+  await dialog.getByLabel("ピン留めを解除").waitFor({ state: "detached" });
+  assert.equal(await dialog.getByLabel("ピン留めを解除").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByText("入力を続ける").click();
+  await draft.press("Control+Enter");
+  await entries.nth(2).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await button.evaluate(el => el.matches(":focus")));
+  await page.getByLabel("このプロジェクトのメモ").click();
+  await entries.nth(2).waitFor();
+  assert.equal(await scope.inputValue(), shelf.id);
+  await more.click();
+  await dialog.getByText("削除", { exact: true }).click();
+  await dialog.getByText("キャンセル").click();
+  assert.equal(await entries.count(), 3);
+  await more.click();
+  await dialog.getByText("削除", { exact: true }).click();
+  await dialog.getByText("削除する").click();
+  await entries.nth(2).waitFor({ state: "detached" });
+  assert.equal(service.memos.list(shelf.id).length, 2);
+});
+
+test("メモの保存失敗、危険なリンク、長文、狭幅の詳細と Git 履歴への復帰", async t => {
+  const service = samples(t, true);
+  const page = await browser(t, { ...service, commits: async () => graphSample() });
+  const dialog = page.locator(".memos");
+  const draft = dialog.getByLabel("新しいメモ");
+  await page.locator(".projects").getByText("本棚").click();
+  await page.getByRole("button", { name: "メモ", exact: true }).click();
+  await dialog.getByText("まだメモはありません").waitFor();
+  await page.route("**/api/memos/*", route => route.abort(), { times: 1 });
+  await draft.fill("**並び順**を切り替えた後に確認\n- 読んだ日\n- 本を追加した日");
+  await draft.press("Control+Enter");
+  await dialog.getByRole("alert").waitFor();
+  assert.match(await draft.inputValue(), /並び順/);
+  await draft.press("Control+Enter");
+  const entries = dialog.getByRole("article");
+  await entries.first().getByLabel("ピン留め", { exact: true }).click();
+  await entries.first().getByLabel("ピン留めを解除").waitFor();
+  await draft.fill("表紙がない本にも、タイトルを表示する。");
+  await draft.press("Control+Enter");
+  await entries.nth(1).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByLabel("詳細を閉じる").click();
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.locator(".row").first().click();
+    await page.getByLabel("このプロジェクトのメモ").click();
+    await entries.nth(1).waitFor();
+    await checkWidths(page);
+    if (width === 390) await capture(page, "memos-narrow");
+    await page.keyboard.press("Escape");
+    await page.locator(".drawer .inspector").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".drawer").waitFor({ state: "hidden" });
+  }
+  await page.getByRole("button", { name: "Git 履歴" }).click();
+  await page.locator(".commit-line").first().click();
+  await page.getByLabel("このプロジェクトのメモ").click();
+  await entries.nth(1).waitFor();
+  await draft.fill("<img src=/x onerror=alert(1)>\n\n![画像](https://example.invalid/x) [不可](javascript:alert) [試験](https://example.invalid/)\n\n" +
+    "\u0060\u0060\u0060\n" + "長いコード".repeat(150) + "\n\u0060\u0060\u0060");
+  await draft.press("Control+Enter");
+  await dialog.getByText("全文を表示").click();
+  assert.equal(await entries.locator("img, script").count(), 0);
+  assert.equal(await entries.locator("a").count(), 1);
+  assert.equal(await entries.locator("a").getAttribute("href"), "https://example.invalid/");
+  await checkWidths(page);
+  await page.keyboard.press("Escape");
+  await page.getByLabel("コミットの詳細を閉じる").click();
+  await page.getByRole("button", { name: "作業履歴" }).click();
+  await page.getByRole("button", { name: "メモ", exact: true }).click();
+  await entries.nth(2).waitFor();
+});
+
+test("メモは未登録で使用でき、倍率200%でも入力と破棄の確認ができる", async t => {
+  const { db, run } = gitLab(t);
+  const page = await browser(t, boardService(db, settings(), run), 2);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.getByRole("button", { name: "メモ", exact: true }).click();
+  await page.getByText("まだメモはありません").waitFor();
+  await page.getByLabel("新しいメモ").fill("書きかけ");
+  await page.keyboard.press("Escape");
+  await checkWidths(page);
+  await page.getByText("破棄して閉じる").click();
+  await page.locator(".memos").waitFor({ state: "hidden" });
+});
 
 test("U1 プロジェクトや絞り込みを変えると詳細と Git ツリーが一覧の選択に追従する", async t => {
   const { root, main, linked, db, run, git, configs, commit } = gitLab(t);
@@ -849,6 +995,7 @@ test("D1 保存データの保持期間と削除対象を広幅・狭幅で確�
   const page = await browser(t, service);
   await page.locator(".inspector").getByText("判定根拠").waitFor();
   const project = service.list(false).projects.find(p => p.name === "旅の手帳")!;
+  service.memos.change(project.id, { action: "add", body: "日付を確認する" });
   await service.configure(project.id, { monitoring: false });
   await page.locator(".head").getByText(/全3プロジェクト/).waitFor();
   await page.getByRole("button", { name: "プロジェクト設定" }).click();
@@ -862,6 +1009,7 @@ test("D1 保存データの保持期間と削除対象を広幅・狭幅で確�
   const select = page.getByLabel("削除対象");
   await select.selectOption(project.id);
   await page.getByText(/作業場所 27件/).waitFor();
+  await page.getByText(/メモ 1件/).waitFor();
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: width === 1440 ? 980 : 840 });
     await page.locator("dialog.drawer").waitFor({ state: "detached" });

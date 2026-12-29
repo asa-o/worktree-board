@@ -3,8 +3,8 @@ import { FolderGit2, FolderOpen, Plus, Settings2, X } from "lucide-react";
 import type { Erasure, Project, Retention } from "../board/model.ts";
 import { api, type Save } from "./api.ts";
 
-export function Modal({ label, children, close, drawer = false }: {
-  label: string; children: ReactNode; close: () => void; drawer?: boolean;
+export function Modal({ label, children, close, drawer = false, className = "settings" }: {
+  label: string; children: ReactNode; close: () => void; drawer?: boolean; className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -12,7 +12,7 @@ export function Modal({ label, children, close, drawer = false }: {
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  return <dialog className={drawer ? "drawer" : "settings"} ref={ref} aria-label={label}
+  return <dialog className={drawer ? "drawer" : className} ref={ref} aria-label={label}
     onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => {
       if (event.target !== event.currentTarget) return;

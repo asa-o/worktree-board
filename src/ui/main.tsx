@@ -16,6 +16,7 @@ import {
   loadFilters, orders, products, scopes, select, stages, stamp, title, type Filters,
 } from "./view.ts";
 import "./style.css";
+import { MemoButton, Memos } from "./Memos.tsx";
 
 type Filter = (patch: Partial<Filters>) => void;
 type View = ReturnType<typeof select>;
@@ -143,7 +144,7 @@ function Row({ row, project, selected, choose }: {
   return <button id={id} className={rowClass} aria-pressed={selected} onClick={event => {
     choose(id);
     if (event.detail === 0 && wideScreen.matches) {
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".inspector-head button")?.focus());
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".inspector-head .icon")?.focus());
     }
   }} onKeyDown={move}>
     <span className="feature">
@@ -203,6 +204,7 @@ function App() {
   const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
   const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
   const [draft, setDraft] = useState(emptyRegistration);
+  const [memoScope, openMemos] = useState<string | null>(null);
   const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
   const previousFilters = useRef(filters);
@@ -255,7 +257,8 @@ function App() {
   const canSwitch = !filters.history && project?.monitoring && snapshot && !snapshot.bare && !detail?.row.archived;
   const inTree = !!canSwitch && tree;
   const inspector = selected && <>
-    <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined} />
+    <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined}
+      memos={project && <MemoButton compact open={() => openMemos(project.id)} />} />
     {detailError ? <p className="warning">{detailError}</p> : detail && project ? <>
       {!inList &&
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
@@ -273,11 +276,13 @@ function App() {
     board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
   return <div className="layout" onKeyDown={event => {
-    if (event.key === "Escape" && wide && selected && !graph && !dialog && !diagnosis && event.target !== document.getElementById("search")) close();
+    if (event.key === "Escape" && wide && selected && !graph && !dialog && !diagnosis && memoScope === null &&
+        event.target !== document.getElementById("search")) close();
   }}>
     <Navigation board={board} view={view} filters={filters} filter={filter} register={register} settings={() => setDialog("settings")}
       graphId={graph ? graphProject?.id ?? "" : null} showGraph={showGraph} />
-    {graph ? <GitHistory key={graphProject?.id} project={graphProject} wide={wide} obscured={!!dialog} register={register} /> : <main>
+    {graph ? <GitHistory key={graphProject?.id} project={graphProject} wide={wide} obscured={!!dialog} register={register}
+      openMemos={() => openMemos(graphProject?.id ?? "")} /> : <main>
       <div className="head">
         <div>
           <h1>{filters.history ? "作業履歴" : "ワークツリー"}
@@ -290,6 +295,7 @@ function App() {
         <div className="actions">
           <small role="status" title={board.observedAt ? stamp(board.observedAt) : ""}><Clock3 />
             {board.scanning ? "Git を走査中…" : board.observedAt ? "最終走査 " + clock(board.observedAt) : "未走査"}</small>
+          <MemoButton open={() => openMemos(current?.id ?? "")} />
           <button className="primary" disabled={board.scanning || !projects.length} onClick={rescan}>
             <RefreshCw className={board.scanning ? "spin" : ""} />再取得</button>
         </div>
@@ -328,6 +334,7 @@ function App() {
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
       close={dismiss} save={save} />}
     {diagnosis && <Diagnostics reception={board.reception} close={() => showDiagnosis(false)} />}
+    {memoScope !== null && <Memos initial={memoScope} projects={board.projects} close={() => openMemos(null)} />}
   </div>;
 }
 

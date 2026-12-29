@@ -6,6 +6,7 @@ import { api } from "./api.ts";
 import { CopyValue } from "./CopyValue.tsx";
 import { layoutGraph, rowHeight } from "./graph.ts";
 import { Modal } from "./Settings.tsx";
+import { MemoButton } from "./Memos.tsx";
 import { branchName, clock, stamp } from "./view.ts";
 import "./graph.css";
 
@@ -59,13 +60,15 @@ const CommitList = memo(function CommitList({ commits, target, selected, select 
   </div>;
 });
 
-function CommitDetail({ commit, commits, close, jump, inline }: {
+function CommitDetail({ commit, commits, close, jump, inline, openMemos }: {
+  openMemos?: () => void;
   commit: Commit; commits: Commit[]; close: () => void; jump: (id: string) => void; inline?: boolean;
 }) {
   const merge = commit.parents.length > 1;
   return <>
     <div className="inspector-head">
       <span>{merge ? <GitMerge /> : <GitCommitHorizontal />}{merge ? "マージコミット" : "コミット"}</span>
+      {openMemos && <MemoButton compact open={openMemos} />}
       {inline ? <button className="back-to-tree" autoFocus onClick={close}><ArrowLeft />ツリーに戻る</button> :
         <button className="icon" aria-label="コミットの詳細を閉じる" onClick={close}><X /></button>}
     </div>
@@ -193,19 +196,20 @@ export function WorktreeGraph({ snapshot: s }: { snapshot: Snapshot }) {
   </div>;
 }
 
-export function GitHistory({ project, wide, obscured, register }: {
+export function GitHistory({ project, wide, obscured, register, openMemos }: {
+  openMemos: () => void;
   project: Project | undefined; wide: boolean; obscured: boolean; register: () => void;
 }) {
   const history = useCommits(project && "repositories/" + project.id, wide);
   const { page, current, loading, at, load, select, close } = history;
 
   if (!project) return <main>
-    <h1>Git 履歴</h1>
+    <div className="head"><h1>Git 履歴</h1><MemoButton open={openMemos} /></div>
     <div className="empty"><GitGraph /><h2>登録中のプロジェクトはありません</h2>
       <button className="primary" onClick={register}><Plus />プロジェクトを登録</button>
     </div>
   </main>;
-  const detail = page && current && <CommitDetail key={current.id} commit={current} commits={page.commits} close={close}
+  const detail = page && current && <CommitDetail key={current.id} commit={current} commits={page.commits} close={close} openMemos={openMemos}
     jump={id => { select(id); if (wide) focusCommit(id); }} />;
   return <main className="git-history" onKeyDown={e => {
     if (e.key === "Escape" && wide && current) close();
@@ -216,6 +220,7 @@ export function GitHistory({ project, wide, obscured, register }: {
         <small role="status" title={at && stamp(at)}>
           {loading ? "履歴を取得中…" : page && page.commits.length + "件を表示 ・ " + clock(at) + " 取得"}
         </small>
+        <MemoButton open={openMemos} />
         <button className="primary" onClick={() => load({})} disabled={loading}>
           <RefreshCw className={loading ? "spin" : ""} />再取得
         </button>
