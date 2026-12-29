@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { directory, failure, loadCatalog, readFile } from "../activity/files.ts";
 import { activityEvent } from "../contracts.ts";
@@ -68,6 +68,37 @@ function ownedFiles(db: DatabaseSync, root: string, id: string) {
   return { pending, cursors };
 }
 
+function nameKey(path: string) {
+  return createHash("sha256").update(basename(dirname(path)) + "/" + basename(path)).digest("hex");
+}
+
+function fingerprint(path: string) {
+  const info = lstatSync(path, { bigint: true });
+  if (!info.isFile() || info.nlink !== 1n || info.size > 16384n) throw new Error();
+  return createHash("sha256").update([info.dev, info.ino, info.birthtimeNs].join(":"))
+    .update(readFileSync(path)).digest("hex");
+}
+
+// DB の確定前にはファイルに触れない。確定後の中断は次回起動時に同じ対象だけを整理する。
+// DB にパスや本文を残さず、ディレクトリを列挙して元のファイルと照合する。
+export function finishErasure(db: DatabaseSync, root: string | undefined) {
+  if (!root || !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='erasure_files'").get()) return;
+  const files = new Map(db.prepare("SELECT name_key, fingerprint FROM erasure_files").all()
+    .map(row => [row.name_key, row.fingerprint]));
+  for (const kind of ["inbox", "cursors"]) {
+    const folder = directory(join(directory(root), kind));
+    for (const name of readdirSync(folder)) {
+      if (kind === "inbox" ? !name.endsWith(".ready") : !/^session_[a-f0-9]{64}\.json$/.test(name)) continue;
+      const path = join(folder, name);
+      const expected = files.get(nameKey(path));
+      if (!expected) continue;
+      if (kind === "cursors" && existsSync(path + ".lock")) throw new Error("受信中です");
+      if (fingerprint(path) === expected) unlinkSync(path);
+    }
+  }
+  db.exec("DROP TABLE erasure_files");
+}
+
 export function erasure(db: DatabaseSync, root: string | undefined, project: Project) {
   if (project.monitoring) throw new RequestError(409, "先に監視を停止してください。");
   const { id, path } = project;
@@ -84,13 +115,13 @@ export function erasure(db: DatabaseSync, root: string | undefined, project: Pro
     reports: count("reports WHERE worktree_id IN (" + places + ")", id),
     pending: files.pending.length, cursors: files.cursors.length,
   };
-  const confirmation = createHash("sha256").update(JSON.stringify([project, counts, files, memos])).digest("hex");
+  const targets = [...files.pending, ...files.cursors].map(file => [nameKey(file), fingerprint(file)] as const);
+  const confirmation = createHash("sha256").update(JSON.stringify([project, counts, targets, memos])).digest("hex");
   const preview: Erasure = { ...counts, confirmation };
   return {
     preview,
     erase(expected: string) {
       if (confirmation !== expected) throw new RequestError(409, "削除対象が変わりました。件数を確認し直してください。");
-      const removed = new Map<string, Buffer>();
       db.exec("PRAGMA secure_delete=ON; BEGIN IMMEDIATE");
       try {
         for (const table of ["reports", "task_worktrees", "bindings", "events"]) {
@@ -103,21 +134,14 @@ export function erasure(db: DatabaseSync, root: string | undefined, project: Pro
           db.prepare("DELETE FROM " + table + " WHERE repo_id=?").run(id);
         }
         db.prepare("DELETE FROM repositories WHERE id=?").run(id);
-        for (const file of [...files.pending, ...files.cursors]) {
-          const bytes = readFileSync(file);
-          unlinkSync(file);
-          removed.set(file, bytes);
+        if (targets.length) {
+          db.exec("CREATE TABLE erasure_files(name_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL) STRICT");
+          const mark = db.prepare("INSERT INTO erasure_files VALUES(?,?)");
+          for (const target of targets) mark.run(...target);
         }
         db.exec("COMMIT");
       } catch (error) {
         if (db.isTransaction) db.exec("ROLLBACK");
-        // 別のファイルでの失敗や COMMIT 失敗でも、除去済みの未処理分を戻す。
-        let failed = false;
-        for (const [file, bytes] of removed) {
-          try { writeFileSync(file, bytes, { flag: "wx", mode: 0o600, flush: true }); }
-          catch { failed = true; }
-        }
-        if (failed) throw new RequestError(500, "削除を中止しました。受信ファイルの一部を復元できません。保存先を確認してください。");
         throw error;
       }
     },

@@ -17,7 +17,7 @@ import { scan } from "../git/scan.ts";
 import type { Board, Detail, Diagnostics, Recheck, Snapshot } from "./model.ts";
 import { progressHistory, readState, registrations, timeline } from "./queries.ts";
 import { localPath, RequestError, type Settings } from "./settings.ts";
-import { day, erasure, expire } from "./maintenance.ts";
+import { day, erasure, expire, finishErasure } from "./maintenance.ts";
 import { folderPicker } from "./folder.ts";
 import { memoStore } from "./memos.ts";
 
@@ -44,6 +44,8 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   let failed = false;
   let maintenanceFailed = false;
   let nextMaintenance = 0;
+  try { finishErasure(db, options.root); }
+  catch { maintenanceFailed = true; }
   let editing = false;
   let running: Promise<void> | undefined;
   const queued = new Map<Repository, Set<string> | undefined>();
@@ -270,6 +272,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   function maintain(at: number) {
     const retry = maintenanceFailed;
     try {
+      finishErasure(db, options.root);
       const removed = expire(db, options.root, config.retention, at);
       if (removed) {
         receiver.refreshReports();
@@ -298,12 +301,20 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     const project = state.projects.find(p => p.id === key);
     if (!project) throw new RequestError(404, "プロジェクトが見つかりません。");
     if (running || reporting || editing || listing) throw new RequestError(409, "更新中です。終了後にもう一度お試しください。");
+    finishErasure(db, options.root);
     const plan = erasure(db, options.root, project);
     if (input === undefined) return plan.preview;
     const { confirmation } = z.strictObject({ confirmation: z.string() }).parse(input);
     plan.erase(confirmation);
     reload();
     receiver.refreshReports();
+    try { finishErasure(db, options.root); }
+    catch {
+      maintenanceFailed = true;
+      nextMaintenance = now() + 60_000;
+      notify();
+      throw new RequestError(500, "DB の削除は完了しました。受信ファイルの整理は自動で再試行します。");
+    }
     notify();
   }
 

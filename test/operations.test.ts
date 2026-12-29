@@ -129,6 +129,63 @@ test("保持期間は再起動後も有効。期限切れの通知と診断を�
   await next.close();
 });
 
+test("D1 削除確定前の強制終了では全件を維持し、確定直後の強制終了では残りだけを整理する", async t => {
+  const lab = gitLab(t);
+  const file = join(lab.data, "強制終了.sqlite");
+  const root = file + ".hooks";
+  const folder = join(root, "inbox");
+  const cache = join(root, "cursors");
+  const config = settings();
+  config.save(lab.configs({}));
+  using db = openBoard(file);
+  const service = boardService(db, config, lab.run, { root });
+  await service.rescan({});
+  const id = service.list(false).projects[0]!.id;
+  for (const session_id of ["一", "二"]) {
+    assert.ok(await receive(root, "codex", { cwd: lab.cwd, session_id, hook_event_name: "SessionStart" }));
+  }
+  await service.configure(id, { monitoring: false });
+  const preview = service.removal(id)!;
+  assert.equal(preview.pending, 2);
+  assert.equal(preview.cursors, 2);
+  await service.close();
+  const interrupt = (point: "before" | "after") => {
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { openBoard } from "./src/git/database.ts";
+      import { boardService } from "./src/board/service.ts";
+      import { settings } from "./src/board/settings.ts";
+      const [file, id, confirmation, point] = process.argv.slice(1);
+      const db = openBoard(file);
+      const service = boardService(db, settings(), undefined, { root: file + ".hooks" });
+      const exec = db.exec.bind(db);
+      db.exec = sql => {
+        if (sql === "COMMIT" && point === "before") process.exit(71);
+        exec(sql);
+        if (sql === "COMMIT" && point === "after") process.exit(72);
+      };
+      service.removal(id, { confirmation });
+    `, file, id, preview.confirmation, point], { windowsHide: true, timeout: 15000 });
+    assert.equal(child.status, point === "before" ? 71 : 72);
+  };
+  interrupt("before");
+  const restored = boardService(db, settings(), lab.run, { root });
+  assert.deepEqual(restored.removal(id), preview);
+  await restored.close();
+  interrupt("after");
+  assert.equal(db.prepare("SELECT count(*) n FROM worktrees").get()!.n, 0);
+  assert.equal(readdirSync(folder).length, 2);
+  // 同名で作り直されたファイルや他の通知は消さない。
+  const replaced = readdirSync(cache)[0]!;
+  publish(join(cache, replaced), { ordinal: 8 });
+  publish(join(folder, "別.ready"), { sample: 1 });
+  const resumed = boardService(db, settings(), lab.run, { root });
+  assert.deepEqual(readdirSync(folder), ["別.ready"]);
+  assert.deepEqual(readdirSync(cache), [replaced]);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='erasure_files'").get(), undefined);
+  assert.equal(db.prepare("PRAGMA foreign_key_check").get(), undefined);
+  await resumed.close();
+});
+
 test("D1 解除後の保留・履歴・キャッシュは件数と対象を再照合して削除し、他のプロジェクトと Git を保つ", async t => {
   const lab = gitLab(t);
   const other = gitLab(t);
