@@ -1,3 +1,7 @@
+import { exchange, manage } from "./management.ts";
+import { pairing } from "../../../src/cloud-contract/view.ts";
+import { authenticate, type Stored } from "./core.ts";
+import { isDeepStrictEqual } from "node:util";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import type { Request } from "firebase-functions/v2/https";
 import { z } from "zod";
@@ -24,9 +28,27 @@ async function request(req: Request, owner: boolean) {
   if (owner) {
     const token = await getAuth().verifyIdToken(bearer, true).catch(() => { throw new Refusal(401); });
     const now = Date.now();
-    const background = req.path === "/v1/subscriptions" && ["refresh", "disable"].includes(req.body?.action);
-    checkOwner(env.BOARD_OWNER_UID, token, req.method !== "GET" && req.path !== "/v1/notices/read" && !background, now);
+    const reading = req.method === "GET" && !req.path.includes("subscriptions");
+    const viewing = reading || (req.method === "POST" && req.path === "/v2/queries");
+    checkOwner(env.BOARD_OWNER_UID, token, !viewing, now);
+    if (!viewing) {
+      if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
+      if (req.method === "POST" && req.path === "/v2/session") return exchange(db, token.uid, token.auth_time, req.body, now);
+      await manage(db, token.uid, token.auth_time, req.get("X-Board-Session"), now);
+    }
+    if (req.path.startsWith("/v2/") && env.BOARD_V2_ENABLED === "false") throw new Refusal(426);
     return ownerRoute(req.method, req.path, req.body, req.query, now);
+  }
+  if (req.path.startsWith("/v2/") && env.BOARD_V2_ENABLED === "false") throw new Refusal(426);
+  if (req.method === "POST" && req.path === "/v2/pair") {
+    const data = pairing.parse(req.body);
+    return db.runTransaction(async tx => {
+      const pc = (await tx.get(db.doc("devices/" + data.deviceId))).data() as Stored | undefined;
+      authenticate(pc, bearer, data);
+      const grant = (await tx.get(db.doc("viewGrants/" + data.slot.slotId))).data();
+      if (!pc.slots[data.slot.slotId] || !isDeepStrictEqual(data.slot, grant)) throw new Refusal();
+      return { paired: true };
+    });
   }
   if (req.method !== "POST" || req.path !== "/v1/sync") throw new Refusal(404);
   const packet = decode(req.rawBody);
@@ -41,7 +63,7 @@ export function httpHandler(owner: boolean) {
       if (!req.headers.origin || req.headers.origin !== env.BOARD_WEB_ORIGIN) { res.sendStatus(403); return; }
       res.set("Access-Control-Allow-Origin", env.BOARD_WEB_ORIGIN).set("Vary", "Origin");
       if (req.method === "OPTIONS") {
-        res.set("Access-Control-Allow-Methods", "GET, POST").set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+        res.set("Access-Control-Allow-Methods", "GET, POST").set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Board-Session");
         res.sendStatus(204);
         return;
       }

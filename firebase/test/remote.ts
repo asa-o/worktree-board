@@ -4,7 +4,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { origin } from "./demo.ts";
-import { call, fixture, login } from "./client.ts";
+import { call, code, fixture, login } from "./client.ts";
 import { example } from "./identity.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -29,7 +29,19 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   await Promise.all([picker.waitForEvent("close", { timeout: 15000 }),
     picker.getByText("demo-owner-only@example.invalid").first().click()]);
   await page.bringToFront();
-  await page.getByRole("button", { name: "接続と設定" }).click();
+  async function manage() {
+    await page.goto(origin + "/manage.html");
+    await page.getByLabel("管理用の引換コード").fill(await code());
+    assert.equal(await page.getByLabel("PC の登録情報").count(), 0);
+    const popup = page.waitForEvent("popup");
+    await page.getByText("再認証して管理を開始").click();
+    const picker = await popup;
+    await Promise.all([picker.waitForEvent("close", { timeout: 15000 }),
+      picker.getByText("demo-owner-only@example.invalid").first().click()]);
+    await page.bringToFront();
+    await page.getByLabel("PC の登録情報").waitFor();
+  }
+  await manage();
   await page.getByText("この環境では Web Push を利用できません。").waitFor();
   await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === "activated");
   const duplicates = await Promise.all([page.evaluate(firstNotice, "a".repeat(64)), page.evaluate(firstNotice, "a".repeat(64))]);
@@ -57,6 +69,12 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
       activity: [{ ...example.rows[0].activity[0], state: i === 1 ? "running" : "stopped", at: start }] }));
   const packet = { ...example, ...pc.base, rows, signals: [{ ...example.signals[0], occurredAt: start }] };
   for (const seq of [1, 2]) assert.equal((await call(pc.secret, "sync", { ...packet, seq })).status, 200);
+  const edits: string[] = [];
+  let viewing = true;
+  page.on("request", r => {
+    if (viewing && r.url().includes("/owner/") && r.method() === "POST" && !r.url().endsWith("/v2/queries")) edits.push(r.method());
+  });
+  await page.goto(origin);
   await page.getByRole("button", { name: "作業", exact: true }).click();
   await page.getByText("再取得").click();
   const first = page.locator(".work-row").first();
@@ -83,7 +101,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   await page.getByText("現在の作業を見る").click();
   await page.locator(".detail").waitFor();
   await page.getByText("一覧へ戻る").click();
-  assert.equal((await (await call(token, "summary")).json()).unread, 0);
+  assert.equal((await (await call(token, "summary")).json()).unread, 1);
   await browser.setOffline(true);
   await page.getByText(/閲覧端末がオフライン/).waitFor();
   await browser.setOffline(false);
@@ -130,8 +148,9 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   const device = { action: "enable", id: browserId, name: "持ち歩き用", fid: "e" + "a".repeat(21) };
   assert.equal((await call(token, "subscriptions", device)).status, 200);
   await page.bringToFront();
-  await page.getByRole("button", { name: "接続と設定" }).click();
-  await page.getByText("再取得").click();
+  assert.deepEqual(edits, []);
+  viewing = false;
+  await manage();
   await page.getByText("通知する種類・対象と休止時間").click();
   for (const width of [1024, 390]) {
     await page.setViewportSize({ width, height: 840 });
@@ -144,6 +163,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   await page.getByText("通知先を解除").waitFor({ state: "detached" });
   await call(token, "revoke", { deviceId: pc.deviceId });
   assert.equal((await (await call(token, "notices?id=" + id)).json()).items.length, 0);
+  await page.goto(origin);
   await page.getByText("ログアウト").click();
   await page.getByText("Google でログイン").waitFor();
   assert.equal(await page.locator(".work-row").count(), 0);

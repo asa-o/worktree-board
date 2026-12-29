@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { titles } from "../cloud-contract/notices.ts";
 import type { Summary } from "../cloud-contract/owner.ts";
 import { defaults, list, type Preferences } from "../cloud-contract/push.ts";
-import { ApiError, request } from "./client.ts";
-import { available, connect, current, disable, message, stopListening } from "./messaging.ts";
+import { request } from "./manage-client.ts";
+import { ApiError } from "./client.ts";
+import { current, message } from "./notification-client.ts";
+import { available, connect, disable, stopListening } from "./messaging.ts";
 import { refresh } from "./data.ts";
 
 export function Push({ data }: { data: Summary }) {

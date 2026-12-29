@@ -25,7 +25,7 @@ export type Stored = Device & {
   digest: string; seq: number; active: boolean; lastDigest?: string; offlineAt?: string | null;
 };
 
-export function authenticate(pc: Stored | undefined, secret: string, p: Packet): asserts pc is Stored {
+export function authenticate(pc: Stored | undefined, secret: string, p: { deviceId: string }): asserts pc is Stored {
   if (!pc?.active || p.deviceId !== pc.deviceId || !/^[\w-]{43}$/.test(secret) ||
       !timingSafeEqual(Buffer.from(hash(secret)), Buffer.from(pc.digest))) throw new Refusal(401);
 }

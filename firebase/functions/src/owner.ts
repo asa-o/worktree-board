@@ -1,3 +1,5 @@
+import { grant2, summary2 } from "../../../src/cloud-contract/view.ts";
+import { env } from "./core.ts";
 import { randomUUID } from "node:crypto";
 import { snapshots } from "./snapshots.ts";
 import { history, markRead, unread } from "./notices.ts";
@@ -13,15 +15,17 @@ export function retire(db: Firestore, tx: Transaction, pc: Stored, slotId: strin
     delete pc.slots[id];
     tx.set(db.collection("grants").doc(id), { deviceId: pc.deviceId, active: false });
     tx.delete(db.collection("snapshots").doc(id));
+    tx.delete(db.doc("viewGrants/" + id));
+    tx.delete(db.doc("viewDetails/" + id));
   }
   if (!Object.keys(pc.slots).length) pc.offlineAt = null;
   tx.set(db.collection("cleanup").doc(key), { deviceId: pc.deviceId, slotId: slotId ?? null, due: now });
   tx.set(db.collection("devices").doc(pc.deviceId), slotId ? pc : { active: false });
 }
 
-async function register(input: unknown, add: boolean) {
+async function register(input: unknown, add: boolean, v2: boolean) {
   const db = database();
-  const { registration: p, name, groups } = grant.parse(input);
+  const { registration: p, name, groups } = v2 ? grant2.parse(input) : grant.parse(input);
   const ref = db.collection("devices").doc(p.deviceId);
   await db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data() as Stored | undefined;
@@ -39,6 +43,9 @@ async function register(input: unknown, add: boolean) {
     for (const { slotId, fields } of p.slots) {
       slots[slotId] = { fields, groupId: groups[slotId]!, health: "pending", receivedAt: null, skew: false, version: 0 };
     }
+    if (p.v === 2) for (const slot of p.slots) {
+      if (slot.options.length) tx.create(db.doc("viewGrants/" + slot.slotId), slot);
+    }
     for (const r of refs) tx.create(r, { deviceId: p.deviceId, active: true });
     tx.set(ref, current ? { ...current, slots } : {
       deviceId: p.deviceId, digest: p.digest, active: true, name, seq: 0, lastSeen: null, slots,
@@ -55,15 +62,20 @@ export async function ownerRoute(method: string, path: string, input: unknown, q
   }
   if (method === "GET" && path === "/v1/notices") return history(db, query, now);
   if (method === "POST" && path === "/v1/notices/read") return markRead(db, input, now);
-  if (method === "GET" && path === "/v1/summary") {
+  if (method === "GET" && ["/v1/summary", "/v2/summary"].includes(path)) {
     const [groups, devices, cleanup] = await Promise.all([
       db.collection("groups").get(), db.collection("devices").where("active", "==", true).get(), db.collection("cleanup").get(),
     ]);
-    return summary.parse({ now: iso(now), groups: groups.docs.map(d => d.data()),
+    const data = summary.parse({ now: iso(now), groups: groups.docs.map(d => d.data()),
       devices: devices.docs.map(d => {
         const { deviceId, name, lastSeen, slots } = d.data();
         return deviceInfo.parse({ deviceId, name, lastSeen, slots });
       }), unread: await unread(db, devices.docs.map(d => d.data() as Stored), now, !cleanup.empty), deleting: cleanup.docs.map(d => d.id) });
+    if (path === "/v1/summary") return data;
+    const ids = data.devices.flatMap(d => Object.keys(d.slots));
+    const grants = (await db.collection("viewGrants").get()).docs.filter(d => ids.includes(d.id));
+    return summary2.parse({ ...data, v: 2, history: env.BOARD_HISTORY_ENABLED !== "false",
+      grants: Object.fromEntries(grants.map(d => [d.id, d.data()])) });
   }
   if (method === "POST") {
     if (path === "/v1/groups") {
@@ -74,7 +86,7 @@ export async function ownerRoute(method: string, path: string, input: unknown, q
       else await ref.create({ groupId, name: data.name });
       return { groupId };
     }
-    if (path === "/v1/devices" || path === "/v1/slots") return register(input, path === "/v1/slots");
+    if (/^\/v[12]\/(devices|slots)$/.test(path)) return register(input, path.endsWith("/slots"), path.startsWith("/v2/"));
     if (path === "/v1/revoke") {
       const { deviceId, slotId } = revoke.parse(input);
       await db.runTransaction(async tx => {

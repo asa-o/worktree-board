@@ -44,7 +44,7 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
   return transaction(db, () => {
     reconcile(db, source, board);
     const sender = db.prepare("SELECT * FROM sender").get()!;
-    const all = bindings(db);
+    const all = bindings(db).filter(b => !db.prepare("SELECT 1 FROM hold WHERE slot=? AND until>?").get(b.slot, now));
     const retiring = all.find(b => b.status === "retiring");
     const old = db.prepare("SELECT * FROM packet").get() as Pending | undefined;
     const previous = old && decode(Buffer.from(old.body));
@@ -64,7 +64,7 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
     }
     if (retiring) return persist({ ...common, kind: "retire", slotId: retiring.slot });
     // 所有者の許可をサーバーで照合できるまでは、一覧も履歴も送信しない。
-    const verify = db.prepare("SELECT slot FROM binding WHERE status='active' AND paired=0 LIMIT 1").get();
+    const verify = db.prepare("SELECT slot FROM binding WHERE status='active' AND paired=0 AND slot NOT IN (SELECT slot FROM hold WHERE until>?) LIMIT 1").get(now);
     if (verify) {
       const id = String(verify.slot);
       return persist({ ...common, kind: "pulse", health: { [id]: "pending" } }, "", id);
@@ -137,5 +137,13 @@ export function reject(db: DatabaseSync, item: Pending, code: number) {
       db.prepare("UPDATE sender SET pulse=?,seen=?,warning='共有許可の照合が必要です'").run(Date.now(), Date.now());
       db.exec("UPDATE binding SET fingerprint='' WHERE status='active'");
     }
+  });
+}
+
+export function postpone(db: DatabaseSync, item: Pending, now: number) {
+  transaction(db, () => {
+    if (!item.slot || !db.prepare("DELETE FROM packet WHERE seq=?").run(item.seq).changes) return;
+    db.prepare("INSERT OR REPLACE INTO hold VALUES(?,?)").run(item.slot, now + 60000);
+    db.prepare("UPDATE binding SET paired=0, warning='v2 非対応・送信保留' WHERE slot=?").run(item.slot);
   });
 }

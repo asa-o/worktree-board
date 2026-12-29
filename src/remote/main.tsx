@@ -5,18 +5,29 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { Bell, CircleAlert, Monitor, Radio, RefreshCw } from "lucide-react";
 import { connection } from "../cloud-contract/notices.ts";
 import { auth, login, logout } from "./client.ts";
-import { Connections } from "./Connections.tsx";
 import { combine, format, refresh, useData } from "./data.ts";
 import { Work } from "./Work.tsx";
 import { History } from "./History.tsx";
-import { Push, usePush } from "./Push.tsx";
-import { current, disable, message, serviceWorker } from "./messaging.ts";
+import { current, message, serviceWorker } from "./notification-client.ts";
 import { payload } from "../cloud-contract/push.ts";
 import "./style.css";
 
 function Board() {
   const { view, error, now } = useData();
-  const { banner, clear } = usePush(!!view);
+  const [banner, setBanner] = useState("");
+  useEffect(() => {
+    if (!view || !current()) return;
+    let active = true;
+    let off: (() => void) | undefined;
+    void import("firebase/messaging").then(async ({ getMessaging, isSupported, onMessage }) => {
+      if (!await isSupported() || !active) return;
+      off = onMessage(getMessaging(), notification => {
+        const value = payload.safeParse(notification.data);
+        if (value.success) { setBanner(value.data.id); refresh(); }
+      });
+    }).catch(() => {});
+    return () => { active = false; off?.(); };
+  }, [!!view]);
   const nav = useNavigation();
   const { page: { tab, notice }, go } = nav;
   const [scope, filter] = useState("すべて");
@@ -34,12 +45,12 @@ function Board() {
   ];
   return <main>
     <div className="line top">
-      <nav>{["作業", "通知", "接続と設定"].map(s => <button key={s} aria-pressed={tab === s}
+      <nav>{["作業", "通知"].map(s => <button key={s} aria-pressed={tab === s}
         onClick={() => change(s)}>{s}{s === "通知" && !!data.unread && " " + data.unread}</button>)}</nav>
       <button className="plain" onClick={refresh}><RefreshCw />再取得</button>
     </div>
     {error && <p role="alert">{error}　最終取得 {format(view.last)}</p>}
-    {banner && <button className="primary" onClick={() => { open(banner); clear(); }}>確認が必要な作業があります</button>}
+    {banner && <button className="primary" onClick={() => { open(banner); setBanner(""); }}>確認が必要な作業があります</button>}
     <div hidden={tab !== "作業"}>
       <div className="stats">{stats.map(({ name, Icon, n }) => <button key={name}
         className={scope === name ? "marked" : ""} onClick={() => {
@@ -51,7 +62,6 @@ function Board() {
     </div>
     {tab === "通知" && <History id={notice} rows={rows} version={data.now} open={open}
       jump={key => { go({ tab: "作業", selected: key, tree: false }); }} />}
-    {tab === "接続と設定" && <div className="stack"><Connections data={data} refresh={refresh} /><Push data={data} /></div>}
   </main>;
 }
 
@@ -62,7 +72,11 @@ function App() {
   async function leave() {
     hide(true);
     const own = current();
-    if (own) await disable(own.id).catch(() => {});
+    if (own) {
+      localStorage.removeItem("board.subscription");
+      localStorage.setItem("board.removal", own.id);
+      await navigator.serviceWorker?.getRegistration().then(async w => (await w?.pushManager?.getSubscription())?.unsubscribe()).catch(() => {});
+    }
     try { await logout(); }
     finally { hide(false); }
   }

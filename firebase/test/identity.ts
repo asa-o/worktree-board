@@ -1,3 +1,6 @@
+import { code, rawCall } from "./client.ts";
+import { issue, exchange, manage } from "../functions/src/management.ts";
+import { database } from "../functions/src/core.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { call, fixture, login } from "./client.ts";
@@ -36,4 +39,32 @@ test("C2・C3 所有者と PC、登録と送信の権限を分離", async () => 
     assert.equal((await call(token, "revoke", { deviceId: pc.deviceId })).status, 200);
     assert.equal((await call(pc.secret, "sync", { ...packet, ...pc.base })).status, 401);
   }
+});
+
+test("C20・C21 閲覧だけの本人、管理コードの期限と再利用、v2 の両側照合", async () => {
+  const token = await login();
+  for (const path of ["groups", "devices", "slots", "revoke", "notices/read", "subscriptions", "subscriptions/test"]) {
+    for (const v of ["", "v2/"]) assert.equal((await rawCall(token, v + path, {})).status, 428);
+  }
+  const ticket = await code();
+  assert.equal((await rawCall(token, "v2/session", { code: ticket })).status, 200);
+  assert.equal((await rawCall(token, "v2/session", { code: ticket })).status, 403);
+  const db = database();
+  const old = await issue(db, uid, 0);
+  await assert.rejects(exchange(db, uid, 300, { code: old }, 300000));
+  const key = await issue(db, uid, 0);
+  for (let i = 0; i < 5; i++) await assert.rejects(exchange(db, uid, 0, { code: "a".repeat(43) }, 1));
+  await assert.rejects(exchange(db, uid, 0, { code: key }, 2));
+  const granted = await exchange(db, uid, 0, { code: await issue(db, uid, 0) }, 1);
+  await manage(db, uid, 0, granted.token, 299999);
+  await assert.rejects(manage(db, uid, 0, granted.token, 300000));
+  const pc = fixture((await (await call(token, "groups", { name: "旅程" })).json()).groupId);
+  const slot = { slotId: pc.slotId, fields: [], options: ["detail"], rows: 3, omitted: 0 };
+  const body = { ...pc.body, registration: { ...pc.body.registration, v: 2, slots: [slot] } };
+  assert.equal((await call(token, "devices", body)).status, 400);
+  assert.equal((await call(token, "v2/devices", body)).status, 200);
+  assert.equal((await call(pc.secret, "v2/pair", { deviceId: pc.deviceId, slot })).status, 200);
+  assert.equal((await call(pc.secret, "v2/pair", { deviceId: pc.deviceId, slot: { ...slot, options: ["timeline"] } })).status, 403);
+  assert.equal((await call(pc.secret, "v2/pair", { deviceId: pc.deviceId, slot: { ...slot, unknown: true } })).status, 400);
+  assert.equal((await call(token, "revoke", { deviceId: pc.deviceId })).status, 200);
 });

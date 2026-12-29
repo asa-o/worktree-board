@@ -2,8 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BoardService } from "../board/service.ts";
 import { endpoint } from "../cloud-contract/environment.ts";
 import { identity, type Credentials } from "./credentials.ts";
-import { acknowledge, prepare, reconcile, reject } from "./queue.ts";
-import { transaction } from "./state.ts";
+import { acknowledge, postpone, prepare, reconcile, reject } from "./queue.ts";
+import { bindings, transaction } from "./state.ts";
 
 export function retryDelay(attempt: number, retry: string | null, now: number, random = Math.random) {
   if (retry) {
@@ -51,9 +51,21 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
       if (due) dueTimer = setTimeout(() => plan(0), Math.max(1, Number(due) - Date.now()));
       if (!item) return;
       controller = new AbortController();
-      const res = await fetch(endpoint(key.target, "ingest") + "sync", {
-        method: "POST", redirect: "error", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
-        headers: { Authorization: "Bearer " + key.secret, "Content-Type": "application/json" }, body: item.body,
+      const permission = bindings(db).find(b => b.slot === item.slot)?.permission;
+      const headers = { Authorization: "Bearer " + key.secret, "Content-Type": "application/json" };
+      const base = endpoint(key.target, "ingest");
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+      if (permission && JSON.parse(item.body).kind === "pulse") {
+        const check = await fetch(base.replace(/v1\/$/, "v2/pair"), {
+          method: "POST", redirect: "error", headers, signal, body: JSON.stringify({ deviceId: key.deviceId, slot: permission }),
+        });
+        if (closed || controller.signal.aborted) return;
+        if ([404, 426].includes(check.status)) { postpone(db, item, Date.now()); plan(100); return; }
+        if ([401, 403, 400].includes(check.status)) { reject(db, item, check.status); return; }
+        if (!check.ok || (await check.json()).paired !== true) throw new Error();
+      }
+      const res = await fetch(base + "sync", {
+        method: "POST", redirect: "error", signal, headers, body: item.body,
       });
       if (closed) return;
       if (res.ok) {

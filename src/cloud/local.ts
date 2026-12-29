@@ -1,3 +1,4 @@
+import { options, registration2 } from "../cloud-contract/view.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -12,7 +13,7 @@ import type { BoardService } from "../board/service.ts";
 import { bindings, openState, stop, transaction, type Binding } from "./state.ts";
 
 export interface LocalInfo {
-  enabled: boolean; message?: string; pending?: Registration; bindings: Binding[];
+  enabled: boolean; message?: string; pending?: Registration | ReturnType<typeof registration2.parse>; bindings: Binding[];
   preview?: ReturnType<typeof extract>;
 }
 export type LocalApi = (input?: unknown) => LocalInfo;
@@ -20,7 +21,7 @@ export function shareBoard(file: string, source: DatabaseSync, service: BoardSer
   return localShare(file, service.confirmed, (db, key) => sender(db, source, service, file, key));
 }
 const action = z.union([
-  z.strictObject({ kind: z.enum(["preview", "prepare"]), project: repositoryId, allow: fields }),
+  z.strictObject({ kind: z.enum(["preview", "prepare"]), project: repositoryId, allow: fields, options: options.default([]) }),
   z.strictObject({ kind: z.enum(["start", "stop"]), slot: id }),
 ]);
 
@@ -56,8 +57,15 @@ export function localShare(file: string, board: () => Board,
           init(true);
           const list = bindings(db!);
           if (list.length >= 16 || list.some(v => v.project === a.project)) throw new RequestError(409, "登録済みまたは上限です。");
-          db!.prepare("INSERT INTO binding(slot,project,allow,status) VALUES(?,?,?,'waiting')")
-            .run(randomUUID(), a.project, JSON.stringify(a.allow));
+          const slotId = randomUUID();
+          const value = extract(b, a.project, a.allow, () => randomUUID());
+          transaction(db!, () => {
+            db!.prepare("INSERT INTO binding(slot,project,allow,status,omitted) VALUES(?,?,?,'waiting',?)")
+              .run(slotId, a.project, JSON.stringify(a.allow), value.omitted);
+            if (a.options.length) db!.prepare("INSERT INTO view_grant VALUES(?,?)").run(slotId, JSON.stringify({
+              slotId, fields: a.allow, options: a.options, rows: value.rows.length, omitted: value.omitted,
+            }));
+          });
         }
       } else if (db) {
         const store = db;
@@ -69,8 +77,11 @@ export function localShare(file: string, board: () => Board,
       }
     }
     const list = db ? bindings(db) : [];
-    const slots = list.filter(b => b.status === "waiting").map(b => ({ slotId: b.slot, fields: b.allow }));
-    const pending = key && slots.length ? { v: 1 as const, deviceId: key.deviceId, digest: hash(key.secret), slots } : undefined;
+    const waiting = list.filter(b => b.status === "waiting");
+    const pending = key && waiting.length ? (waiting.some(b => b.permission) ?
+      registration2.parse({ v: 2, deviceId: key.deviceId, digest: hash(key.secret), slots: waiting.map(b =>
+        b.permission ?? { slotId: b.slot, fields: b.allow, rows: 0, omitted: b.omitted, options: [] }) }) :
+      { v: 1 as const, deviceId: key.deviceId, digest: hash(key.secret), slots: waiting.map(b => ({ slotId: b.slot, fields: b.allow })) }) : undefined;
     const state = db?.prepare("SELECT warning,gap,dropped FROM sender").get();
     const message = [state?.warning, state?.gap ? "履歴の空白を検出" : "",
       state?.dropped ? "期限・上限による通知除外 " + state.dropped + " 件" : ""].filter(Boolean).join(" · ");

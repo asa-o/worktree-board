@@ -1,3 +1,4 @@
+import { permission, type Permission } from "../cloud-contract/view.ts";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -5,7 +6,7 @@ import type { Field } from "../cloud-contract/sync.ts";
 
 export interface Binding {
   slot: string; project: string; allow: Field[]; status: "waiting" | "active" | "retiring" | "blocked";
-  warning: string; last: number; fingerprint: string; omitted: number;
+  permission?: Permission; warning: string; last: number; fingerprint: string; omitted: number;
 }
 
 export function openState(state: string, device: string, create: boolean) {
@@ -30,6 +31,8 @@ export function openState(state: string, device: string, create: boolean) {
       db.prepare("INSERT INTO sender(device) VALUES (?)").run(device);
     }
     if (db.prepare("SELECT device FROM sender").get()?.device !== device) throw new Error();
+    db.exec("CREATE TABLE IF NOT EXISTS hold(slot TEXT PRIMARY KEY, until INTEGER NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS view_grant(slot TEXT PRIMARY KEY, value TEXT NOT NULL)");
     return db;
   } catch { db.close(); throw new Error("同期用 DB を確認できません"); }
 }
@@ -54,12 +57,12 @@ export function aliases(db: DatabaseSync, slot: string) {
 }
 
 export function bindings(db: DatabaseSync): Binding[] {
-  return db.prepare("SELECT * FROM binding ORDER BY rowid").all().map(b =>
-    ({ ...b, allow: JSON.parse(String(b.allow)) }) as Binding);
+  return db.prepare("SELECT b.*, g.value FROM binding b LEFT JOIN view_grant g USING(slot) ORDER BY b.rowid").all().map(b =>
+    ({ ...b, allow: JSON.parse(String(b.allow)), ...(!!b.value && { permission: permission.parse(JSON.parse(String(b.value))) }) }) as Binding);
 }
 
 export function stop(db: DatabaseSync, slot: string) {
-  for (const table of ["packet", "aliases", "cursor", "signal", "delayed", "stalled"]) db.prepare("DELETE FROM " + table + " WHERE slot=?").run(slot);
+  for (const table of ["hold", "view_grant", "packet", "aliases", "cursor", "signal", "delayed", "stalled"]) db.prepare("DELETE FROM " + table + " WHERE slot=?").run(slot);
   db.prepare("DELETE FROM packet WHERE slot=''").run();
   db.prepare("UPDATE binding SET status='retiring', project='', allow='[]', warning='',fingerprint='',mapped=0 WHERE slot=?").run(slot);
 }

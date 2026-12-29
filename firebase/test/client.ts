@@ -1,3 +1,5 @@
+import { issue } from "../functions/src/management.ts";
+import { database } from "../functions/src/core.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { demo } from "../../src/cloud-contract/environment.ts";
@@ -22,12 +24,27 @@ export async function login(localId = uid) {
   return data.idToken as string;
 }
 
-export function call(token: string, path: string, data?: unknown) {
-  const sender = path === "sync";
-  return fetch(api + (sender ? "ingest" : "owner") + "/v1/" + path, {
+export function code() {
+  checkHosts();
+  return issue(database(), uid, Date.now());
+}
+
+export function rawCall(token: string, path: string, data?: unknown, session?: string) {
+  checkHosts();
+  const sender = path === "sync" || !!data && /^v2\/(pair|sync|events|pages|poll)$/.test(path);
+  return fetch(api + (sender ? "ingest/" : "owner/") + (path.startsWith("v2/") ? path : "v1/" + path), {
     method: data ? "POST" : "GET", body: data ? JSON.stringify(data) : null,
-    headers: { ...(sender ? {} : { origin }), Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    headers: { ...(sender ? {} : { origin }), ...(session && { "X-Board-Session": session }),
+      Authorization: "Bearer " + token, "Content-Type": "application/json" },
   });
+}
+
+// 旧試験の管理操作にも本物の引換と検査を通す。閲覧試験は rawCall を直接使用する。
+export async function call(token: string, path: string, data?: unknown) {
+  if (!/^(v2\/)?(subscriptions|notices\/read|groups|devices|slots|revoke)/.test(path)) return rawCall(token, path, data);
+  const res = await rawCall(token, "v2/session", { code: await code() });
+  assert.equal(res.status, 200);
+  return rawCall(token, path, data, (await res.json()).token);
 }
 
 export function fixture(groupId: string) {

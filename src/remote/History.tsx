@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { page, titles, type Notice, type Page } from "../cloud-contract/notices.ts";
 import { products, results, stages } from "../board-view/labels.ts";
 import { request } from "./client.ts";
-import { format, refresh, type Entry } from "./data.ts";
+import { format, type Entry } from "./data.ts";
 
-export function History({ id, rows, version, open, jump }: {
-  id: string; rows: Entry[]; version: string; open: (id: string) => void; jump: (key: string) => void;
+export function History({ id, rows, version, open, jump, read }: {
+  read?: (id: string) => Promise<void>; id: string; rows: Entry[]; version: string; open: (id: string) => void; jump: (key: string) => void;
 }) {
   const [unread, toggle] = useState(false);
   const [items, set] = useState<Notice[]>([]);
@@ -35,13 +35,7 @@ export function History({ id, rows, version, open, jump }: {
   const item = items.find(n => n.id === id);
   const key = item?.deviceId + "/" + item?.slotId + "/" + item?.signal?.placeId;
   const entry = rows.find(e => e.key === key);
-  useEffect(() => {
-    if (!item || item.readAt) return;
-    const frame = requestAnimationFrame(() => {
-      void request("notices/read", { id: item.id }).then(refresh).catch(() => warn("既読にできませんでした。"));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [item]);
+
   return <section className="stack">
     <div className="line"><h2>通知履歴</h2>
       {id ? <button onClick={() => open("")}>通知一覧へ</button> :
@@ -52,6 +46,7 @@ export function History({ id, rows, version, open, jump }: {
       {item.signal && <p>{products[item.signal.source]} {item.signal.stage && " · 版 " + item.signal.revision +
         " · " + stages[item.signal.stage] + " · 検証 " + results[item.signal.verification!]}</p>}
       <small>受理　{format(item.createdAt)}{item.historyOnly && " · 履歴のみ"}</small>
+      {read && !item.readAt && <button onClick={() => read(item.id).catch(() => warn("既読にできませんでした。"))}>既読にする</button>}
       {entry ? <><h3>現在　{entry.group} / {entry.pc.name}</h3>
         <p>{stages[entry.r.task?.stage ?? "unreported"]} · 検証 {results[entry.r.task?.verification ?? "unreported"]}</p>
         <button className="primary" onClick={() => jump(key)}>現在の作業を見る</button></> :

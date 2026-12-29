@@ -1,32 +1,19 @@
 import { getMessaging, isSupported, onMessage, onRegistered, register, unregister } from "firebase/messaging";
 import { z } from "zod";
 import { payload } from "../cloud-contract/push.ts";
-import { id } from "../cloud-contract/sync.ts";
-import { app, auth, ApiError, request, settings, testing } from "./client.ts";
+import { current, serviceWorker } from "./notification-client.ts";
+import { request } from "./manage-client.ts";
+import { app, auth, ApiError, settings, testing } from "./client.ts";
 import { refresh } from "./data.ts";
 import { first } from "./seen.ts";
 
 const local = "board.subscription", unconfirmed = "board.removal";
-const key = z.strictObject({ id, generation: z.int().positive() });
 const result = z.strictObject({ generation: z.int().positive() });
 let dispose: (() => void) | undefined;
 let instance = 0;
-export function current() {
-  try { return key.safeParse(JSON.parse(localStorage.getItem(local) ?? "null")).data; }
-  catch { return; }
-}
-export function message() {
-  return localStorage.getItem(unconfirmed) ? "通知の解除が未確認です。接続後に通知先を確認してください。" : "";
-}
 export async function available() {
   return !testing && !!settings.vapidPublicKey && "serviceWorker" in navigator && "Notification" in window &&
     await isSupported().catch(() => false);
-}
-export async function serviceWorker() {
-  if ("serviceWorker" in navigator) {
-    await navigator.serviceWorker.register("/sw.js", { type: "module", scope: "/" });
-    return navigator.serviceWorker.ready;
-  }
 }
 export async function disable(target: string) {
   const own = current()?.id === target;
