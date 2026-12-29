@@ -6,7 +6,7 @@ Windows 上で複数の Git リポジトリを横断し、Worktree を基準と�
 
 [進捗報告と引き継ぎ](docs/phase-4.md) ｜ [フックの設定](docs/phase-3.md) ｜ [画面の使い方](docs/phase-2.md) ｜ [仕様](docs/specification.md) ｜ [自動更新の設計](docs/automation.md) ｜ [データとGitの設計](docs/architecture.md) ｜ [実装計画](docs/implementation-plan.md)
 
-**設計中の拡張**　[Firebase への複数 PC の集約とスマホ通知](docs/firebase.md)に、共有範囲、通知の条件、[プロジェクト作成時の選択と実装順](docs/firebase-plan.md)をまとめています。現行版はローカル専用で、Firebase には接続しません。
+**設計中の拡張**　[Firebase への複数 PC の集約とスマホ通知](docs/firebase.md)を実装する際は、[作業指示書](docs/firebase-handoff.md)、[設定の置き場所と公開範囲](docs/firebase-environment.md)、[実装順と試験](docs/firebase-plan.md)を参照してください。現行版はローカル専用で、Firebase には接続しません。
 
 ![架空の4プロジェクトでメイン4件と追加100件を表示。「旅の手帳」のメインに家のマークが付き、右側には選択中の「本棚の並び順を記憶」の詳細を表示](docs/board.png)
 

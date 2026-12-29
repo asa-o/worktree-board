@@ -1,0 +1,10 @@
+{
+  "ownerUid": "",
+  "pushEnabled": false,
+  "serviceAccounts": {
+    "ingest": "",
+    "owner": "",
+    "delivery": "",
+    "maintenance": ""
+  }
+}

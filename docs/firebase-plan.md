@@ -1,16 +1,16 @@
 # Firebase の準備、実装順と受け入れ試験
 
-[全体設計](firebase.md) ｜ [データ契約](firebase-sync.md) ｜ [通知の条件](firebase-notifications.md) ｜ [全体の実装計画](implementation-plan.md)
+[実装の作業指示](firebase-handoff.md) ｜ [実設定の配置](firebase-environment.md) ｜ [全体設計](firebase.md) ｜ [データ契約](firebase-sync.md) ｜ [通知の条件](firebase-notifications.md) ｜ [全体の実装計画](implementation-plan.md)
 
 **現在は設計段階。** 以下はこれから行う手順と合格条件。実プロジェクトへの接続、課金設定、デプロイ、端末登録、プッシュ送信は行っていない。
 
-## 1. プロジェクトを作るとき
+## 1. 作成済みプロジェクトの準備
 
-今は Worktree Board 専用の Firebase プロジェクトを1つ作ればよい。本番の設定をしなくてもローカルで設計と開発を進められる。他のアプリの認証・通知・請求と混ぜない。Google Analytics は初回の機能に不要。
+利用者が専用プロジェクトを作成済み。実配備時は対象のプロジェクト ID を確認する。本番設定がなくてもローカルで設計と開発を進められる。Google Analytics は初回の機能に不要。
 
 | 時期 | 操作 | 選択・確認すること |
 | --- | --- | --- |
-| 作成時 | Firebase プロジェクトを作成 | プロジェクト ID を確認。Google Cloud の同名の別環境と取り違えない |
+| 配備準備時 | 既存の Firebase プロジェクトを照合 | 表示名から ID を推測しない。実値は[指定の保存先](firebase-environment.md)だけに置く |
 | データベース作成時 | [Cloud Firestore](https://firebase.google.com/docs/firestore/quickstart) を有効化 | Standard の既定 DB、Native モード、初期は本番モードで直接アクセス拒否。国内利用を想定し東京 `asia-northeast1` を推奨。[作成後にロケーションは変更できない](https://firebase.google.com/docs/firestore/locations)ため、意図した場所が選べない場合は作成を保留 |
 | 閲覧の実機試験前 | Web アプリを登録、Hosting と [Google ログイン](https://firebase.google.com/docs/auth/web/google-signin)を準備 | ログインのサポートメールと承認済みドメインを確認。最初の配信先は `<project-id>.firebaseapp.com` に統一し、[認証ドメインとのずれ](https://firebase.google.com/docs/auth/web/redirect-best-practices)を避ける |
 | 初回デプロイ前 | 請求先、予算通知、API、実行用 IAM を確認 | [Functions の本番デプロイには Blaze が必要](https://firebase.google.com/docs/functions/get-started)。[Functions 第2世代も東京](https://firebase.google.com/docs/functions/locations)を指定。Firestore と近づける。Auth・Hosting・FCM を含む全処理の国内限定を保証するものではない |
@@ -29,7 +29,7 @@
 
 ### 利用量を抑える
 
-初期値は HTTP 関数の最小インスタンス数0、最大各3。入力サイズ・許可台数（初期5台）・枠数・通知先数に上限を設ける。未認証の大量リクエストにも費用が生じ得る。形式・サイズで早期拒否し、認証失敗の急増、読み書き、関数の実行回数と時間、転送量、配信エラーを監視する。
+第2世代の全関数を **256 MiB、0.25 vCPU、同時処理1、最小0・最大1インスタンス** から始める。[設定例と増量の判断手順](firebase-handoff.md)に従い、実測で必要になった関数だけを調整する。入力サイズ・許可台数（初期5台）・枠数・通知先数に上限を設ける。未認証の大量リクエストにも費用が生じ得る。形式・サイズで早期拒否し、認証失敗の急増、読み書き、関数の実行回数と時間、転送量、配信エラーを監視する。
 
 **試算例**　2台、各4プロジェクトを1日12時間起動し、各 PC で通常の変更を追加120回送った場合。再試行・起動・通知・削除・トランザクションの競合は含めていない。
 
@@ -92,3 +92,11 @@
 - `node --test test/contracts.test.ts test/activity.test.ts test/progress.test.ts` で既存試験36件成功。試験用リンクを作成できなかった1件を通常の Windows 環境で個別に再実行し、計37件が成功した。
 
 Firebase 連携の実装、C1〜C15、エミュレーター、実際のログイン・配信・端末表示、長時間の利用量と料金は未確認。
+
+### 実装指示と公開範囲の確認
+
+2026年12月29日、Windows。実装に渡す前に架空の入力のみで以下を確認した。
+
+- Firebase CLI 15.39.0 のローカル検証・変換処理に第2世代の HTTP 関数の設定を渡し、CPU が `0.25`、メモリが `256Mi`、同時処理1、最小0・最大1に変換された。同じ CPU で同時処理2またはメモリ1 GiB は拒否され、512 MiB は受理された。実配備での検証と消費時間の測定は未実施。
+- `git check-ignore --no-index` で実設定・生成物に相当する40パターンが除外され、公開するひな形・コード・Rules など12パターンが除外されないことを確認。除外対象に該当する追跡済みファイルは0件。
+- 設定例3点の JSON、実値の代わりに使う仮値と配信停止の初期値、変更した文書のリンク、段階と割り当ての整合を確認した。専用プロジェクトの作成は利用者からの情報。配備先の ID や実設定にはアクセスしていない。
