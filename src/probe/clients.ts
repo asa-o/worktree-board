@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { channel, initialize, interruptClaude, interruptCodex } from "./control.ts";
 import type { endpoint, Scenario } from "./endpoint.ts";
 import type { Source } from "../contracts.ts";
-import { additions } from "../activity/setup.ts";
+import { additions, progressServer } from "../activity/setup.ts";
 import type { Lab } from "./lab.ts";
 import { hookNames, ProbeError } from "./layout.ts";
 
@@ -22,12 +22,12 @@ function command(product: Source) {
   return existsSync(npm) ? [process.execPath, npm] : ["codex"];
 }
 
-function hooks(product: Source, lab: Lab, activity?: string) {
+function hooks(product: Source, lab: Lab, activity?: string, progress = false) {
   const args = [join(import.meta.dirname, "hook.ts"), product, lab.root];
   if (args.some(arg => /["$%\x60\r\n]/.test(arg))) throw new ProbeError("試験用パスを引用できません");
   const command = "node " + args.map(s => quote(s.replaceAll("\\", "/"))).join(" ");
   const handler = {
-    type: "command", command, timeout: 3,
+    type: "command", command: command + (progress ? " observe" : ""), timeout: 3,
     ...(product === "claude" && process.platform === "win32" ? { shell: "powershell" } : {}),
   };
   const peer = { ...handler, command: command + " peer" };
@@ -50,14 +50,16 @@ function hooks(product: Source, lab: Lab, activity?: string) {
   return { file, commands, count };
 }
 
-function codexConfig(lab: Lab, base: string, scenario: Scenario) {
+function codexConfig(lab: Lab, base: string, scenario: Scenario, file?: string) {
   const config = join(lab.env.CODEX_HOME, "config.toml");
   writeFileSync(config, [
     'model_provider = "probe"', 'model = "gpt-5.4"', 'approval_policy = "never"', 'sandbox_mode = "workspace-write"',
     '[model_providers.probe]', 'name = "probe"', 'wire_api = "responses"', 'base_url = ' + quote(base),
     "requires_openai_auth = false", "request_max_retries = 0", "stream_max_retries = 0",
     ...(scenario === "unsupported" ? [] : [
-      '[mcp_servers.board]', 'command = ' + quote(process.execPath), 'args = ' + quote(mcpArgs(lab)),
+      '[mcp_servers.board]', 'command = ' + quote(process.execPath),
+      'args = ' + quote(file ? progressServer("codex", file).args : mcpArgs(lab)),
+      ...(file ? ['[mcp_servers.board.tools.board_context]', 'approval_mode = "approve"'] : []),
       '[mcp_servers.board.tools.board_report]', 'approval_mode = ' + quote(scenario === "denied" ? "prompt" : "approve"),
     ]),
     '[analytics]', 'enabled = false', '[windows]', 'sandbox = "unelevated"', '',
@@ -93,29 +95,30 @@ async function listHooks(bin: string[], lab: Lab): Promise<Hook[]> {
 }
 
 export async function probe(product: Source, lab: Lab, api: Awaited<ReturnType<typeof endpoint>>, scenario: Scenario,
-  activity?: string) {
+  activity?: string, file?: string) {
   const bin = command(product);
   const options = { cwd: scenario === "denied" ? lab.main : lab.cwd, env: lab.env, windowsHide: true };
   const version = spawnSync(bin[0]!, [...bin.slice(1), "--version"], { ...options, timeout: 8000, encoding: "utf8" });
   if (version.status !== 0) throw new ProbeError("CLI を起動できません");
-  const definitions = hooks(product, lab, activity);
+  const definitions = hooks(product, lab, activity, !!file);
   const args: string[] = [];
   const prompt = "接続を試験します。";
   const interrupt = scenario === "interrupt";
   if (product === "claude") {
     const mcpServers = scenario === "unsupported" ? {} : {
-      board: { type: "stdio", command: process.execPath, args: mcpArgs(lab) },
+      board: { type: "stdio", command: process.execPath, args: file ? progressServer(product, file).args : mcpArgs(lab) },
     };
     Object.assign(options.env, { ANTHROPIC_BASE_URL: api.base, ANTHROPIC_API_KEY: "local-test", ENABLE_TOOL_SEARCH: "false" });
     args.push("-p", "--no-session-persistence", "--setting-sources", "user", "--strict-mcp-config",
       "--mcp-config", quote({ mcpServers }), "--model", "claude-sonnet-4-6", "--permission-mode", "dontAsk");
     if (scenario !== "denied") args.push("--allowedTools", "mcp__board__board_report");
-    if (scenario === "normal") args.push("--allowedTools", "Write", "Read");
+    if (file) args.push("--allowedTools", "mcp__board__board_context");
+    if (scenario === "normal" && !file) args.push("--allowedTools", "Write", "Read");
     if (scenario === "move") args.push("--add-dir", lab.main, "--allowedTools", "Bash(cd:*)");
     if (interrupt) args.push("--input-format", "stream-json", "--output-format", "stream-json", "--verbose");
     else args.push("--", prompt);
   } else {
-    const config = codexConfig(lab, api.base, scenario);
+    const config = codexConfig(lab, api.base, scenario, file);
     const entries = await listHooks(bin, lab);
     if (entries.length !== definitions.count || entries.some(entry =>
       resolve(entry.sourcePath) !== definitions.file || !definitions.commands.includes(entry.command) ||

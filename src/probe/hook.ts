@@ -25,7 +25,7 @@ async function observe() {
   const elapsedMs = Math.round((performance.now() - started) * 100) / 100;
   appendFileSync(join(root, "data", tree + ".jsonl"), JSON.stringify({ name, keys, elapsedMs }) + "\n");
 
-  if (name === "UserPromptSubmit" && "prompt" in input && typeof input.prompt === "string" && "session_id" in input &&
+  if (role !== "observe" && name === "UserPromptSubmit" && "prompt" in input && typeof input.prompt === "string" && "session_id" in input &&
       typeof input.session_id === "string" && input.session_id.length > 0) {
     // 入力のどの値も埋め込まない。追加指示だけを経由する試験用の参照。
     const additionalContext = "接続試験用の board_report を1回送信してください。turnRef=turn_" + randomUUID();

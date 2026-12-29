@@ -61,16 +61,20 @@ export function writeCatalog(db: DatabaseSync, projects: Project[], root: string
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     directory(folder);
   }
+  const value = catalogFor(db, projects);
+  publish(file, value);
+  return value;
+}
+
+export function catalogFor(db: DatabaseSync, projects: Project[]) {
   const repos = db.prepare("SELECT id, common_dir AS common FROM repositories");
   const trees = db.prepare("SELECT id, path, admin_dir AS admin, identity FROM worktrees " +
     "WHERE repo_id=? AND ended_at IS NULL AND missing_since IS NULL");
   const active = new Set(projects.filter(p => p.monitoring).map(p => p.id));
-  const value = catalog.parse({
+  return catalog.parse({
     salt: db.prepare("SELECT salt FROM hook_namespace").get()!.salt,
     repos: repos.all().filter(r => active.has(r.id as Project["id"])).map(r => ({ ...r, trees: trees.all(r.id!) })),
   });
-  publish(file, value);
-  return value;
 }
 
 export const failure = z.strictObject({

@@ -1,12 +1,21 @@
 import type { Activity, Board, BoardRow, Project, Session, Snapshot } from "../board/model.ts";
-import type { ActivityEvent, Source } from "../contracts.ts";
+import type { ActivityEvent, BoardReport, Stage } from "../contracts.ts";
+import type { Reporter } from "../progress/model.ts";
 import { labels, reasons } from "../git/labels.ts";
 
 export const categories = ["すべて", "要確認", "稼働中", "取り込み待ち", "履歴内"] as const;
 export type Category = typeof categories[number];
 export const changes = ["すべての変更", "変更あり", "変更なし", "競合", "取得不可"] as const;
 export const orders = ["優先度順", "観測順", "件名順"] as const;
-export const products = { claude: "Claude Code", codex: "Codex" };
+export const products = { claude: "Claude Code", codex: "Codex", user: "利用者" };
+export const stages: Record<Stage, string> = {
+  unreported: "未報告", researching: "調査中", designing: "設計中", implementing: "実装中",
+  awaiting_test: "検証待ち", testing: "検証中", awaiting_review: "レビュー待ち", reviewing: "レビュー中",
+  awaiting_merge: "取り込み待ち", on_hold: "保留", done: "完了", cancelled: "中止",
+};
+export const results: Record<NonNullable<BoardReport["verification"]>["status"], string> = {
+  unreported: "未報告", not_run: "未実施", running: "実行中", passed: "成功", failed: "失敗", partial: "一部のみ",
+};
 export const states: Record<Activity, string> = {
   idle: "待機", running: "処理中", permission: "承認要求", stopped: "応答終了", interrupted: "中断",
   failed: "応答エラー", ended: "セッション終了", moved: "移動済み", stale: "更新途絶",
@@ -21,14 +30,15 @@ export interface Filters {
   main: boolean;
   project: string;
   query: string;
-  source: Source | "";
+  source: Reporter | "";
+  stage: Stage | "";
   category: Category;
   change: typeof changes[number];
   target: string;
   order: typeof orders[number];
 }
 export const initial: Filters = {
-  history: false, main: false, project: "", query: "", source: "", category: "すべて", change: changes[0], target: "", order: orders[0],
+  history: false, main: false, project: "", query: "", source: "", stage: "", category: "すべて", change: changes[0], target: "", order: orders[0],
 };
 
 export function loadFilters(): Filters {
@@ -36,8 +46,8 @@ export function loadFilters(): Filters {
     const input = JSON.parse(localStorage.getItem("board.filters") ?? "null");
     if (input && categories.includes(input.category) && changes.includes(input.change) && orders.includes(input.order) &&
       ["project", "query", "target"].every(key => typeof input[key] === "string") &&
-      ["", "claude", "codex"].includes(input.source ?? "") &&
-      typeof input.main === "boolean" && typeof input.history === "boolean") return { ...input, source: input.source ?? "" };
+      ["", ...Object.keys(products)].includes(input.source ?? "") && ["", ...Object.keys(stages)].includes(input.stage ?? "") &&
+      typeof input.main === "boolean" && typeof input.history === "boolean") return { ...initial, ...input };
   } catch { /* 保存を許可していないブラウザでも表示できる。 */ }
   return initial;
 }
@@ -80,6 +90,37 @@ export function attention(row: Snapshot, sessions: Session[] = []) {
   return "";
 }
 
+export function latest(row: BoardRow) {
+  if (row.endedAt) return row.endedAt;
+  return [row.progress?.task?.reportedAt, row.sessions[0]?.at].filter((at): at is string => !!at).sort().at(-1) ??
+    row.snapshot.observedAt;
+}
+
+export function title(row: BoardRow) {
+  return row.progress?.task?.title ?? subject(row.snapshot);
+}
+
+export function concern({ snapshot: s, archived, sessions, progress }: BoardRow): [number, string] {
+  const task = progress?.task;
+  const active = archived ? [] : sessions;
+  if (progress?.conflicts) return [1, "報告の競合"];
+  if (s.changes?.conflicts || active.filter(a => !a.parent && live(a)).length > 1) return [1, attention(s, active)];
+  if (task?.verification?.status === "failed") return [1, "検証失敗"];
+  if (progress?.pending) return [2, "関連付け待ち"];
+  if (active.some(a => a.state === "permission")) return [2, "元の製品で承認を確認"];
+  if (task?.stage === "awaiting_merge") return [2, included(s) ? "取り込みを確認・完了報告待ち" : "取り込み待ち"];
+  if (task?.stage === "awaiting_review" || task?.stage === "on_hold") return [2, task.next ?? stages[task.stage]];
+  if (task?.stage === "done" && s.integration.state === "outside") return [2, "完了報告後も履歴外"];
+  if (progress?.outdated) return [3, "先端を照合できない報告あり"];
+  if (task && s.head && task.head !== s.head) return [3,
+    task.worktreeId === s.worktreeId ? "報告後にコミットあり" : "報告先と異なる先端"];
+  const issue = attention(s);
+  if (issue) return [3, issue];
+  if (active.some(a => a.missingReport)) return [4, "今回の報告なし"];
+  if (active.some(a => a.state === "stale")) return [4, "更新途絶"];
+  return [5, ""];
+}
+
 export function branchName(row: Snapshot) {
   return row.branch ?? (row.detached ? "ブランチなし（detached HEAD）" : row.bare ? "bare 管理元" : "ブランチなし");
 }
@@ -93,23 +134,16 @@ const time = new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digi
 export function stamp(at: string) { return date.format(new Date(at)); }
 export function clock(at: string) { return time.format(new Date(at)); }
 
-function matches({ snapshot: row, sessions, archived }: BoardRow, category: Category) {
+function matches(item: BoardRow, category: Category) {
+  const { snapshot: row, sessions, archived } = item;
   switch (category) {
     case "すべて": return true;
-    case "要確認": return Boolean(attention(row, archived ? [] : sessions));
+    case "要確認": return concern(item)[0] < 5;
     case "履歴内": return included(row);
     // Git から稼働・報告を推測しない。
     case "稼働中": return !archived && sessions.some(live);
-    case "取り込み待ち": return false;
+    case "取り込み待ち": return item.progress?.task?.stage === "awaiting_merge" && !included(row);
   }
-}
-
-function priority({ snapshot: row, sessions, archived }: BoardRow) {
-  const active = archived ? [] : sessions;
-  if (row.changes?.conflicts || active.filter(s => !s.parent && live(s)).length > 1) return 1;
-  if (active.some(s => s.state === "permission")) return 2;
-  if (attention(row)) return 3;
-  return active.some(s => s.state === "stale") ? 4 : 5;
 }
 
 function normalize(value: string) {
@@ -118,7 +152,10 @@ function normalize(value: string) {
 
 function contains(row: BoardRow, project: Project, terms: string[]) {
   const s = row.snapshot;
-  const text = normalize([project.name, row.id, s.subject, branchName(s), s.path, s.head, s.target,
+  const task = row.progress?.task;
+  const text = normalize([project.name, row.id, s.worktreeId, s.subject, branchName(s), s.path, s.head, s.target,
+    task?.title, task?.next, task?.taskId, task?.head, task && products[task.source], stages[task?.stage ?? "unreported"],
+    task?.verification?.checked, task?.verification?.remaining, concern(row)[1],
     s.targetHead, s.base?.target, s.base?.targetHead, s.originHead, s.integration.firstIncluded, s.integration.mapped,
     labels[s.integration.state], attention(s, row.sessions),
     ...row.sessions.flatMap(a => [products[a.source], states[a.state]])].join(" "));
@@ -133,7 +170,9 @@ export function select(board: Board, filters: Filters) {
   const projectCounts = new Map<string, number>();
   const pool = inView.filter(row => {
     const s = row.snapshot;
-    if (filters.source && !row.sessions.some(session => session.source === filters.source)) return false;
+    const task = row.progress?.task;
+    if (filters.source && !(task ? task.source === filters.source : row.sessions.some(session => session.source === filters.source))) return false;
+    if (filters.stage && (task?.stage ?? "unreported") !== filters.stage) return false;
     if (filters.target && (s.target ?? "未設定") !== filters.target) return false;
     if (filters.change !== changes[0] && !(filters.change === "変更あり" ? changed(s) : changeText(s).startsWith(filters.change))) return false;
     if (!contains(row, projects.get(row.projectId)!, terms)) return false;
@@ -142,11 +181,9 @@ export function select(board: Board, filters: Filters) {
   });
   const counts = categories.map(category => pool.filter(row => matches(row, category)).length);
   const rows = pool.filter(row => matches(row, filters.category)).sort((a, b) => {
-    const x = a.snapshot, y = b.snapshot;
-    const first = filters.order === "優先度順" ? priority(a) - priority(b) :
-      filters.order === "件名順" ? subject(x).localeCompare(subject(y), "ja") : 0;
-    const time = (row: BoardRow) => row.endedAt ?? (filters.order !== "観測順" ? row.sessions[0]?.at : null) ??
-      row.snapshot.observedAt;
+    const first = filters.order === "優先度順" ? concern(a)[0] - concern(b)[0] :
+      filters.order === "件名順" ? title(a).localeCompare(title(b), "ja") : 0;
+    const time = (row: BoardRow) => filters.order === "観測順" ? row.snapshot.observedAt : latest(row);
     return first || time(b).localeCompare(time(a)) || a.id.localeCompare(b.id);
   });
   if (filters.target) targets.add(filters.target);

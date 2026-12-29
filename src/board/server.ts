@@ -65,7 +65,10 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     const input = await body(request);
     const edit = /^\/api\/repositories\/([\w-]+)$/.exec(url!);
     const check = /^\/api\/worktrees\/([\w-]+)\/recheck$/.exec(url!);
+    const task = /^\/api\/tasks\/([\w-]+)\/(reports|links)$/.exec(url!);
     if (method === "POST" && url === "/api/rescan") await service.rescan(input);
+    else if (method === "POST" && task && task[2] === "reports") return service.correct(task[1]!, input);
+    else if (method === "POST" && task) await service.changeLink(task[1]!, input);
     else if (method === "POST" && url === "/api/repositories") await service.configure(null, input);
     else if (method === "PATCH" && edit) await service.configure(edit[1]!, input);
     else if (method === "POST" && check) {
@@ -108,7 +111,9 @@ export async function serve(service: BoardService, port: number, files = assets(
     } catch (error) {
       if (response.headersSent) return response.end();
       if (error instanceof RequestError) json(error.status, { error: error.message });
-      else if (error instanceof z.ZodError) json(400, { error: "入力を確認してください。比較先にはローカルブランチ名を指定します。" });
+      else if (error instanceof z.ZodError) json(400, { error: url?.startsWith("/api/tasks/") ?
+        "作業ID、機能名（80文字以内）、各項目（400文字以内）と秘密情報の有無を確認してください。" :
+        "入力を確認してください。比較先にはローカルブランチ名を指定します。" });
       else json(500, { error: "処理に失敗しました。設定と保存先を確認してください。" });
     }
   });

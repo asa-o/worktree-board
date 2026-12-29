@@ -1,10 +1,11 @@
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { activityEvent, type ActivityEvent, type RepositoryId, type Source } from "../contracts.ts";
+import { activityEvent, type ActivityEvent, type RepositoryId, type Source, type WorktreeId } from "../contracts.ts";
 import type { Project, Reception } from "../board/model.ts";
 import { directory, failure, pendingId, readFile, writeCatalog, type Catalog } from "./files.ts";
 import { applyEvents } from "./store.ts";
+import { applyReport, envelope, receipt, type Envelope } from "../progress/store.ts";
 
 const incoming = activityEvent.required({ ordinal: true }).refine(e =>
   /^evt_(?:[a-f0-9]{64}|[a-f0-9-]{36})$/.test(e.eventId) && /^session_[a-f0-9]{64}$/.test(e.sessionKey) &&
@@ -15,7 +16,15 @@ export function inbox(db: DatabaseSync, root?: string) {
   function last(product: Source): Reception["sources"][Source] {
     const row = db.prepare("SELECT observed_at,kind FROM events WHERE source=? ORDER BY observed_at DESC,seq DESC LIMIT 1")
       .get(product);
-    return { lastAt: row ? String(row.observed_at) : null, lastKind: row ? row.kind as ActivityEvent["kind"] : null, error: null };
+    const reports = db.prepare(`SELECT max(reported_at) AS last, count(*) FILTER
+      (WHERE status IN ('pending','conflict') AND decision IS NULL) AS pending
+      FROM reports WHERE source=?`).get(product)!;
+    const missing = db.prepare(`SELECT count(*) n FROM events e WHERE source=? AND kind='turn.stopped'
+      AND held IS NULL AND parent_key IS NULL AND turn_ref IS NOT NULL AND NOT EXISTS
+        (SELECT 1 FROM reports r WHERE r.source=e.source AND r.session_key=e.session_key AND r.turn_ref=e.turn_ref)`)
+      .get(product)!;
+    return { lastAt: row ? String(row.observed_at) : null, lastKind: row ? row.kind as ActivityEvent["kind"] : null,
+      lastReportAt: reports.last as string | null, missingReports: Number(missing.n), pendingReports: Number(reports.pending), error: null };
   }
   const status: Reception = {
     enabled: Boolean(root), pending: 0, invalid: 0, failure: null, sources: { claude: last("claude"), codex: last("codex") },
@@ -39,7 +48,7 @@ export function inbox(db: DatabaseSync, root?: string) {
 
   function collect(projects: Project[], now: number) {
     const discover = new Set<RepositoryId>();
-    const changes = { changed: new Set<string>(), rescan: new Set<string>(), discover };
+    const changes = { changed: new Set<string>(), rescan: new Set<string>(), discover, reports: [] as string[] };
     if (!root) return changes;
     if (!catalog) sync(projects);
     if (!catalog) return changes;
@@ -61,6 +70,10 @@ export function inbox(db: DatabaseSync, root?: string) {
       const events: ActivityEvent[] = [];
       const remove: string[] = [];
       for (const { name } of ready) {
+        if (name.endsWith(".report.ready")) {
+          changes.reports.push(join(folder, name));
+          continue;
+        }
         if (remove.length === 256) break;
         const file = join(folder, name);
         let event: ActivityEvent;
@@ -107,6 +120,8 @@ export function inbox(db: DatabaseSync, root?: string) {
         }
         step = "inbox";
       }
+      // 同じバッチの開始通知を先に確定する。残りの通知は次の巡回で取り込む。
+      if (remove.length === 256) changes.reports.length = 0;
       for (const file of remove) {
         try {
           unlinkSync(file);
@@ -115,11 +130,54 @@ export function inbox(db: DatabaseSync, root?: string) {
       }
       status.failure = unreadable ? "inbox" : null;
     } catch {
+      changes.reports.length = 0;
       status.failure = step;
       if (step === "inbox") catalog = undefined;
     }
     return changes;
   }
 
-  return { status, sync, collect };
+  function refreshReports() {
+    for (const product of ["claude", "codex"] as const) {
+      status.sources[product] = { ...last(product), error: status.sources[product].error };
+    }
+  }
+  async function collectReports(files: string[], now: number,
+    verify: (id: WorktreeId, observed: string) => Promise<string | null>, updated: (id: string) => void) {
+    if (!catalog) return;
+    const batch: { file: string; message: Envelope }[] = [];
+    for (const file of files) {
+      try {
+        const message = envelope.parse(readFile(file, 16384));
+        if (Date.parse(message.at) > now + 60_000) throw new Error();
+        batch.push({ file, message });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code) { status.failure = "inbox"; continue; }
+        status.invalid++;
+        try { unlinkSync(file); status.pending--; } catch { status.failure = "inbox"; }
+      }
+    }
+    batch.sort((a, b) => a.message.at.localeCompare(b.message.at));
+    for (const { file, message } of batch.slice(0, 64)) {
+      const { report, at, source, observedHead } = message;
+      try {
+        if (!receipt(db, source, report)) {
+          const id = report.worktreeId;
+          const head = await verify(id, observedHead);
+          if (!catalog) return;
+          const registered = catalog.repos.some(r => r.trees.some(t => t.id === id));
+          const result = applyReport(db, source, report, at, registered && head ?
+            (observedHead === report.head ? head : observedHead) : null);
+          if (result.status === "invalid") status.invalid++;
+          else updated(id);
+        }
+      } catch {
+        status.failure = "database";
+        return;
+      }
+      try { unlinkSync(file); status.pending--; } catch { status.failure = "inbox"; }
+    }
+  }
+
+  return { status, sync, collect, refreshReports, collectReports };
 }

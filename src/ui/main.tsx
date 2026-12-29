@@ -11,8 +11,8 @@ import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, ProjectMark, Result } from "./Detail.tsx";
 import { Modal, Settings } from "./Settings.tsx";
 import {
-  attention, branchName, categories, changed, changes, changeText, clock, initial, loadFilters, orders,
-  products, select, stamp, subject, type Filters,
+  branchName, categories, changed, changes, changeText, clock, concern, initial, latest, loadFilters, orders,
+  products, select, stages, stamp, title, type Filters,
 } from "./view.ts";
 import "./style.css";
 
@@ -72,11 +72,14 @@ function Metrics({ filters, view, filter }: { filters: Filters; view: View; filt
 function Controls({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
   return <div className="controls">
     <div className="search">
-      <Search /><input type="search" id="search" aria-label="検索" placeholder="件名、ブランチ、パス、IDを検索" value={filters.query}
+      <Search /><input type="search" id="search" aria-label="検索" placeholder="機能名、次の作業、IDを検索" value={filters.query}
         onChange={e => filter({ query: e.target.value })} />
     </div>
     <select value={filters.source} aria-label="担当" onChange={e => filter({ source: e.target.value as Filters["source"] })}>
-      <option value="">全担当</option><option value="claude">Claude Code</option><option value="codex">Codex</option>
+      <option value="">全担当</option>{Object.entries(products).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+    </select>
+    <select value={filters.stage} aria-label="作業段階" onChange={e => filter({ stage: e.target.value as Filters["stage"] })}>
+      <option value="">全段階</option>{Object.entries(stages).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
     </select>
     <select value={filters.change} aria-label="変更の有無" onChange={e => filter({ change: e.target.value as Filters["change"] })}>
       {changes.map(value => <option key={value}>{value}</option>)}
@@ -94,9 +97,10 @@ function Controls({ filters, view, filter }: { filters: Filters; view: View; fil
 function Row({ row, project, selected, choose }: {
   row: BoardRow; project: Project; selected: boolean; choose: (id: string) => void;
 }) {
-  const { snapshot: s, archived, id } = row;
-  const reason = attention(s, archived ? [] : row.sessions);
-  const at = row.endedAt ?? row.sessions[0]?.at ?? s.observedAt;
+  const { snapshot: s, id } = row;
+  const task = row.progress?.task;
+  const reason = concern(row)[1];
+  const at = latest(row);
   function move(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
@@ -111,8 +115,8 @@ function Row({ row, project, selected, choose }: {
     }
   }} onKeyDown={move}>
     <span className="feature">
-      <small className="mobile">先端の件名</small>
-      <strong>{subject(s)}</strong>
+      {task ? <small className="mobile">機能名</small> : <small>先端の件名</small>}
+      <strong>{title(row)}</strong>
       <span className="branch"><ProjectMark project={project} />
         <span>{project.name}{s.main && "（メイン）"}<span className="slash"> / </span><code>{branchName(s)}</code></span>
       </span>
@@ -126,7 +130,8 @@ function Row({ row, project, selected, choose }: {
       <span className={changed(s) === 0 ? "" : "warning"}>{changeText(s)}</span>
       <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
     </span>
-    <time dateTime={at} title={(row.endedAt ? "登録終了 " : row.sessions.length ? "最終活動 " : "Git 観測 ") + stamp(at)}>{clock(at)}</time>
+    <time dateTime={at} title={(row.endedAt ? "保管 " : at === task?.reportedAt ? "最終報告 " :
+      row.sessions.length ? "最終活動 " : "Git 観測 ") + stamp(at)}>{clock(at)}</time>
   </button>;
 }
 
@@ -140,13 +145,13 @@ function Empty({ board, filters, reset, settings }: {
     <button className="primary" onClick={settings}><Plus />プロジェクトを登録</button>
   </div>;
   if (!board.rows.length && filters.history) return <div className="empty"><History /><h2>履歴はまだありません</h2>
-    <p>登録が終了した作業場所と監視を停止したプロジェクトが表示されます。</p></div>;
+    <p>完了・中止・保管した作業、登録が終了した場所や監視を停止したプロジェクトが表示されます。</p></div>;
   if (!filters.main && board.rows.length && board.rows.every(r => r.snapshot.main)) return <div className="empty">
     <GitBranch /><h2>追加の作業場所はありません</h2><p>「メインも表示」を選ぶと管理元も確認できます。</p></div>;
   return <div className="empty">
     <ListFilter /><h2>条件に一致する作業場所はありません</h2>
     {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
-    {filters.category === "取り込み待ち" && <p>作業段階の報告は未対応です。</p>}
+    {filters.category === "取り込み待ち" && <p>取り込み待ちの報告があり、まだ履歴内と確認できない場所を表示します。</p>}
     <button className="secondary" onClick={reset}><X />絞り込みを解除</button>
   </div>;
 }
@@ -193,13 +198,14 @@ function App() {
   const project = detail && view.projects.get(detail.row.projectId);
   const conditions = [
     filters.history ? "履歴" : "ワークツリー", current?.name, !filters.main && "追加のみ", filters.query,
-    filters.source && products[filters.source],
+    filters.source && products[filters.source], filters.stage && stages[filters.stage],
     filters.category !== "すべて" && filters.category, filters.change !== changes[0] && filters.change, filters.target,
   ].filter(Boolean).join("・");
   const inspector = selected && <>
     <InspectorHead project={project} close={close} />
     {detailError ? <p className="warning">{detailError}</p> : detail && project ?
       <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+        resumed={id => { choose(id); filter({ history: false, category: "すべて" }); }}
         outside={view.rows.some(row => row.id === selected) ? "" : conditions} /> : <p>詳細を読み込み中…</p>}
   </>;
   const issues = projects.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
@@ -238,7 +244,7 @@ function App() {
             <label><input type="checkbox" checked={filters.main} onChange={e => filter({ main: e.target.checked })} />メインも表示</label>
           </div>
           <div className="grid labels">
-            <span>先端の件名 / ブランチ</span><span>{filters.history ? "作業場所" : "担当 / 稼働"}</span>
+            <span>機能名 / ブランチ</span><span>担当 / 段階</span>
             <span>取り込み</span><span>未コミット</span><span>{filters.history ? "記録" : "最終"}</span>
           </div>
           <div className="rows" aria-label="作業場所の一覧">

@@ -5,6 +5,11 @@ import { localPath } from "../git/storage.ts";
 
 // 段階0の CLI で受信を確認できた通知に限定する。任意イベントの再生試験は別に行う。
 const basic = ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"];
+export function progressServer(product: Source, file: string) {
+  return { command: process.execPath, args: ["--disable-warning=ExperimentalWarning",
+    join(import.meta.dirname, "../progress/cli.ts"), product, "mcp", "--db", file] };
+}
+
 const existing = z.object({
   disableAllHooks: z.boolean().optional(),
   hooks: z.record(z.string(), z.array(z.object({

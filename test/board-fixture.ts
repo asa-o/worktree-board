@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import type { TestContext } from "node:test";
 import { applyEvents } from "../src/activity/store.ts";
-import type { ActivityEvent, Source, WorktreeId } from "../src/contracts.ts";
+import type { ActivityEvent, Source, Stage, WorktreeId } from "../src/contracts.ts";
+import { applyReport } from "../src/progress/store.ts";
 import { createLab } from "../src/probe/lab.ts";
 import { openBoard, saveScan } from "../src/git/database.ts";
 import { parseConfig, type Discovery, type Inspection, type Integration } from "../src/git/model.ts";
@@ -89,5 +90,25 @@ export function samples(t: TestContext, activity = false) {
   add(12, "codex", "tool.used", 360);
   add(97, "claude", "session.started", 940);
   applyEvents(db, events, instant);
+  function report(index: number, source: Source, title: string, stage: Stage, next: string, age: number) {
+    const record = db.prepare(`SELECT w.id, json_extract(o.payload,'$.head') head FROM worktrees w
+      JOIN observations o ON o.worktree_id=w.id WHERE o.scan_id='last' AND w.path LIKE ?`).get("%-feature-" + index)!;
+    const event = events.find(e => e.worktreeId === record.id && e.source === source && e.kind === "turn.started");
+    const value = applyReport(db, source, {
+      requestId: "req_sample_" + index, create: true, expectedRevision: 0, worktreeId: record.id, head: record.head,
+      turnRef: event?.turnRef, title, stage, next,
+      verification: index === 3 ? { status: "partial", checked: "並べ替えの単体試験 12件が成功", remaining: "端末を再起動した後の表示順" } :
+        stage === "awaiting_merge" ? { status: "passed", checked: "画面試験" } : { status: "not_run" },
+    }, new Date(at - age * 1000).toISOString(), String(record.head));
+    if (value.status !== "accepted") throw new Error("試験用の報告を保存できません");
+  }
+  report(3, "claude", "本棚の並び順を記憶", "implementing", "並び替えの競合を解消し、保存した順序で開くか確認する", 60);
+  report(1, "codex", "録音タイマーのずれを修正", "testing", "一時停止からの復帰を確認する", 95);
+  report(0, "claude", "訪問日の地図ラベル", "awaiting_merge", "本流への反映を確認", 90);
+  report(5, "claude", "再生速度の設定", "awaiting_review", "速度の選択肢をレビュー", 310);
+  report(12, "codex", "旅程表の訪問日表示", "awaiting_merge", "地図の変更を取り込む", 420);
+  report(14, "claude", "カレンダーのキーボード移動", "awaiting_merge", "次のリリースへ統合", 530);
+  report(17, "codex", "再生速度のプリセット", "on_hold", "初期値の決定待ち", 670);
+  report(97, "claude", keyword + "の絞り込み" + "長い機能名の表示確認".repeat(6), "designing", "表記ゆれを調べる", 1120);
   return boardService(db, config, noScan, { now: () => at, root: lab.data });
 }

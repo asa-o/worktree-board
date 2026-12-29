@@ -1,0 +1,211 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { boardReport, requestId, source, taskId, worktreeId, type BoardReport, type Source, type TaskId, type WorktreeId } from "../contracts.ts";
+import { oid } from "../git/model.ts";
+import type { Content, Outcome, Reason, Receipt, Reporter, Task } from "./model.ts";
+
+export const envelope = z.strictObject({
+  source, report: boardReport, at: z.iso.datetime({ precision: 3 }), observedHead: oid,
+});
+export type Envelope = z.infer<typeof envelope>;
+
+export interface StoredReport {
+  seq: number;
+  task_id: TaskId | null;
+  worktree_id: WorktreeId;
+  source: Reporter;
+  session_key: string | null;
+  reported_at: string;
+  payload: string;
+  revision: number | null;
+  status: Outcome;
+  reason: Reason | null;
+  decision: "accept" | "keep" | null;
+  resolved_at: string | null;
+  adopted_from: string | null;
+}
+
+export function content(row: StoredReport): Content {
+  const { title, stage, worktreeId, head, next, verification } = JSON.parse(row.payload) as BoardReport;
+  return { title, stage, worktreeId, head, next, verification, source: row.source,
+    session: row.session_key?.slice(8, 16) ?? null, reportedAt: row.reported_at };
+}
+
+export function taskAt(db: DatabaseSync, id: TaskId, revision?: number): Task | null {
+  const row = db.prepare(`SELECT r.*,t.closed_at FROM reports r JOIN tasks t ON t.id=r.task_id
+    WHERE r.task_id=? AND r.revision=coalesce(?,t.revision)`).get(id, revision ?? null) as unknown as
+    StoredReport & { closed_at: string | null };
+  if (!row) return null;
+  const value = content(row);
+  return { ...value, taskId: id, revision: row.revision!,
+    closedAt: closed(value.stage) ? row.closed_at ?? row.reported_at : null };
+}
+
+function closed(stage: BoardReport["stage"]) {
+  return stage === "done" || stage === "cancelled";
+}
+
+export function primaryTask(db: DatabaseSync, id: WorktreeId) {
+  return db.prepare("SELECT task_id FROM task_worktrees WHERE worktree_id=? AND ended_at IS NULL")
+    .get(id)?.task_id as TaskId | undefined;
+}
+
+export function turnOrigin(db: DatabaseSync, source: Source, ref: string) {
+  return db.prepare(`SELECT worktree_id, session_key FROM events WHERE source=? AND turn_ref=?
+    AND kind='turn.started' AND held IS NULL`).get(source, ref);
+}
+
+export function sameProject(db: DatabaseSync, worktree: WorktreeId, task: TaskId) {
+  return !!db.prepare("SELECT 1 FROM worktrees w JOIN tasks t ON t.repo_id=w.repo_id WHERE w.id=? AND t.id=?")
+    .get(worktree, task);
+}
+
+function stored(db: DatabaseSync, request: string) {
+  return db.prepare("SELECT * FROM reports WHERE request_id=?").get(request) as unknown as StoredReport | undefined;
+}
+
+// 同じ要求IDの本文や製品を差し替えた場合は、先の結果をそのまま返さない。
+export function receipt(db: DatabaseSync, source: Reporter, report: BoardReport, replay = true): Receipt | undefined {
+  const row = stored(db, report.requestId);
+  if (!row) return;
+  if (source !== row.source || JSON.stringify(report) !== row.payload) return { status: "invalid" };
+  if (row.decision === "accept") {
+    const adopted = db.prepare("SELECT task_id,revision FROM reports WHERE adopted_from=?").get(report.requestId)!;
+    return { status: "duplicate", taskId: adopted.task_id as TaskId, revision: Number(adopted.revision) };
+  }
+  return { status: replay && row.status === "accepted" ? "duplicate" : row.status,
+    ...(row.task_id && { taskId: row.task_id }), ...(row.revision && { revision: row.revision }),
+    ...(row.reason && { reason: row.reason }) };
+}
+
+function atomic<T>(db: DatabaseSync, save: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = save();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function detach(db: DatabaseSync, id: WorktreeId, at: string) {
+  db.prepare(`UPDATE task_worktrees SET ended_at=?, reason='archived',
+    last_revision=(SELECT revision FROM tasks WHERE id=task_id),
+    observation_id=coalesce(observation_id, (SELECT max(id) FROM observations WHERE worktree_id=?
+      AND json_extract(payload,'$.presence')='registered'))
+    WHERE worktree_id=? AND ended_at IS NULL`).run(at, id, id);
+}
+
+function link(db: DatabaseSync, task: TaskId, place: WorktreeId, stage: BoardReport["stage"], at: string) {
+  const role = stage === "reviewing" ? "review" : "work";
+  db.prepare("INSERT INTO task_worktrees(task_id,worktree_id,role,started_at) VALUES(?,?,?,?)")
+    .run(task, place, role, at);
+}
+
+function record(db: DatabaseSync, source: Reporter, report: BoardReport, at: string, head: string | null,
+  adoption?: StoredReport): Receipt {
+  const place = report.worktreeId;
+  let id = report.taskId;
+  const tree = db.prepare("SELECT repo_id,ended_at,missing_since FROM worktrees WHERE id=?").get(place);
+  if (!tree || (id && !sameProject(db, place, id))) return { status: "invalid" };
+  const turn = report.turnRef && source !== "user" ? turnOrigin(db, source, report.turnRef) : undefined;
+  const current = primaryTask(db, place);
+  const target = id ? taskAt(db, id) : null;
+  const active = id && db.prepare("SELECT 1 FROM task_worktrees WHERE task_id=? AND ended_at IS NULL").get(id);
+  let reason: Reason | null = null;
+  let revision: number | null = null;
+  let status: Outcome = "accepted";
+
+  if (!head || tree.ended_at || tree.missing_since) reason = "unavailable";
+  else if (report.head !== head) reason = "head";
+  else if (report.turnRef && !turn && !adoption) reason = "turn";
+  else if (target && target.revision !== report.expectedRevision) reason = "revision";
+  else if (report.defer) reason = "deferred";
+  else if (target && (target.closedAt || !active) && !report.resume &&
+      !(closed(report.stage) && (source === "user" || adoption))) reason = "closed";
+  else if (current && current !== id && !taskAt(db, current)?.closedAt && !adoption) reason = "occupied";
+
+  if (reason) {
+    status = reason === "revision" ? "conflict" : reason === "head" || reason === "unavailable" ? "outdated" : "pending";
+  } else {
+    if (!id) {
+      id = `task_${randomUUID()}`;
+      db.prepare("INSERT INTO tasks(id,repo_id,revision) VALUES(?,?,0)").run(id, tree.repo_id!);
+    }
+    if (current !== id) {
+      if (current) detach(db, place, at);
+      link(db, id, place, report.stage, at);
+    }
+    revision = report.expectedRevision + 1;
+    const ended = closed(report.stage);
+    db.prepare("UPDATE tasks SET revision=?,closed_at=? WHERE id=?").run(revision, ended ? at : null, id);
+    // 完了した時点の Git を控える。再開時だけ固定を外す。
+    db.prepare(`UPDATE task_worktrees SET observation_id=CASE WHEN ? THEN
+      coalesce(observation_id, (SELECT max(o.id) FROM observations o WHERE o.worktree_id=task_worktrees.worktree_id
+        AND json_extract(o.payload,'$.presence')='registered')) END
+      WHERE task_id=? AND ended_at IS NULL`).run(+ended, id);
+  }
+  db.prepare(`INSERT INTO reports(request_id,task_id,worktree_id,source,session_key,turn_ref,reported_at,
+    payload,revision,status,reason,adopted_from) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(report.requestId, id ?? null, place, source, adoption?.session_key ?? turn?.session_key ?? null,
+      report.turnRef ?? null, adoption?.reported_at ?? at, JSON.stringify(report), revision, status, reason,
+      adoption ? (JSON.parse(adoption.payload) as BoardReport).requestId : null);
+  return receipt(db, source, report, false)!;
+}
+
+export function applyReport(db: DatabaseSync, source: Reporter, input: unknown, at: string, head: string | null) {
+  const report = boardReport.parse(input);
+  return atomic(db, () => receipt(db, source, report) ?? record(db, source, report, at, head));
+}
+
+const revision = z.int().nonnegative();
+const place = { worktreeId, expectedRevision: revision };
+export const association = z.union([
+  z.strictObject({ ...place, action: z.enum(["link", "archive"]) }),
+  z.strictObject({ ...place, action: z.enum(["accept", "attach", "keep"]), requestId,
+    primary: z.strictObject({ taskId, revision }).nullable(), resume: z.literal(true).optional() }),
+]);
+
+// 選択肢を表示した後で作業や版が変わっていれば、古い画面からの決定を適用しない。
+export function associate(db: DatabaseSync, id: TaskId | null, input: z.infer<typeof association>, at: string, head: string | null) {
+  return atomic(db, () => {
+    const place = input.worktreeId;
+    const primary = primaryTask(db, place);
+    const task = id && taskAt(db, id);
+    if ((id && !sameProject(db, place, id)) || (task?.revision ?? 0) !== input.expectedRevision) return false;
+    if (input.action === "archive") {
+      if (!id || primary !== id) return false;
+      detach(db, place, at);
+      return true;
+    }
+    if (input.action === "link") {
+      if (!task || task.closedAt || primary || !head) return false;
+      link(db, task.taskId, place, task.stage, at);
+      return true;
+    }
+    if (!("requestId" in input) || (primary ?? null) !== (input.primary?.taskId ?? null) ||
+        (primary && taskAt(db, primary)?.revision !== input.primary?.revision)) return false;
+    const row = stored(db, input.requestId);
+    if (!row || row.task_id !== id || row.worktree_id !== place || row.decision ||
+        !["pending", "conflict"].includes(row.status)) return false;
+    let resolvedTask = id;
+    if (input.action !== "keep") {
+      const original: BoardReport = JSON.parse(row.payload);
+      if (!head || original.head !== head || (task?.closedAt && !closed(original.stage) && !input.resume)) return false;
+      const attach = input.action === "attach";
+      if (attach && (!original.create || !primary || taskAt(db, primary)?.closedAt)) return false;
+      const next = boardReport.parse({ ...original, requestId: "req_" + randomUUID(), defer: undefined,
+        expectedRevision: input.expectedRevision, resume: input.resume,
+        ...(attach && { create: undefined, taskId: primary, expectedRevision: input.primary!.revision }) });
+      const result = record(db, row.source, next, at, head, row);
+      if (result.status !== "accepted") throw new Error("報告を採用できません。");
+      resolvedTask = result.taskId!;
+    }
+    db.prepare("UPDATE reports SET decision=?,resolved_at=?,task_id=? WHERE request_id=?")
+      .run(input.action === "keep" ? "keep" : "accept", at, resolvedTask, input.requestId);
+    return true;
+  });
+}

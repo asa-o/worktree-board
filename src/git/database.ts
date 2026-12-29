@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { activitySchema } from "../activity/schema.ts";
+import { progressSchema } from "../progress/schema.ts";
 import { StorageError } from "./storage.ts";
 import type { RepositoryId, WorktreeId } from "../contracts.ts";
 import type { Discovery, Inspection, Observation, RepositoryResult, Scan } from "./model.ts";
@@ -53,15 +54,17 @@ export function openBoard(path: string, readOnly = false) {
       db.exec("BEGIN IMMEDIATE");
       db.exec(schema);
       db.exec(activitySchema);
-      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=2; COMMIT");
-    } else if (app !== application || (version !== 1 && version !== 2)) {
+      db.exec(progressSchema);
+      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=3; COMMIT");
+    } else if (app !== application || (version !== 1 && version !== 2 && version !== 3)) {
       throw new StorageError("未対応のデータベースです");
-    } else if (version === 1 && !readOnly) {
+    } else if (version < 3 && !readOnly) {
       // WAL を含む整合した控えができてから移行する。読み取り専用の履歴表示では移行しない。
-      db.prepare("VACUUM INTO ?").run(path + ".v1-" + randomUUID() + ".sqlite");
+      db.prepare("VACUUM INTO ?").run(path + ".v" + version + "-" + randomUUID() + ".sqlite");
       db.exec("BEGIN IMMEDIATE");
-      db.exec(activitySchema);
-      db.exec("PRAGMA user_version=2; COMMIT");
+      if (version === 1) db.exec(activitySchema);
+      db.exec(progressSchema);
+      db.exec("PRAGMA user_version=3; COMMIT");
     }
     if (!readOnly) db.exec("PRAGMA journal_mode=WAL");
     return db;

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { source } from "../contracts.ts";
 import { boardFile, databasePath, localPath } from "../git/storage.ts";
-import { additions } from "./setup.ts";
+import { additions, progressServer } from "./setup.ts";
 
 try {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
@@ -27,6 +27,10 @@ try {
     if (diff.present.length) console.log("同一コマンドあり " + diff.present.join("、"));
     if (diff.review.length) console.log("異なる定義あり・追加保留 " + diff.review.join("、"));
     console.log(JSON.stringify(diff.append, null, 2));
+    console.log("進捗用のローカル MCP の候補です。既存のサーバー名や設定との重複は別途確認してください。");
+    const server = progressServer(product, file);
+    if (product === "claude") console.log(JSON.stringify({ mcpServers: { board: { type: "stdio", ...server } } }, null, 2));
+    else console.log("[mcp_servers.board]\ncommand = " + JSON.stringify(server.command) + "\nargs = " + JSON.stringify(server.args));
   }
 } catch {
   console.error("差分を作成できません。--help、ローカルの保存先と JSON の形式を確認してください。");

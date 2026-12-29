@@ -17,13 +17,13 @@ const products: Source[] = ["claude", "codex"];
 const secret = "token=example-test-only";
 const clock = Date.parse("2026-12-29T01:00:00.000Z");
 
-async function prepare(t: TestContext) {
+async function prepare(t: TestContext, start = clock) {
   const lab = gitLab(t);
   const config = settings();
   config.save(lab.configs({}));
   const root = join(lab.data, "通知 試験");
   const folder = join(root, "inbox");
-  let time = clock;
+  let time = start;
   const service = boardService(lab.db, config, lab.run, { root, now: () => time });
   await service.rescan({});
   const id = service.list(false).rows.find(r => !r.snapshot.main)!.id;
@@ -145,15 +145,23 @@ for (const source of products) {
         input: JSON.stringify({ ...payload, hook_event_name: name }),
       });
       assert.equal(result.status, 0);
-      assert.equal(result.stdout + result.stderr, "");
+      assert.equal(result.stderr, "");
+      if (name === "UserPromptSubmit" && result.stdout) {
+        const output = JSON.parse(result.stdout);
+        assert.equal(output.hookSpecificOutput.hookEventName, name);
+        assert.match(output.hookSpecificOutput.additionalContext, /board_context.*turnRef=turn_[a-f0-9]{64}.*board_report/);
+        assert.doesNotMatch(result.stdout, /example-test-only|配下|permissionDecision|continue/);
+      } else assert.equal(result.stdout, "");
+      return result.stdout;
     };
-    invoke("UserPromptSubmit");
+    const guide = invoke("UserPromptSubmit");
     const names = readdirSync(folder);
     assert.equal(names.length, 1);
     const stored = readFileSync(join(folder, names[0]!), "utf8");
     assert.ok(!stored.includes(secret) && !stored.includes("配下"));
     const saved = activityEvent.parse(JSON.parse(stored));
     assert.equal(saved.kind, "turn.started");
+    assert.ok(guide.includes(saved.turnRef!));
     const interrupted = openBoard(file);
     try {
       interrupted.exec("CREATE TEMP TRIGGER stop BEFORE INSERT ON bindings BEGIN SELECT RAISE(ABORT,'試験中断'); END");
@@ -178,7 +186,7 @@ for (const source of products) {
       assert.deepEqual(readdirSync(folder), ["途中.tmp"]);
       renameSync(folder, folder + "-off");
       writeFileSync(folder, "");
-      for (const kind of ["UserPromptSubmit", "PermissionRequest", "Stop"]) invoke(kind);
+      for (const kind of ["UserPromptSubmit", "PermissionRequest", "Stop"]) assert.equal(invoke(kind), "");
       renameSync(folder, folder + "-file");
       renameSync(folder + "-off", folder);
       service.tick();
@@ -208,7 +216,8 @@ test("A1 10分の更新途絶と復帰・別の作業場所への移動を独立
 });
 
 test("A2 同じセッションの別プロセスからの同時受信を排他し、500msで対象だけを走査する", async t => {
-  const { service, db, env, root, folder, cwd, linked, main, detail, advance } = await prepare(t);
+  // 子プロセスのフックは実時刻で通知するため、集約側の試験時計も同じ時刻から始める。
+  const { service, db, env, root, folder, cwd, linked, main, detail, advance } = await prepare(t, Date.now());
   const before = service.list(false).rows.find(r => r.snapshot.main)?.snapshot.observedAt;
   writeFileSync(join(linked, "追加"), "試験");
   writeFileSync(join(main, "対象外"), "試験");

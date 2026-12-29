@@ -90,8 +90,14 @@ function short(key: string) { return key.slice(8, 16); }
 
 export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) {
   const sessions = new Map<string, Session[]>();
-  for (const record of db.prepare(`SELECT *, max(id) FROM bindings
-    GROUP BY worktree_id, source, session_key ORDER BY last_at DESC, id DESC`).iterate()) {
+  for (const record of db.prepare(`SELECT b.*, EXISTS (
+      SELECT 1 FROM events e WHERE e.source=b.source AND e.session_key=b.session_key AND e.turn_ref=b.turn_ref
+        AND e.kind='turn.stopped' AND e.held IS NULL AND e.parent_key IS NULL
+        AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.source=e.source AND r.session_key=e.session_key
+          AND r.turn_ref=e.turn_ref)
+    ) AS missing_report FROM bindings b WHERE id IN
+    (SELECT max(id) FROM bindings GROUP BY worktree_id, source, session_key)
+    ORDER BY last_at DESC, id DESC`).iterate()) {
     const id = String(record.worktree_id);
     const values = sessions.get(id) ?? [];
     const state = record.state as Activity;
@@ -99,6 +105,7 @@ export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) 
     values.push({
       source: record.source as Source, key: short(String(record.session_key)),
       parent: record.parent_key ? short(String(record.parent_key)) : null, at,
+      missingReport: Boolean(record.missing_report),
       state: ["idle", "running", "permission"].includes(state) && now - Date.parse(at) >= silence ? "stale" : state,
     });
     sessions.set(id, values);

@@ -43,7 +43,8 @@ function responses(res: ServerResponse, id: string, tool?: Tool) {
 export const scenarios = ["normal", "denied", "untrusted", "unsupported", "stopped", "interrupt", "move"] as const;
 export type Scenario = typeof scenarios[number];
 
-export async function endpoint(product: Source, lab: Lab, scenario: Scenario) {
+export type Step = (round: number, input: string, last: string, tools: string) => Tool | undefined;
+export async function endpoint(product: Source, lab: Lab, scenario: Scenario, step?: Step) {
   const first = Promise.withResolvers<void>();
   let interruptedRef: string | undefined;
   const path = "/" + randomUUID();
@@ -61,7 +62,7 @@ export async function endpoint(product: Source, lab: Lab, scenario: Scenario) {
     }
     const input = "messages" in body ? body.messages : "input" in body ? body.input : [];
     const last = JSON.stringify(Array.isArray(input) ? input.at(-1) ?? {} : {});
-    const match = Array.from(JSON.stringify(input).matchAll(/turnRef=(turn_[\da-f-]{36})/g)).at(-1);
+    const match = Array.from(JSON.stringify(input).matchAll(/turnRef=(turn_[\da-f-]{36})\b/g)).at(-1);
     const turnRef = reference.safeParse(match?.[1]).data;
     const tools = JSON.stringify("tools" in body ? body.tools : []);
     if (scenario === "interrupt" && seen.requests === 1) {
@@ -76,7 +77,9 @@ export async function endpoint(product: Source, lab: Lab, scenario: Scenario) {
 
     let tool: Tool | undefined;
     const reportAt = scenario === "normal" ? 3 : scenario === "interrupt" || scenario === "move" ? 2 : 1;
-    if (scenario === "move" && seen.requests === 1) {
+    if (step) {
+      tool = step(seen.requests, JSON.stringify(input), last, tools);
+    } else if (scenario === "move" && seen.requests === 1) {
       tool = { name: "Bash", input: { command: "cd '../../" + trees.main + "' && pwd" } };
     } else if (scenario === "normal" && seen.requests === 1) {
       tool = product === "claude"

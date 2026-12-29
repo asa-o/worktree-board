@@ -2,7 +2,7 @@ import { Activity, Radio, X } from "lucide-react";
 import type { BoardRow, Detail, Reception } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
 import { Modal } from "./Settings.tsx";
-import { live, notifications, primary, products, stamp, states } from "./view.ts";
+import { included, live, notifications, primary, products, stages, stamp, states } from "./view.ts";
 
 const issues = {
   write: "受信箱への保存失敗", busy: "同時受信の待機時間超過", timeout: "受信時間超過",
@@ -28,23 +28,35 @@ export function Diagnostics({ reception, close }: { reception: Reception; close:
       {reception.failure && <p className="warning">{issues[reception.failure]}。保存先と空き容量を確認してください。自動で再試行します。</p>}
     </> : <p>メモリだけでの試用中はフックを受信しません。保存先を指定して起動してください。</p>}
     {(["claude", "codex"] as const).map(source => {
-      const { lastAt, lastKind, error } = reception.sources[source];
+      const { lastAt, lastKind, error, lastReportAt, pendingReports, missingReports } = reception.sources[source];
       return <section className="diagnosis" key={source}>
         <h3>{products[source]}<span>{connection(reception, source)}</span></h3>
         <dl>
           <dt>最終通知</dt><dd>{lastAt && lastKind ? notifications[lastKind] + " ・ " + stamp(lastAt) : "未受信"}</dd>
           <dt>場所の照合</dt><dd>{lastAt ? "照合履歴あり" : "未確認"}</dd>
+          <dt>最終報告</dt><dd>{lastReportAt ? stamp(lastReportAt) : "未受信"}</dd>
+          <dt>要確認</dt><dd>判断待ち {pendingReports}件 ・ 報告なし {missingReports}件</dd>
           <dt>最終エラー</dt><dd>{error ? issues[error.issue] + " ・ " + stamp(error.at) : "記録なし"}</dd>
         </dl>
       </section>;
     })}
-    <p>受信履歴は現在の接続を保証しません。未受信の場合は登録先と、元の製品でフックの有効化・信頼状態を確認してください。進捗報告は未対応です。</p>
+    <p>報告なしは、終了した応答のうち同じ参照の報告が届いていない件数です。通知だけでは原因を特定できません。登録先と、元の製品でフックと MCP の有効化・信頼状態を確認してください。</p>
   </Modal>;
 }
 
 export function ActivityCell({ row }: { row: BoardRow }) {
   const session = primary(row.sessions);
+  const task = row.progress?.task;
   const count = row.sessions.filter(s => s !== session && s.state !== "ended" && s.state !== "moved").length;
+  if (task) return <span className="activity">
+    <span>{products[task.source]}</span>
+    <span className={"stage " + task.stage}>{task.stage === "awaiting_merge" && included(row.snapshot)
+      ? "完了報告待ち" : stages[task.stage]}</span>
+    {row.archived ? <small>{row.archived === "task" ? "保管済み" : row.archived === "ended" ? "登録終了" : "監視停止"}</small> :
+      session ? <span className={"state " + session.state}>
+        {task.source !== session.source && <span>{session.source === "claude" ? "Claude " : "Codex "}</span>}
+        {states[session.state]}{count > 0 && " +" + count}</span> : <small>未接続</small>}
+  </span>;
   return <span className="activity">
     {row.archived ? <><span>{row.archived === "ended" ? "登録終了" : "監視停止"}</span>
       <small>{session ? products[session.source] : "最終記録"}</small></> : <>
@@ -62,14 +74,15 @@ export function Sessions({ row }: { row: BoardRow }) {
     {sessions.map(s => <div className="session" key={s.source + s.key}>
       <span>{products[s.source]} <code>{s.key}</code>{s.parent && "（子）"}</span>
       <span className={"state " + s.state}>{states[s.state]}</span>
-      <small>{stamp(s.at)}{s.parent && " ・ 親 " + s.parent}</small>
+      <small>{stamp(s.at)}{s.parent && " ・ 親 " + s.parent}
+        {s.missingReport && <span className="warning"> ・ 今回の報告なし</span>}</small>
     </div>)}
     {!row.archived && sessions.filter(s => !s.parent && live(s)).length > 1 &&
       <p className="warning">複数セッションが稼働中です。編集するファイルの重複に注意してください。</p>}
     {!row.archived && sessions.some(s => s.state === "permission") &&
       <p className="warning">承認の判断は要求元の製品で行ってください。</p>}
     {sessions.some(s => s.state === "stale") && <p>10分以上通知がありません。長い処理が続いている可能性があります。</p>}
-    <p className="muted">作業段階・次の作業・検証結果は未報告です。</p>
+    {!row.progress?.task && <p className="muted">作業段階・次の作業・検証結果は未報告です。</p>}
   </section>;
 }
 

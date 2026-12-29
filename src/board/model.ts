@@ -1,5 +1,6 @@
 import type { ActivityEvent, RepositoryId, Source } from "../contracts.ts";
 import type { Integration, Issue, Observation } from "../git/model.ts";
+import type { Link, Progress, ReportRecord } from "../progress/model.ts";
 
 export type Snapshot = Omit<Observation, "adminDir">;
 
@@ -19,7 +20,8 @@ export interface BoardRow {
   id: string;
   projectId: RepositoryId;
   snapshot: Snapshot;
-  archived: "ended" | "stopped" | null;
+  archived: "ended" | "stopped" | "task" | null;
+  progress?: Progress;
   endedAt: string | null;
   sessions: Session[];
 }
@@ -33,6 +35,7 @@ export interface Session {
   parent: string | null;
   state: Activity;
   at: string;
+  missingReport: boolean;
 }
 
 export interface ActivityRecord {
@@ -52,6 +55,9 @@ export interface Reception {
   sources: Record<Source, {
     lastAt: string | null;
     lastKind: ActivityEvent["kind"] | null;
+    lastReportAt: string | null;
+    missingReports: number;
+    pendingReports: number;
     error: { issue: "write" | "busy" | "timeout" | "registry"; at: string } | null;
   }>;
 }
@@ -77,9 +83,12 @@ export interface Board extends Diagnostics {
 
 export interface Detail {
   sequence: number;
+  resumeHead: string | null;
   row: BoardRow;
   events: Snapshot[];
   activity: ActivityRecord[];
+  reports: ReportRecord[];
+  links: Link[];
 }
 
 export interface Recheck {

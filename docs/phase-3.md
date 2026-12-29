@@ -2,6 +2,8 @@
 
 [概要](../README.md) ｜ [実装計画](implementation-plan.md#phase-3) ｜ [Git の画面と登録](phase-2.md) ｜ [連携仕様](automation.md) ｜ [データと Git](architecture.md)
 
+以下は段階3時点の記録。現在は[段階4](phase-4.md)で DB 版3、開始通知への報告手順の追加、MCP と診断 CLI に対応した。設定差分には MCP の候補も表示する。
+
 ## 使い方
 
 1. Node.js 24.12 以上の 24 系と Git を使い、初回は `npm ci --ignore-scripts`、起動は `npm run board` を実行する。画面で信頼するリポジトリを登録し、最初の走査を待つ。通常の作業場所で試す場合は「メインも表示」を選ぶ。

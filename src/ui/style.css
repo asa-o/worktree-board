@@ -161,7 +161,7 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 }
 .controls { display: flex; align-items: center; gap: 8px; padding: 16px 16px 0; }
 .controls select { max-width: 19%; padding-inline: 6px; }
-.controls select[aria-label="担当"] { width: 112px; }
+.controls select[aria-label="担当"] { width: 106px; }
 .search { position: relative; min-width: 0; flex: 1; margin-right: auto; }
 .search svg { position: absolute; top: 50%; left: 11px; transform: translateY(-50%); color: var(--muted); }
 .search input[type=search] { padding-left: 35px; width: 100%; }
@@ -169,7 +169,7 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .list-info label { cursor: pointer; }
 .grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 87px minmax(110px, 16%) minmax(113px, 16%) 43px;
+  grid-template-columns: minmax(0, 1fr) 116px minmax(110px, 16%) minmax(113px, 16%) 43px;
   align-items: center;
   gap: 12px;
   padding: 14px 17px;
@@ -204,7 +204,32 @@ button.tag.error { color: var(--warning); background: #fff0da; }
   content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
   margin-right: 5px; background: currentColor; vertical-align: 2px;
 }
-.inspector .sessions { padding: 0 0 14px; }
+.inspector .sessions { padding: 12px 0 14px; }
+.inspector .progress { padding-top: 0; }
+.progress:empty { display: none; }
+.stage { width: fit-content; font-size: 12px; border-radius: 5px; padding: 2px 6px; background: #edf2f5; color: var(--text); font-weight: 600; }
+.stage.implementing, .stage.testing, .stage.reviewing { color: #265691; background: #e5effe; }
+.stage.awaiting_merge, .stage.awaiting_review, .stage.awaiting_test { color: #684399; background: #f1eafa; }
+.stage.done { color: #00685c; background: #d5f5eb; }
+.stage.on_hold { color: var(--warning); background: #fff1d8; }
+.progress h3 { flex-wrap: wrap; margin-bottom: 5px; }
+.progress .stage { font-size: 13px; font-weight: 600; padding: 3px 9px; }
+.next { background: var(--mint); border-radius: 8px; padding: 10px 12px; margin: 12px 0 8px; }
+.next b { color: var(--teal); font-size: 12px; }
+.next p, .progress dd, .report-history dd { white-space: pre-wrap; }
+.commands { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 12px; }
+.commands button { padding: 7px 9px; min-height: 34px; font-size: 12px; white-space: normal; }
+.candidate-report { background: #fff6e5; padding: 12px; margin: 12px 0; border-radius: 10px; }
+.candidate-report h3 { color: var(--warning); }
+.candidate-report p, .report-history .timeline dl { margin-block: 6px; }
+.report-history .timeline li { padding-bottom: 18px; }
+.report-form, .report-form label { display: grid; gap: 6px; min-width: 0; }
+.report-form { gap: 10px; margin-top: 15px; }
+.report-form textarea { min-width: 0; font: inherit; color: inherit; resize: vertical; padding: 7px; border: 1px solid #cfdfe3; border-radius: 7px; }
+.report-form textarea:focus-visible { outline: 3px solid #089986; outline-offset: 2px; }
+.report-form .commands { margin: 0; }
+.progress .override form { grid-template-columns: minmax(0,1fr); }
+.progress .override button { white-space: normal; }
 .session { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; margin-top: 9px; }
 .session small { grid-column: 1 / -1; }
 .session code { color: var(--muted); font-size: 11px; }
@@ -287,10 +312,16 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
   .brand { padding: 0; font-size: 16px; gap: 8px; }
   main { padding-inline: 18px; }
   .content { gap: 12px; }
-  .grid { grid-template-columns: minmax(0, 1fr) 72px 109px 113px 38px; gap: 7px; padding-inline: 12px; }
+  .grid { grid-template-columns: minmax(0, 1fr) 98px 109px 113px 38px; gap: 7px; padding-inline: 12px; }
+  .state > span { display: inline-block; width: 80%; }
   .metrics { gap: 8px; }
   .metrics button { padding-inline: 12px; }
   .controls { padding: 12px 12px 0; }
+}
+@media (min-width: 1201px) and (max-width: 1340px), (min-width: 941px) and (max-width: 1000px) {
+  .controls { flex-wrap: wrap; }
+  .controls .search { flex-basis: 100%; }
+  .controls select { flex: 1; max-width: none; }
 }
 @media (max-width: 940px) {
   .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
@@ -327,6 +358,7 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
   .row time { align-self: start; grid-column: 3; grid-row: 1; }
   .row > span { align-self: start; gap: 3px; }
   .row .activity, .row .comparison, .row .change, .row .result, .row code { font-size: 12px; }
+  .row .stage { font-size: 11px; padding-inline: 3px; }
   .row small { font-size: 11px; }
   .row .change { text-align: right; }
   .row .result { gap: 4px; }

@@ -19,6 +19,7 @@ export const repositoryId = id("repo");
 export const worktreeId = id("wt");
 export const taskId = id("task");
 export const turnRef = id("turn");
+export const requestId = id("req");
 export type RepositoryId = z.infer<typeof repositoryId>;
 export type WorktreeId = z.infer<typeof worktreeId>;
 export type TaskId = z.infer<typeof taskId>;
@@ -46,9 +47,10 @@ export const stage = z.enum([
   "unreported", "researching", "designing", "implementing", "awaiting_test", "testing",
   "awaiting_review", "reviewing", "awaiting_merge", "on_hold", "done", "cancelled",
 ]);
+export type Stage = z.infer<typeof stage>;
 
 const body = (limit = 400) => z.string().refine(text =>
-  text.trim() !== "" && [...text].length <= limit && !sensitive.test(text))
+  text.trim() !== "" && [...text].length <= limit && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text) && !sensitive.test(text))
   .meta({ minLength: 1, maxLength: limit });
 
 export const verification = z.strictObject({
@@ -58,11 +60,13 @@ export const verification = z.strictObject({
 });
 
 export const boardReport = z.strictObject({
-  requestId: id("req"),
+  requestId,
   turnRef: turnRef.optional(),
   worktreeId,
   taskId: taskId.optional(),
   create: z.literal(true).optional(),
+  resume: z.literal(true).optional(),
+  defer: z.literal(true).optional(),
   expectedRevision: z.int().nonnegative(),
   title: body(80),
   stage,
@@ -70,7 +74,8 @@ export const boardReport = z.strictObject({
   verification: verification.optional(),
   head: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
 }).refine(input => input.create
-  ? input.taskId === undefined && input.expectedRevision === 0
+  ? input.taskId === undefined && input.expectedRevision === 0 && !input.resume
   : input.taskId !== undefined && input.expectedRevision > 0
-).refine(input => input.stage !== "on_hold" || input.next !== undefined);
+).refine(input => input.stage !== "on_hold" || input.next !== undefined)
+  .refine(input => !input.resume || !["done", "cancelled"].includes(input.stage));
 export type BoardReport = z.infer<typeof boardReport>;

@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { Check, CheckCircle2, CircleDashed, Copy, GitBranch, GitCommitHorizontal, RefreshCw, X } from "lucide-react";
+import { CheckCircle2, CircleDashed, GitBranch, GitCommitHorizontal, RefreshCw, X } from "lucide-react";
+import { CopyValue } from "./CopyValue.tsx";
 import type { Detail, Project, Recheck, Snapshot } from "../board/model.ts";
 import type { Integration } from "../git/model.ts";
 import { labels, reasons } from "../git/labels.ts";
 import { api, type Save } from "./api.ts";
 import { Override } from "./Settings.tsx";
 import { ActivityHistory, Sessions } from "./Activity.tsx";
-import { attention, branchName, changeText, included, stamp, subject } from "./view.ts";
+import { Progress, ProgressHistory } from "./Progress.tsx";
+import { attention, branchName, changeText, included, stamp, title } from "./view.ts";
 
 export function ProjectMark({ project }: { project: Project }) {
   const color = project.name.codePointAt(0)! % 5;
@@ -18,20 +20,6 @@ export function Result({ value }: { value: Snapshot }) {
   const Icon = included(value) ? CheckCircle2 : status === "outside" ? GitBranch : CircleDashed;
   return <span className={"result " + status}><Icon />{labels[status]}
     {status === "outside" && value.integration.ahead !== undefined && " " + value.integration.ahead + "件"}</span>;
-}
-
-function CopyValue({ value, short = true }: { value: string; short?: boolean }) {
-  const [result, setResult] = useState("");
-  async function copy() {
-    try { await navigator.clipboard.writeText(value); setResult("コピーしました"); }
-    catch { setResult("コピーできませんでした"); }
-    setTimeout(() => setResult(""), 1800);
-  }
-  return <span className="copy">
-    <code title={value}>{short ? value.slice(0, 12) : value}</code>
-    <button type="button" aria-label={"コピー " + value} title="全文をコピー" onClick={copy}>{result ? <Check /> : <Copy />}</button>
-    {result && <small role="status">{result}</small>}
-  </span>;
 }
 
 function Evidence({ integration: git }: { integration: Integration }) {
@@ -92,13 +80,13 @@ function note(state: Integration["state"]) {
     case "outside": return "同じコミットは比較先にありません。別の履歴で変更が反映されている可能性があります。";
     case "candidate": return "変更の一致は候補です。取り込みや作業完了を示すものではありません。";
     case "included": return "取り消しがあっても履歴に残ります。現在の機能の有効性は未確認です。";
-    case "same": return "先端が一致しています。作業の完了や検証の結果は未報告です。";
+    case "same": return "作業場所と比較先の先端が一致しています。";
     default: return "比較先と取得状況を確認して再取得してください。";
   }
 }
 
-export function Inspector({ detail, project, outside, busy, save }: {
-  detail: Detail; project: Project; outside: string; busy: boolean; save: Save;
+export function Inspector({ detail, project, outside, busy, save, resumed }: {
+  detail: Detail; project: Project; outside: string; busy: boolean; save: Save; resumed: (id: string) => void;
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;
@@ -106,16 +94,17 @@ export function Inspector({ detail, project, outside, busy, save }: {
   const reason = attention(s);
   return <>
     {outside && <p className="notice">選択した作業場所は「{outside}」の表示条件から外れています。</p>}
-    <small>先端の件名</small>
-    <h2>{subject(s)}</h2>
+    <small>{row.progress?.task ? "機能名" : "先端の件名"}</small>
+    <h2>{title(row)}</h2>
     <div className="tags">
-      <span>{archived === "stopped" ? "監視停止" : archived ? "登録終了" : presence[s.presence]}</span>
+      <span>{archived === "stopped" ? "監視停止" : archived === "task" ? "作業履歴" : archived ? "登録終了" : presence[s.presence]}</span>
       {s.main && <span>メイン</span>}{s.locked && <span>ロック中</span>}
       {s.reachable === false && <span>ローカルの枝・タグから到達不可</span>}
     </div>
-    {row.endedAt && <p>登録終了　{stamp(row.endedAt)}</p>}
-    {archived && <p className="notice">以下は監視中の最終確認時点の記録です。</p>}
-    <Sessions row={row} />
+    {row.endedAt && <p>{archived === "task" ? "保管　" : "登録終了　"}{stamp(row.endedAt)}</p>}
+    {archived && <p className="notice">{archived === "task" ? "保管時点の作業と Git の記録です。" : "以下は監視中の最終確認時点の記録です。"}</p>}
+    <Progress detail={detail} save={save} resumed={resumed} />
+    {archived !== "task" && <Sessions row={row} />}
     {s.presence !== "registered" && <p className="warning">現在値は取得できません。場所・先端・比較先は登録記録です。</p>}
     <section className={"summary" + (reason ? " attention" : "")}>
       <h3><Result value={s} />{reason && <span>{reason}</span>}</h3>
@@ -126,6 +115,7 @@ export function Inspector({ detail, project, outside, busy, save }: {
       <dl>
         <dt>ブランチ</dt><dd><code>{branchName(s)}</code></dd>
         <dt>先端</dt><dd>{s.head ? <CopyValue value={s.head} /> : "なし"}</dd>
+        {row.progress?.task && <><dt>先端の件名</dt><dd>{s.subject ?? "件名なし"}</dd></>}
         <dt>比較先</dt><dd><code>{s.target ?? "未設定"}</code> {s.targetHead && <CopyValue value={s.targetHead} />}</dd>
         <Evidence integration={s.integration} />
         <dt>追跡参照</dt><dd>{s.target ? <><code>origin/{s.target}</code> {s.originHead ? <CopyValue value={s.originHead} /> : "未取得"}</> : "未設定"}</dd>
@@ -157,6 +147,7 @@ export function Inspector({ detail, project, outside, busy, save }: {
         {s.committedAt && <><dt>コミット</dt><dd>{stamp(s.committedAt)}</dd></>}
       </dl>
     </section>
+    <ProgressHistory detail={detail} />
     <ActivityHistory records={detail.activity} />
     <Timeline events={detail.events} />
   </>;

@@ -1,8 +1,11 @@
 import { EventEmitter } from "node:events";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { repositoryId, worktreeId, type RepositoryId } from "../contracts.ts";
+import { boardReport, repositoryId, taskId, worktreeId, type RepositoryId, type WorktreeId } from "../contracts.ts";
 import { inbox } from "../activity/inbox.ts";
+import { catalogFor } from "../activity/files.ts";
+import { liveHead } from "../progress/channel.ts";
+import { applyReport, associate, association, taskAt } from "../progress/store.ts";
 import { activityHistory, attachSessions, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
 import { canonical } from "../git/inspect.ts";
@@ -11,7 +14,7 @@ import { parseList, parseRefs } from "../git/parse.ts";
 import { read, reader, type Git } from "../git/read.ts";
 import { scan } from "../git/scan.ts";
 import type { Board, Detail, Diagnostics, Recheck } from "./model.ts";
-import { readState, timeline } from "./queries.ts";
+import { progressHistory, readState, timeline } from "./queries.ts";
 import { localPath, RequestError, type Settings } from "./settings.ts";
 
 const name = z.string().trim().min(1).max(100);
@@ -30,7 +33,8 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   let state = readState(db, config.repositories);
   const receiver = inbox(db, options.root);
   attachSessions(db, state.rows, now());
-  let sequence = state.sequence + Number(db.prepare("SELECT coalesce(max(seq),0) AS n FROM events").get()!.n);
+  let sequence = state.sequence + Number(db.prepare(`SELECT
+    (SELECT count(*) FROM reports) + (SELECT coalesce(max(seq),0) FROM events) AS n`).get()!.n);
   const changes = new EventEmitter();
   let failed = false;
   let editing = false;
@@ -40,6 +44,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   const priority = new Map<string, number>();
   let lastActive = now(), lastList = now(), lastFull = now(), lastExpiry = now();
   let listing: Promise<void> | undefined;
+  let reporting: Promise<void> | undefined;
 
   function notify(ids?: string[]) {
     if (!ids || ids.length) sequence++;
@@ -72,7 +77,62 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
 
   function detail(id: string): Detail {
     const row = findRow(id);
-    return { sequence, row, events: timeline(db, row), activity: activityHistory(db, id) };
+    const task = row.progress?.task;
+    const place = row.archived === "task" && state.rows.find(r => r.id === row.snapshot.worktreeId && !r.archived);
+    const resumeHead = place && task && place.snapshot.presence === "registered" &&
+      (!place.progress?.task || place.progress.task.taskId === task.taskId) &&
+      taskAt(db, task.taskId)?.revision === task.revision ? place.snapshot.head : null;
+    return { sequence, row, resumeHead, events: timeline(db, row), activity: activityHistory(db, id), ...progressHistory(db, row) };
+  }
+
+  function progressChanged(place: string) {
+    const before = state;
+    state = readState(db, config.repositories);
+    attachSessions(db, state.rows, now());
+    receiver.refreshReports();
+    const old = new Map(before.rows.map(r => [r.id, r]));
+    if (old.size !== state.rows.length || state.rows.some(r => !old.has(r.id))) return notify();
+    const task = findRow(place).progress?.task?.taskId;
+    notify(state.rows.filter(r => r.id === place || (task && r.progress?.task?.taskId === task) ||
+      JSON.stringify(r) !== JSON.stringify(old.get(r.id))).map(r => r.id));
+  }
+
+  async function verifyHead(place: WorktreeId, observed?: string) {
+    const row = state.rows.find(r => r.id === place);
+    if (!row || row.archived) return null;
+    // コミット直後の完了報告でも、古い走査の先端を保管しない。値は必ず Git から読み直す。
+    if (observed && row.snapshot.head !== observed && !editing) {
+      await schedule([registered(row.projectId)], new Set([row.snapshot.path]));
+    }
+    const latest = findRow(place);
+    if (latest.archived || latest.snapshot.presence !== "registered") return null;
+    const head = await liveHead(catalogFor(db, state.projects), place, git);
+    return findRow(place).archived ? null : head;
+  }
+
+  async function correct(id: string, input: unknown) {
+    const report = boardReport.parse(input);
+    if (report.taskId !== taskId.parse(id) || report.turnRef || report.defer) throw new RequestError(400, "訂正の対象を確認してください。");
+    const head = await verifyHead(report.worktreeId);
+    if (!head) throw new RequestError(409, "現在の先端を確認できません。再取得してください。");
+    const result = applyReport(db, "user", report, new Date(now()).toISOString(), head);
+    if (result.status === "invalid") throw new RequestError(400, "作業と場所を確認してください。");
+    progressChanged(report.worktreeId);
+    if (result.status === "conflict") throw new RequestError(409, "版が変わりました。両方の報告を確認して選んでください。");
+    if (result.status === "outdated") throw new RequestError(409, "先端が変わったため履歴にのみ保存しました。再取得してください。");
+    if (result.status === "pending") throw new RequestError(409, "関連付けを保留しました。詳細を確認してください。");
+    return result;
+  }
+
+  async function changeLink(id: string, input: unknown) {
+    const command = association.parse(input);
+    const place = command.worktreeId;
+    if (findRow(place).archived) throw new RequestError(409, "登録中の場所を指定してください。");
+    const head = command.action === "keep" || command.action === "archive" ? null : await verifyHead(place);
+    if (!associate(db, id === "new" ? null : taskId.parse(id), command, new Date(now()).toISOString(), head)) {
+      throw new RequestError(409, "作業ID、現在の版と先端を確認して選び直してください。");
+    }
+    progressChanged(place);
   }
 
   function registered(id: RepositoryId) {
@@ -147,7 +207,13 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   function tick() {
     const at = now();
     const status = JSON.stringify(receiver.status);
-    const { changed, rescan, discover } = receiver.collect(state.projects, at);
+    const { changed, rescan, discover, reports } = receiver.collect(state.projects, at);
+    if (reports.length && !reporting) {
+      reporting = receiver.collectReports(reports, at, verifyHead, id => {
+        progressChanged(id);
+        if (!priority.has(id)) priority.set(id, now() + 500);
+      }).finally(() => { reporting = undefined; notify([]); });
+    }
     if (changed.size || at - lastExpiry >= 1000) {
       lastExpiry = at;
       for (const id of attachSessions(db, state.rows, at)) changed.add(id);
@@ -199,6 +265,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     clearInterval(timer);
     timer = undefined;
     await listing;
+    await reporting;
     await running?.catch(() => {});
   }
 
@@ -300,6 +367,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  return { changes, diagnostics, list, detail, rescan, configure, recheck, watch, tick, close, idle: () => running };
+  return { changes, diagnostics, list, detail, rescan, configure, recheck, correct, changeLink,
+    watch, tick, close, idle: async () => { await reporting; await running; } };
 }
 export type BoardService = ReturnType<typeof boardService>;

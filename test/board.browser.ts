@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { receive } from "../src/activity/receive.ts";
+import { publish } from "../src/activity/files.ts";
 import { serve } from "../src/board/server.ts";
 import { boardService, type BoardService } from "../src/board/service.ts";
 import { settings } from "../src/board/settings.ts";
@@ -43,7 +44,7 @@ async function browser(t: TestContext, service: BoardService, zoom = 1) {
 
 async function checkWidths(page: Page) {
   const failures = await page.evaluate(() => [...document.querySelectorAll(
-    "html, body, nav, main, .metrics, .row, .inspector, .feature, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity"
+    "html, body, nav, main, .metrics, .row, .inspector, .feature, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history"
   )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName));
   assert.deepEqual(failures, []);
 }
@@ -62,11 +63,17 @@ test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード�
   const detail = page.locator(".inspector");
   await detail.getByText("判定根拠").waitFor();
   assert.equal(await rows.count(), 100);
+  await detail.getByText("端末を再起動した後の表示順", { exact: true }).first().waitFor();
+  assert.equal(await page.locator(".metrics b").nth(3).innerText(), "2");
   await checkWidths(page);
   await capture(page, "wide");
   await detail.getByText("2 セッション").waitFor();
   await detail.getByText(/承認の判断/).waitFor();
   await close.click();
+  await search.fill("本棚の並び順を記憶");
+  assert.equal(await rows.count(), 1);
+  await search.fill("地図の変更を取り込む");
+  assert.equal(await rows.count(), 1);
   await search.fill("detached HEAD");
   await rows.first().click();
   await detail.getByText("ローカルの枝・タグから到達不可").waitFor();
@@ -274,4 +281,83 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   assert.equal(await rows.count(), 1);
   await rows.first().click();
   await detail.getByText("試験 駅を検索").waitFor();
+});
+
+test("A4〜A6・U2 報告の差分・競合の採用、切断中の変更、訂正・再開と保管後の検索", async t => {
+  const { data, db, configs, run, head, linked, commit } = gitLab(t);
+  const config = settings();
+  config.save(configs({}));
+  const root = join(data, "受信");
+  const service = boardService(db, config, run, { root });
+  await service.rescan({});
+  const id = service.list(false).rows.find(r => !r.snapshot.main)!.id;
+  const page = await browser(t, service);
+  const rows = page.locator(".row");
+  const detail = page.locator(".inspector");
+  const search = page.getByRole("searchbox");
+  const stage = page.getByLabel("作業段階", { exact: true });
+  const send = async (source: string, report: object) => {
+    publish(join(root, "inbox", "trial.report.ready"), { source, report, at: new Date().toISOString(), observedHead: head });
+    service.tick();
+    await service.idle();
+  };
+  await detail.getByText("判定根拠").waitFor();
+  await search.fill("候補の順序");
+  const base = { head, worktreeId: id, title: "本棚の検索補助", next: "候補の順序を確認",
+    verification: { status: "partial", checked: "キーボードの試験", remaining: "画面読み上げ" } };
+  await send("claude", { ...base, requestId: "req_first", create: true, expectedRevision: 0, stage: "awaiting_review" });
+  await rows.getByText("レビュー待ち").waitFor();
+  assert.equal(await rows.count(), 1);
+  const taskId = service.detail(id).row.progress!.task!.taskId;
+  await search.fill(taskId);
+  await stage.selectOption("awaiting_review");
+  await search.focus();
+  await page.context().setOffline(true);
+  await page.getByText(/更新通知に再接続中/).waitFor();
+  const update = { ...base, taskId, expectedRevision: 1 };
+  await send("codex", { ...update, requestId: "req_second", stage: "testing" });
+  await page.context().setOffline(false);
+  await detail.getByText(/表示条件から外れています/).waitFor({ timeout: 12000 });
+  assert.equal(await rows.count(), 0);
+  assert.ok(await search.evaluate(el => el.matches(":focus")));
+  await stage.selectOption("");
+  await rows.getByText("検証中").waitFor();
+  assert.equal(await page.locator(".row[aria-pressed=true]").getAttribute("id"), id);
+  await send("claude", { ...update, requestId: "req_conflict", stage: "on_hold", next: "再現手順を確認" });
+  await detail.getByText("この報告を採用").waitFor();
+  await page.setViewportSize({ width: 390, height: 840 });
+  await checkWidths(page);
+  await detail.getByText("この報告を採用").click();
+  await detail.locator(".next").getByText("再現手順を確認").waitFor();
+  assert.equal(service.detail(id).row.progress!.task!.revision, 3);
+  await detail.getByText("報告を訂正").click();
+  await checkWidths(page);
+  await detail.getByLabel("機能名").fill("候補の読み上げ");
+  await detail.getByLabel("報告する段階").selectOption("done");
+  await detail.getByText("訂正を保存").click();
+  await detail.getByText("作業を再開").waitFor();
+  assert.equal(service.list(true).rows.length, 1);
+  await detail.getByText("作業を再開").click();
+  await detail.getByText("再開を記録").click();
+  await detail.locator(".progress").getByText("実装中").waitFor();
+  assert.equal(service.list(true).rows.length, 0);
+  commit(linked, "追加.txt");
+  await service.rescan({});
+  await detail.getByText(/現在の版は未確認です/).waitFor();
+  await detail.getByText("履歴へ移す").click();
+  await detail.getByText("既存の作業に関連付ける").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".switch").getByText("履歴").click();
+  await search.fill("候補の読み上げ");
+  await rows.getByText("保管済み").waitFor();
+  assert.equal(await rows.count(), 1);
+  await rows.first().click();
+  await detail.getByText("作業履歴").waitFor();
+  assert.match(await detail.innerText(), /引き継ぎ/);
+  await checkWidths(page);
+  await detail.getByText("作業を再開").click();
+  await detail.getByText("再開を記録").click();
+  await detail.getByText("報告を訂正").waitFor();
+  assert.equal(service.detail(id).row.progress?.task?.taskId, taskId);
+  assert.equal(service.list(true).rows.length, 0);
 });

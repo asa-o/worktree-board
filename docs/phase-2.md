@@ -2,7 +2,7 @@
 
 [概要](../README.md) ｜ [実装計画](implementation-plan.md#phase-2) ｜ [段階1の設定と判定](phase-1.md) ｜ [画面の仕様](specification.md)
 
-以下は段階2時点の記録。現在の稼働表示、定期走査、DB 版2への移行は[段階3](phase-3.md)を参照。
+以下は段階2時点の記録。稼働表示と定期走査は[段階3](phase-3.md)、現在の進捗表示と DB 版3への移行は[段階4](phase-4.md)を参照。
 
 ## 起動と保存先
 

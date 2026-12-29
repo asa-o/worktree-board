@@ -2,14 +2,22 @@ import { source } from "../contracts.ts";
 import { readJson } from "../probe/input.ts";
 import { receive } from "./receive.ts";
 
-// 受信専用。承認判断、追加の指示、Stop の継続要求、入力を含むログを一切返さない。
+// 登録先の開始通知を保存できた場合に限り、仮名の参照と固定の報告手順を返す。
 const timeout = setTimeout(() => process.exit(0), 1800);
+process.stdout.on("error", () => process.exit(0));
 try {
   const product = source.safeParse(process.argv[2]);
   const root = process.argv[3];
   if (product.success && root && process.argv.length === 4) {
     const observedAt = new Date().toISOString();
-    await receive(root, product.data, await readJson(process.stdin), observedAt);
+    const event = await receive(root, product.data, await readJson(process.stdin), observedAt);
+    if (event?.kind === "turn.started" && event.turnRef && !event.uncertain && !event.parentKey) {
+      const additionalContext = "Worktree Board が利用できる場合、開始時に board_context で turnRef=" + event.turnRef +
+        " の作業を確認。編集先が異なる場合は worktreePath に絶対パスを指定。" +
+        "段階変更・検証・中断・引き継ぎ・終了時に board_report で同じ turnRef、機能名、段階、次の作業、確認・未確認範囲を報告。" +
+        "同じ内容や秘密、会話の引用は送らない。利用できない場合も本来の作業を続ける。";
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } }));
+    }
   }
 } catch {
   // 受信失敗でも元の処理を続ける。
