@@ -912,6 +912,60 @@ test("U1 ブラウザの表示倍率200%で長い日本語と詳細を表示し�
   }
 });
 
+test("U2 Claude の設計中の質問を要確認に出し、次の依頼で回答待ちから処理中に戻す", async t => {
+  const { data, db, configs, run, head, linked } = gitLab(t);
+  const config = settings();
+  config.save(configs({ name: "週末カレンダー" }));
+  const root = join(data, "連携");
+  const service = boardService(db, config, run, { root });
+  await service.rescan({});
+  const send = async (name: string, message?: string) => {
+    const event = await receive(root, "claude", { hook_event_name: name, session_id: "sample", cwd: linked,
+      last_assistant_message: message });
+    assert.ok(event);
+    service.tick();
+    return event;
+  };
+  const { worktreeId, turnRef } = await send("UserPromptSubmit");
+  const report = applyReport(db, "claude", { worktreeId, turnRef, head, stage: "designing", title: "祝日の配色",
+    create: true, expectedRevision: 0, requestId: "req_colors", verification: { status: "not_run" } }, new Date().toISOString(), head);
+  assert.equal(report.status, "accepted");
+  await service.rescan({});
+  const page = await browser(t, service);
+  const row = page.locator("#" + worktreeId);
+  const detail = page.locator(".inspector");
+  const counts = page.locator(".metrics b");
+  await row.click();
+  await detail.locator(".state.running").waitFor();
+  await send("Stop", "架空の色見本はどちらがよいですか？");
+  await row.getByText("回答待ち", { exact: true }).waitFor();
+  await detail.getByText(/回答待ちと推定/).waitFor();
+  assert.match(await row.innerText(), /設計中/);
+  assert.match(await row.innerText(), /優先2/);
+  assert.equal(await counts.nth(1).innerText(), "1");
+  assert.equal(await counts.nth(2).innerText(), "0");
+  assert.doesNotMatch(await page.locator("body").innerText(), /今回の報告なし|架空の色見本|応答終了/);
+  assert.equal(service.diagnostics().reception.sources.claude.missingReports, 0);
+  assert.equal(service.detail(worktreeId).row.progress?.task?.verification?.status, "not_run");
+  await checkWidths(page);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await detail.locator(".state.awaiting_answer").waitFor();
+  await checkWidths(page);
+  await page.keyboard.press("Escape");
+  await page.getByRole("searchbox").fill("回答待ち");
+  assert.equal(await page.locator(".row").count(), 1);
+  await checkWidths(page);
+  await send("UserPromptSubmit");
+  await row.waitFor({ state: "detached" });
+  await page.getByRole("searchbox").clear();
+  await row.getByText("処理中", { exact: true }).waitFor();
+  assert.equal(await counts.nth(1).innerText(), "0");
+  assert.equal(await counts.nth(2).innerText(), "1");
+  await send("Stop", "配色案をまとめました。");
+  await row.getByText("応答終了", { exact: true }).waitFor();
+  assert.match(await row.innerText(), /設計中/);
+});
+
 test("U2 メインの稼働の差分だけを取得し、承認・停止・切断中の再開後も絞り込みと選択を保つ", async t => {
   const { data, main, db, configs, run } = gitLab(t);
   const config = settings();

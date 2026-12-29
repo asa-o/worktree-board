@@ -18,12 +18,12 @@ export const results: Record<NonNullable<BoardReport["verification"]>["status"],
   unreported: "未報告", not_run: "未実施", running: "実行中", passed: "成功", failed: "失敗", partial: "一部のみ",
 };
 export const states: Record<Activity, string> = {
-  idle: "待機", running: "処理中", permission: "承認要求", stopped: "応答終了", interrupted: "中断",
+  idle: "待機", running: "処理中", permission: "承認要求", awaiting_answer: "回答待ち", stopped: "応答終了", interrupted: "中断",
   failed: "応答エラー", ended: "セッション終了", moved: "移動済み", stale: "更新途絶",
 };
 export const notifications: Record<ActivityEvent["kind"], string> = {
   "session.started": "セッション開始", "session.ended": "セッション終了", "turn.started": "処理開始",
-  "turn.stopped": "応答終了", "turn.interrupted": "中断", "turn.failed": "応答エラー", "tool.used": "ツール実行",
+  "turn.stopped": "応答終了", "turn.question": "質問で終了（推定）", "turn.interrupted": "中断", "turn.failed": "応答エラー", "tool.used": "ツール実行",
   "tool.failed": "ツールエラー", "permission.requested": "承認要求", "child.started": "子の開始", "child.stopped": "子の終了",
 };
 export interface Filters {
@@ -101,7 +101,7 @@ export function live(s: Session) {
 
 export function primary(sessions: Session[]) {
   return sessions.find(s => s.state === "permission") ?? sessions.find(s => !s.parent && live(s)) ??
-    sessions.find(live) ?? sessions.find(s => !s.parent) ?? sessions[0];
+    sessions.find(live) ?? sessions.find(s => s.state === "awaiting_answer") ?? sessions.find(s => !s.parent) ?? sessions[0];
 }
 
 export function attention(row: Snapshot, sessions: Session[] = []) {
@@ -144,6 +144,7 @@ export function concern({ snapshot: s, archived, sessions, progress, stalledSinc
   if (task?.verification?.status === "failed") return [1, "検証失敗"];
   if (progress?.pending) return [2, "関連付け待ち"];
   if (active.some(a => a.state === "permission")) return [2, "元の製品で承認を確認"];
+  if (active.some(a => a.state === "awaiting_answer")) return [2, "Claude の質問を確認"];
   if (task?.stage === "awaiting_merge") return [2, included(s) ? "取り込みを確認・完了報告待ち" : "取り込み待ち"];
   if (task?.stage === "awaiting_review" || task?.stage === "on_hold") return [2, task.next ?? stages[task.stage]];
   if (task?.stage === "done" && s.integration.state === "outside") return [2, "完了報告後も履歴外"];

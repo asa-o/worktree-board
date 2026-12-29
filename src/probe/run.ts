@@ -80,7 +80,8 @@ async function run(product: Source, scenario: Scenario) {
         "試験報告": mcp === report && result === report && (!mcp || readFileSync(receipt, "utf8") === "1"),
       };
       if (received) {
-        checks["稼働受信"] = active ? ["session.started", "turn.started", "turn.stopped"].every(k => received.includes(k))
+        const stop = scenario === "question" ? "turn.question" : "turn.stopped";
+        checks["稼働受信"] = active ? ["session.started", "turn.started", stop].every(k => received.includes(k))
           : !received.length;
         if (scenario === "normal") checks["稼働ツール"] = received.includes("tool.used");
         if (scenario === "denied" && product === "codex") checks["承認要求"] = received.includes("permission.requested");
@@ -106,7 +107,7 @@ async function run(product: Source, scenario: Scenario) {
       const status = missing.length ? "要確認" : {
         normal: "報告の往復を確認", denied: "報告を拒否、応答は継続", untrusted: "信頼待ち",
         unsupported: "MCP 未登録", stopped: "受信先停止、応答は継続",
-        interrupt: "中断後に再開", move: "別ツリーでコマンド実行",
+        interrupt: "中断後に再開", move: "別ツリーでコマンド実行", question: "質問で終了した通知を確認",
       }[scenario];
       console.log(JSON.stringify({ product, scenario, ...client, status, missing, ...api.seen, peer, mcp, edit, received, events }));
       if (missing.length) process.exitCode = 1;
@@ -124,10 +125,11 @@ const product = source.safeParse(args[0]);
 const selected = args[1] ?? "normal";
 const cases = scenarios.filter(name =>
   (selected === name || selected === "all") &&
+  (name !== "question" || (activity && product.data === "claude")) &&
   !(name === "untrusted" && product.data === "claude") &&
   !(name === "move" && product.data === "codex"));
 if (!product.success || !cases.length || args.length > 2) {
-  console.error("使い方  npm run probe -- <claude|codex> [normal|denied|untrusted|unsupported|stopped|interrupt|move|all]");
+  console.error("使い方  npm run probe -- <claude|codex> [normal|denied|untrusted|unsupported|stopped|interrupt|move|all] または npm run probe:activity -- claude question");
   process.exitCode = 1;
 } else {
   for (const scenario of cases) {

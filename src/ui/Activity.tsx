@@ -84,6 +84,8 @@ export function Sessions({ row }: { row: BoardRow }) {
       <p className="warning">複数セッションが稼働中です。編集するファイルの重複に注意してください。</p>}
     {!row.archived && sessions.some(s => s.state === "permission") &&
       <p className="warning">承認の判断は要求元の製品で行ってください。</p>}
+    {!row.archived && sessions.some(s => s.state === "awaiting_answer") &&
+      <p className="warning">Claude の返答の末尾から回答待ちと推定しました。質問は Claude で確認してください。</p>}
     {sessions.some(s => s.state === "stale") && <p>10分以上通知がありません。長い処理が続いている可能性があります。</p>}
     {!row.progress?.task && <p className="muted">作業段階・次の作業・検証結果は未報告です。</p>}
   </section>;

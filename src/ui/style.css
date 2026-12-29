@@ -234,8 +234,8 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .activity { color: var(--muted); }
 .state { color: var(--ink); font-weight: 600; font-size: 12px; }
 .state.running { color: #155ab6; }
-.state.permission, .state.failed, .state.stale { color: var(--warning); }
-.state.running::before, .state.permission::before {
+.state.permission, .state.awaiting_answer, .state.failed, .state.stale { color: var(--warning); }
+.state.running::before, .state.permission::before, .state.awaiting_answer::before {
   content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
   margin-right: 5px; background: currentColor; vertical-align: 2px;
 }

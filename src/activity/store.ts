@@ -5,7 +5,7 @@ import type { Activity, ActivityRecord, BoardRow, Session } from "../board/model
 export const silence = 600_000;
 const states = {
   "session.started": "idle", "session.ended": "ended", "turn.started": "running",
-  "turn.stopped": "stopped", "turn.interrupted": "interrupted", "turn.failed": "failed",
+  "turn.stopped": "stopped", "turn.question": "awaiting_answer", "turn.interrupted": "interrupted", "turn.failed": "failed",
   "tool.used": "running", "tool.failed": "running", "permission.requested": "permission",
   "child.started": "running", "child.stopped": "ended",
 } as const;
@@ -31,7 +31,7 @@ function hold(event: ActivityEvent, prior: Binding | undefined): ActivityRecord[
   if (prior.ended_at) return "closed";
   if (prior.worktree_id !== event.worktreeId) return "place";
   if (event.turnRef && prior.turn_ref && prior.turn_ref !== event.turnRef) return "turn";
-  if (["stopped", "interrupted", "failed"].includes(prior.state) && event.kind !== "session.ended" &&
+  if (["stopped", "awaiting_answer", "interrupted", "failed"].includes(prior.state) && event.kind !== "session.ended" &&
       event.kind !== "child.stopped") return "closed";
   return null;
 }
@@ -95,7 +95,7 @@ export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) 
         SELECT seq FROM events WHERE worktree_id=b.worktree_id AND held IS NULL AND parent_key IS NULL
           AND kind LIKE 'turn.%' ORDER BY observed_at DESC, seq DESC LIMIT 1)
         AND e.source=b.source AND e.session_key=b.session_key AND e.turn_ref=b.turn_ref
-        AND e.kind='turn.stopped'
+        AND e.kind IN ('turn.stopped','turn.question')
         AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.source=e.source AND r.session_key=e.session_key
           AND r.turn_ref=e.turn_ref)
     ) AS missing_report FROM bindings b WHERE id IN

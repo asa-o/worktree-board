@@ -41,7 +41,7 @@ npm run hooks -- codex --settings "$HOME\.codex\hooks.json"
 | Claude Code | 基本4種、`SessionEnd`、`PostToolUseFailure` | 承認要求、中断、子の開始と終了 |
 | Codex | 基本4種、`SessionEnd`、`PermissionRequest`、`Interrupt` | 子の開始と終了 |
 
-基本4種は `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。Codex の非ゼロ終了でも `PostToolUse` が届いた。成功・失敗の推定には使わない。Claude Code の応答エラー `StopFailure` は変換処理だけを用意し、実受信未確認のため差分には入れない。
+基本4種は `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。現在の版では Claude Code の `Stop` から[回答待ち](automation.md#claude-の回答待ち)も判別する。Codex の非ゼロ終了でも `PostToolUse` が届いた。成功・失敗の推定には使わない。Claude Code の応答エラー `StopFailure` は変換処理だけを用意し、実受信未確認のため差分には入れない。
 
 ## 保存先と障害時の動作
 

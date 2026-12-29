@@ -33,7 +33,7 @@ export function lastActivity(row: BoardRow) {
     .filter((at): at is string => !!at).sort().at(-1) ?? row.snapshot.committedAt;
 }
 
-export type Activity = "idle" | "running" | "permission" | "stopped" | "interrupted" |
+export type Activity = "idle" | "running" | "permission" | "awaiting_answer" | "stopped" | "interrupted" |
   "failed" | "ended" | "moved" | "stale";
 
 export interface Session {

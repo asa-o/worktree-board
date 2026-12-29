@@ -135,7 +135,7 @@ function ListInfo({ filters, view, filter }: { filters: Filters; view: View; fil
       <p>要確認の理由から、各行に当てはまる最も高い順位を自動で付けます。</p>
       <ol>
         <li>競合・複数セッションの同時稼働・検証失敗</li>
-        <li>承認やレビューなどの判断待ち・取り込み待ち</li>
+        <li>回答待ち・承認要求・レビューなどの判断待ち・取り込み待ち</li>
         <li>Git の状態や報告との食い違い</li>
         <li>報告なし・長期停滞・更新途絶</li>
       </ol>
@@ -181,7 +181,7 @@ function Row({ row, project, selected, choose }: {
       <span className="branch"><ProjectMark project={project} />
         <span>{project.name}{!s.bare && <><span className="slash"> / </span><code>{branchName(s)}</code></>}</span>
       </span>
-      {reason && <small className="warning"><b className={"priority rank" + priority}>優先{priority}</b>{reason}</small>}
+      {reason && <small className="warning"><b className={"priority rank" + priority}>優先{priority}</b><span>{reason}</span></small>}
     </span>
     {s.bare ? <span className="bare">作業ファイルなし</span> : <>
       <ActivityCell row={row} />
