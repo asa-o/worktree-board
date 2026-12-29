@@ -1,6 +1,6 @@
 import { isFollowUp, type Board, type BoardRow } from "../board/model.ts";
 import { row, textFields, type Field, type Row } from "../cloud-contract/sync.ts";
-import { attention, comparisonState, isMain, live } from "../ui/view.ts";
+import { attention, comparisonState, isMain, live } from "../board-view/local.ts";
 
 function reason(item: BoardRow): Row["attention"] {
   const { progress: p, sessions, snapshot: s } = item;
