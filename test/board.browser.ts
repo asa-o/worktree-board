@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
@@ -45,7 +45,7 @@ async function browser(t: TestContext, service: BoardService, zoom = 1) {
 
 async function checkWidths(page: Page) {
   const failures = await page.evaluate(() => [...document.querySelectorAll(
-    "html, body, nav, main, .metrics, .row, .inspector, .feature, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history, .commit-line, .commit-parent"
+    "html, body, nav, main, .metrics, .row, .inspector, .feature, .caption, .scope, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history, .commit-line, .commit-parent"
   )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName));
   assert.deepEqual(failures, []);
 }
@@ -277,14 +277,150 @@ test("未登録の3項目と編集内容を保存データの往復で失わず�
   assert.equal(service.list(false).projects[0]?.name, "週末の日記");
 });
 
-test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード開閉、終了履歴を確認する", async t => {
+test("U1 メインの目印と先端、種類別の集計、旧設定からの移行と表示条件の復元", async t => {
+  const service = samples(t, true);
+  const page = await browser(t, service);
+  const rows = page.locator(".row");
+  const main = rows.filter({ hasText: "旅程表に移動時間" });
+  const scope = page.getByRole("group", { name: "作業場所の種類" });
+  const detail = page.locator(".inspector");
+  await detail.getByText("判定根拠").waitFor();
+  assert.equal(await rows.locator(".main-badge").count(), 4);
+  assert.equal(await main.locator(".main-badge").innerText(), "メイン");
+  assert.match(await main.innerText(), /基準ブランチ/);
+  assert.match(await main.innerText(), /変更あり 2件/);
+  assert.doesNotMatch(await main.innerText(), /比較先と同じ|取り込み後|→/);
+  assert.notEqual(await main.evaluate(el => getComputedStyle(el).backgroundColor),
+    await rows.filter({ hasText: "録音タイマー" }).evaluate(el => getComputedStyle(el).backgroundColor));
+  await main.click();
+  await detail.getByText("ブランチの先端").waitFor();
+  await detail.getByText("メイン", { exact: true }).waitFor();
+  assert.match(await detail.innerText(), /手元の追跡参照と先端が一致/);
+  assert.doesNotMatch(await detail.innerText(), /判定根拠|履歴の初出|比較先と同じ|→ main/);
+  await checkWidths(page);
+  await capture(page, "main-wide");
+  await scope.getByText("追加のみ").click();
+  await detail.getByText(/追加のみ.*表示条件から外れています/).waitFor();
+  assert.equal(await rows.count(), 100);
+  await scope.getByText("メインのみ").click();
+  assert.equal(await rows.count(), 4);
+  assert.equal(await main.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(await page.locator(".metrics b").allTextContents(), ["4", "1", "1", "0", "0"]);
+  await page.reload();
+  await scope.getByText("メインのみ").waitFor();
+  assert.equal(await scope.getByText("メインのみ").getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.count(), 4);
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await checkWidths(page);
+    if (width === 390) await capture(page, "main-narrow");
+    await main.focus();
+    await page.keyboard.press("Enter");
+    await detail.getByText("ブランチの先端").waitFor();
+    await checkWidths(page);
+    if (width === 390) await capture(page, "main-drawer");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".row:focus");
+  }
+  const shelf = service.list(false).projects.find(p => p.name === "本棚")!;
+  await page.evaluate(project => {
+    const { scope, ...old } = JSON.parse(localStorage.getItem("board.filters")!);
+    localStorage.setItem("board.filters", JSON.stringify({ ...old, main: false, query: "develop", project }));
+  }, shelf.id);
+  await page.reload();
+  await scope.getByText("すべて").waitFor();
+  assert.equal(await scope.getByText("すべて").getAttribute("aria-pressed"), "true");
+  assert.equal(await page.getByRole("searchbox").inputValue(), "develop");
+  assert.equal(await page.getByLabel("プロジェクト", { exact: true }).inputValue(), shelf.id);
+  assert.equal(await rows.count(), 26);
+  await rows.filter({ hasText: "メイン" }).click();
+  await detail.getByText(/手元の追跡参照と先端が異なります/).waitFor();
+});
+
+test("メインしかないプロジェクトでも初回から選択でき、ブランチ変更と監視停止を追える", async t => {
+  const { main, linked, db, configs, run, git, commit } = gitLab(t);
+  git(main, "worktree", "remove", linked);
+  const config = settings();
+  config.save(configs({}));
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  const page = await browser(t, service);
+  const row = page.locator(".row");
+  const detail = page.locator(".inspector");
+  await detail.getByText("ブランチの先端").waitFor();
+  assert.equal(await row.count(), 1);
+  assert.equal(await page.locator(".metrics b").last().innerText(), "0");
+  await page.getByRole("button", { name: "追加のみ" }).click();
+  await page.getByRole("button", { name: "絞り込みを解除" }).click();
+  const id = await row.getAttribute("id");
+  git(main, "switch", "-qc", "feature/print");
+  commit(main, "旅程.txt", "旅程を印刷");
+  await service.rescan({});
+  await row.getByText("履歴外 1件").waitFor();
+  assert.equal(await row.locator(".main-badge").innerText(), "メイン");
+  assert.equal(await row.getAttribute("id"), id);
+  await detail.getByText("先端が未包含").waitFor();
+  await service.configure(service.list(false).projects[0]!.id, { monitoring: false });
+  await page.getByText("プロジェクトを登録しましょう").waitFor();
+  await page.locator(".switch").getByText("作業履歴").click();
+  await row.getByText("監視停止").waitFor();
+  assert.equal(await row.locator(".main-badge").count(), 1);
+});
+
+test("初回走査中、初回コミット前、取得失敗と bare の管理元を区別する", async t => {
+  const { main, root, db, configs, run, git, commit } = gitLab(t);
+  const empty = join(root, "新規");
+  const bare = join(root, "管理.git");
+  git(main, "init", "-q", "--initial-branch=develop", empty);
+  git(main, "init", "-q", "--bare", bare);
+  const config = settings();
+  config.save(configs({ path: empty, target: "develop" }, { path: bare }));
+  const resume = Promise.withResolvers<void>();
+  const service = boardService(db, config, async (cwd, args, allowOne) => {
+    if (args.includes("--is-shallow-repository")) await resume.promise;
+    return run(cwd, args, allowOne);
+  });
+  const page = await browser(t, service);
+  const scan = service.rescan({});
+  const row = page.locator(".main-tree");
+  try {
+    await row.getByText("詳細を取得中…").waitFor();
+    assert.equal(await row.locator(".main-badge").count(), 1);
+    assert.equal(await page.locator("button.row").count(), 0);
+  } finally {
+    resume.resolve();
+    await scan;
+  }
+  await row.getByText("判定保留").waitFor();
+  assert.match(await row.innerText(), /初回コミット前/);
+  assert.doesNotMatch(await row.innerText(), /基準ブランチ|→/);
+  const manager = page.locator(".row").filter({ hasText: "bare 管理元" });
+  assert.equal(await manager.locator(".main-badge").count(), 0);
+  assert.doesNotMatch(await manager.innerText(), /取得不可|段階未報告|判定保留/);
+  await manager.click();
+  await page.locator(".inspector").getByText(/作業ファイルを持たない/).waitFor();
+  await page.getByRole("button", { name: "メインのみ" }).click();
+  assert.equal(await page.locator(".row").count(), 1);
+  const head = commit(empty, "予定.txt");
+  await service.rescan({});
+  await row.getByText(head.slice(0, 12)).waitFor();
+  await row.getByText("基準ブランチ").waitFor();
+  renameSync(empty, join(root, "退避"));
+  await service.rescan({});
+  await row.getByText("先端未確認").waitFor();
+  assert.doesNotMatch(await row.innerText(), /基準ブランチ|変更なし/);
+  assert.equal(await page.locator(".metrics b").last().innerText(), "0");
+});
+
+test("U1 104件・狭幅・広幅で検索、マウス選択、キーボード開閉、終了履歴を確認する", async t => {
   const page = await browser(t, samples(t, true));
   const search = page.getByRole("searchbox");
   const rows = page.locator(".row");
   const close = page.getByRole("button", { name: "詳細を閉じる" });
   const detail = page.locator(".inspector");
   await detail.getByText("判定根拠").waitFor();
-  assert.equal(await rows.count(), 100);
+  assert.equal(await rows.count(), 104);
   await detail.getByText("端末を再起動した後の表示順", { exact: true }).first().waitFor();
   assert.equal(await page.locator(".metrics b").nth(3).innerText(), "2");
   await checkWidths(page);
@@ -302,7 +438,7 @@ test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード�
   await close.click();
   await search.clear();
   await page.locator(".projects button").filter({ hasText: "音声メモ" }).click();
-  assert.equal(await rows.count(), 25);
+  assert.equal(await rows.count(), 26);
   await rows.first().focus();
   await page.keyboard.press("ArrowDown");
   assert.ok(await rows.nth(1).evaluate(el => el.matches(":focus")));
@@ -383,6 +519,14 @@ test("履歴画面は登録終了前の記録と、現在の比較先での再�
 
 test("U1 ブラウザの表示倍率200%で長い日本語と詳細を表示し、元の行へ戻る", async t => {
   const page = await browser(t, samples(t, true), 2);
+  await page.setViewportSize({ width: 390, height: 980 });
+  await page.getByRole("button", { name: "メインのみ" }).click();
+  await checkWidths(page);
+  await page.locator(".main-tree").first().click();
+  await page.locator(".inspector").getByText("ブランチの先端").waitFor();
+  await checkWidths(page);
+  await page.keyboard.press("Escape");
+  await page.getByRole("group", { name: "作業場所の種類" }).getByText("すべて").click();
   await page.getByRole("searchbox").fill(keyword);
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 980 });
@@ -399,8 +543,8 @@ test("U1 ブラウザの表示倍率200%で長い日本語と詳細を表示し�
   }
 });
 
-test("U2 稼働の差分だけを取得し、承認・停止・切断中の再開後も絞り込みと選択を保つ", async t => {
-  const { data, cwd, db, configs, run } = gitLab(t);
+test("U2 メインの稼働の差分だけを取得し、承認・停止・切断中の再開後も絞り込みと選択を保つ", async t => {
+  const { data, main, db, configs, run } = gitLab(t);
   const config = settings();
   config.save(configs({}));
   const root = join(data, "連携");
@@ -410,13 +554,13 @@ test("U2 稼働の差分だけを取得し、承認・停止・切断中の再�
   const search = page.getByRole("searchbox");
   const rows = page.locator(".row");
   const detail = page.locator(".inspector");
-  await detail.getByText("判定根拠").waitFor();
-  const id = await rows.first().getAttribute("id");
+  await detail.getByText("ブランチの先端").waitFor();
+  const id = await page.locator(".main-tree").getAttribute("id");
   const requests: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
   const send = async (name: string, turn = "t1") => {
     const event = await receive(root, "codex", {
-      hook_event_name: name, cwd, turn_id: turn, session_id: "demo", prompt: "token=secret-example",
+      hook_event_name: name, cwd: main, turn_id: turn, session_id: "demo", prompt: "token=secret-example",
     });
     assert.ok(event);
     service.tick();
@@ -462,8 +606,8 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   await page.getByLabel(/既定の比較先/).fill("main");
   await page.getByRole("button", { name: "登録して走査" }).click();
   await page.locator("button.row").first().waitFor();
-  assert.equal(await rows.count(), 1);
-  await rows.first().click();
+  assert.equal(await rows.count(), 2);
+  await rows.filter({ hasText: "probe" }).click();
   await detail.getByText("同じ先端", { exact: true }).waitFor();
   git(main, "branch", "develop");
   await detail.getByText("比較先を変更").click();
@@ -504,8 +648,11 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   await page.getByText("プロジェクトを登録しましょう").waitFor();
   await page.locator(".switch").getByText("作業履歴").click();
   await rows.first().waitFor();
+  assert.equal(await search.inputValue(), "probe");
   assert.equal(await rows.count(), 1);
-  await rows.first().click();
+  await search.clear();
+  assert.equal(await rows.count(), 2);
+  await rows.filter({ hasText: "probe" }).click();
   await detail.getByText("試験 駅を検索").waitFor();
   await close.click();
   await page.getByRole("button", { name: "プロジェクト設定" }).click();
@@ -513,7 +660,7 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   await page.getByLabel("削除対象").selectOption({ label: "手帳・改" });
   await page.getByText(/作業場所 2件/).waitFor();
   await page.getByRole("button", { name: "キャンセル" }).click();
-  assert.equal(await rows.count(), 1);
+  assert.equal(await rows.count(), 2);
   await page.getByLabel("削除対象").selectOption({ label: "手帳・改" });
   await page.getByRole("button", { name: "この記録を削除する" }).click();
   await page.getByText("保存データを削除しました。").waitFor();
@@ -571,6 +718,7 @@ test("A4〜A6・U2 報告の差分・競合の採用、切断中の変更、訂�
     service.tick();
     await service.idle();
   };
+  await page.locator("#" + id).click();
   await detail.getByText("判定根拠").waitFor();
   await search.fill("候補の順序");
   const base = { head, worktreeId: id, title: "本棚の検索補助", next: "候補の順序を確認",

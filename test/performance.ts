@@ -104,13 +104,15 @@ async function measure(browser: Browser, lab: Lab, config: string, file: string,
     service.watch();
     const scan = service.rescan({}).then(elapsed);
     await page.goto(server.origin + "/#" + server.token);
-    await page.waitForFunction(() => document.querySelectorAll(".row").length === 100, null, { timeout: 120000 });
+    await page.waitForFunction(() => document.querySelectorAll(".row").length === 104, null, { timeout: 120000 });
     const list = elapsed();
-    await page.locator(".inspector").getByText("判定根拠").waitFor({ timeout: 120000 });
+    await page.locator(".inspector").getByText(/^(判定根拠|ブランチの先端)$/).waitFor({ timeout: 120000 });
     await page.locator(".inspector").getByText("追跡中", { exact: true }).waitFor();
     const detail = elapsed();
     const refresh = await scan;
     const board = service.list(false);
+    assert.equal(await page.locator(".row .main-badge").count(), 4);
+    assert.equal(await page.locator(".metrics b").last().innerText(), "68");
     assert.ok(!board.partial && board.rows.length === 104 && board.rows.every(r => r.snapshot.changes));
     assert.equal(board.rows.filter(r => r.snapshot.integration.state === "outside").length, 32);
     assert.equal(board.rows.filter(r => r.snapshot.integration.state === "included").length, 20);
@@ -127,7 +129,7 @@ async function measure(browser: Browser, lab: Lab, config: string, file: string,
         await service.idle();
         const diagnostics = service.diagnostics();
         assert.ok(!diagnostics.failed && !diagnostics.partial && !diagnostics.reception.failure);
-        assert.equal(await page.locator(".row").count(), 100);
+        assert.equal(await page.locator(".row").count(), 104);
         assert.equal(await page.locator(".notice.warning").count(), 0);
         assert.equal(db.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
         const full = db.prepare("SELECT count(*) n FROM (SELECT scan_id FROM observations GROUP BY scan_id HAVING count(*)=104)").get()!.n;

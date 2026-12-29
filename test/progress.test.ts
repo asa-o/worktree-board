@@ -12,7 +12,7 @@ import { settings } from "../src/board/settings.ts";
 import type { BoardReport, Source, WorktreeId } from "../src/contracts.ts";
 import { openBoard } from "../src/git/database.ts";
 import { invoke } from "../src/progress/channel.ts";
-import { initial, select } from "../src/ui/view.ts";
+import { concern, initial, select } from "../src/ui/view.ts";
 import { gitLab } from "./git-lab.ts";
 
 async function prepare(t: TestContext) {
@@ -116,6 +116,18 @@ for (const first of ["claude", "codex"] as const) {
     assert.equal(service.detail(mainId).row.progress?.task?.revision, task.revision);
   });
 }
+
+test("メインでの取り込み待ち報告を、自分自身との先端一致で完了報告待ちに変えない", async t => {
+  const { main, mainId, service, start, send, create } = await prepare(t);
+  const turn = await start("codex", "1", main);
+  await send("codex", { ...create, worktreeId: mainId, turnRef: turn.turnRef, stage: "awaiting_merge" });
+  await turn.stop();
+  const view = select(service.list(false), { ...initial, scope: "メインのみ", source: "codex", category: "取り込み待ち" });
+  assert.deepEqual(view.counts, [1, 1, 0, 1, 0]);
+  assert.equal(view.rows[0]?.id, mainId);
+  assert.equal(concern(view.rows[0]!)[1], "取り込み待ち");
+  assert.equal(view.rows[0]?.progress?.task?.verification?.status, "partial");
+});
 
 test("A5 未報告、別の編集先、検証の省略、報告後の変更と古い先端を混同しない", async t => {
   const { service, start, context, send, id, mainId, create, main, linked, commit, file, data, head } = await prepare(t);

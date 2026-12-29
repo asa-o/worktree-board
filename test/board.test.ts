@@ -7,17 +7,25 @@ import { serve } from "../src/board/server.ts";
 import { boardService } from "../src/board/service.ts";
 import { settings } from "../src/board/settings.ts";
 import { sequence } from "../src/git/database.ts";
-import { initial, select } from "../src/ui/view.ts";
+import { attention, comparisonLabel, included, initial, isMain, select } from "../src/ui/view.ts";
 import { keyword, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 
-test("U1 100件から件名、枝、パス、IDを検索し、プロジェクトと独立した分類件数を照合できる", t => {
+test("U1 メイン4件と追加100件から件名、枝、パス、IDを検索し、分類件数を照合できる", t => {
   const service = samples(t);
   const current = service.list(false);
   const all = select(current, initial);
-  assert.equal(all.rows.length, 100);
-  assert.equal(new Set(all.rows.map(row => row.id)).size, 100);
-  assert.equal(select(current, { ...initial, main: true }).rows.length, 104);
+  assert.equal(all.rows.length, 104);
+  assert.equal(new Set(all.rows.map(row => row.id)).size, 104);
+  assert.equal(select(current, { ...initial, scope: "追加のみ" }).rows.length, 100);
+  const mains = select(current, { ...initial, scope: "メインのみ" });
+  assert.deepEqual(mains.counts, [4, 0, 0, 0, 0]);
+  assert.equal(mains.all, 4);
+  assert.deepEqual([...mains.projectCounts.values()], [1, 1, 1, 1]);
+  assert.deepEqual(select(current, { ...initial, query: "メイン 基準ブランチ" }).rows, mains.rows);
+  assert.equal(select(current, { ...initial, query: "比較先と同じ" }).rows.length, 20);
+  assert.equal(select(current, { ...initial, scope: "メインのみ", target: "develop" }).rows.length, 1);
+  assert.equal(select(current, { ...initial, scope: "メインのみ", change: "変更あり" }).rows.length, 1);
   assert.equal(all.counts[4], 40);
   assert.equal(all.counts[2], 0);
   const match = select(current, { ...initial, query: keyword });
@@ -32,7 +40,7 @@ test("U1 100件から件名、枝、パス、IDを検索し、プロジェクト
     assert.equal(select(current, { ...initial, query }).rows[0]!.id, row.id);
   }
   const filtered = select(current, { ...initial, project: row.projectId, target: "main" });
-  assert.equal(filtered.rows.length, 25);
+  assert.equal(filtered.rows.length, 26);
   for (const category of ["すべて", "要確認", "履歴内"] as const) {
     const view = select(current, { ...initial, project: row.projectId, change: "変更あり", category });
     assert.equal(view.rows.length, view.counts[category === "すべて" ? 0 : category === "要確認" ? 1 : 4]);
@@ -42,6 +50,38 @@ test("U1 100件から件名、枝、パス、IDを検索し、プロジェクト
   assert.equal(past.rows[0]!.snapshot.integration.state, "included");
   assert.equal(past.rows[0]!.archived, "ended");
   assert.equal(service.detail(past.rows[0]!.id).events.length, 3);
+});
+
+test("メインの場所、比較先のブランチ、同じ先端の別ブランチを区別する", async t => {
+  const { main, linked, db, configs, run, git } = gitLab(t);
+  const config = settings();
+  config.save(configs({ path: linked }));
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  const place = () => select(service.list(false), { ...initial, scope: "メインのみ" }).rows[0]!;
+  const first = place();
+  assert.equal(first.snapshot.path, main);
+  assert.equal(comparisonLabel(first.snapshot), "基準ブランチ");
+  assert.equal(included(first.snapshot), false);
+  git(main, "switch", "-qc", "feature/test");
+  git(linked, "switch", "-q", "main");
+  await service.rescan({});
+  const switched = place();
+  assert.equal(switched.id, first.id);
+  assert.equal(switched.snapshot.branch, "feature/test");
+  assert.equal(comparisonLabel(switched.snapshot), "比較先と同じ");
+  const target = service.list(false).rows.find(r => r.snapshot.path === linked)!.snapshot;
+  assert.equal(isMain(target), false);
+  assert.equal(comparisonLabel(target), "基準ブランチ");
+  assert.deepEqual(select(service.list(false), { ...initial, category: "履歴内" }).rows, [switched]);
+
+  git(main, "switch", "--detach", "-q");
+  await service.rescan({});
+  assert.equal(place().snapshot.detached, true);
+  assert.equal(included(place().snapshot), true);
+  await service.configure(first.projectId, { target: null });
+  assert.equal(comparisonLabel(place().snapshot), "判定保留");
+  assert.equal(attention(place().snapshot), "比較先未設定");
 });
 
 test("ループバックの API は認証・Host・Origin・JSON・登録IDを検査し、本体や入力をエラーに含めない", async t => {

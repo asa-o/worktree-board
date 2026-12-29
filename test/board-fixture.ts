@@ -18,14 +18,16 @@ const subjects = [
 ];
 export const keyword = "文字起こしの検索候補";
 const hash = (index: number) => (1234567 + index * 456789).toString(16).repeat(8).slice(0, 40);
-const base = hash(412);
+const mainSubjects = ["旅程表に移動時間を表示する", "録音形式の設定を保存する", "月表示の行間を調整する", "本の登録画面を統合する"];
 const instant = "2026-12-29T05:38:00.000Z";
 
 // 入力は架空の観測のみ。Git や実際の設定を参照しない。
 function entry(i: number, path: string): Inspection {
   const main = i < 0;
   const special = i === 97;
-  const target = (i + 4) % 4 === 3 ? "develop" : "main";
+  const project = (i + 4) % 4;
+  const target = project === 3 ? "develop" : "main";
+  const base = hash(412 + project);
   const detached = i === 18;
   const titles = ["visit-label", "recorder-timer", "keyboard", "reading-order", "print-layout", "playback-speed",
     "holidays", "cover-cache", "waypoints", "recording-path", "repeat-until", "author-search"];
@@ -36,13 +38,16 @@ function entry(i: number, path: string): Inspection {
     inside ? { state: "included", reason: "ancestor", firstIncluded: hash(201 + i), ahead: 0, behind: 3 } :
     { state: "outside", reason: "different", ahead: 2, behind: 1 };
   const folder = main ? path : path + "-feature-" + i;
-  const modified = [0, 3, 5, 11, 12, 17, 23, 30, 32, 43, 76].includes(i) || special;
+  const modified = [-4, 0, 3, 5, 11, 12, 17, 23, 30, 32, 43, 76].includes(i) || special;
   return {
     main, path: folder, identity: folder, adminDir: folder + "/.git", bare: false, prunable: false, locked: i === 4,
     branch: detached ? null : main ? target : "feature/" + titles[i % titles.length] + "-" + i,
-    head, subject: special ? keyword + "を日本語で絞り込めるようにする" + "長い機能名の表示確認".repeat(15) :
-      i === 100 ? "検索画面の配色を見直す" : subjects[i % subjects.length] ?? "初回の登録",
-    detached, reachable: detached ? false : null, target, targetHead: base, originHead: null, integration, issues: [],
+    head, subject: main ? mainSubjects[project]! :
+      special ? keyword + "を日本語で絞り込めるようにする" + "長い機能名の表示確認".repeat(15) :
+      i === 100 ? "検索画面の配色を見直す" : subjects[i % subjects.length]!,
+    ...(main && { committedAt: "2026-12-28T01:42:00.000Z" }),
+    detached, reachable: detached ? false : null, target, targetHead: base,
+    originHead: project === 0 ? base : project === 3 ? hash(380) : null, integration, issues: [],
     changes: { tracked: modified ? 2 : 0, staged: 0, unstaged: i === 3 ? 1 : modified ? 2 : 0, conflicts: i === 3 ? 1 : 0,
       renamed: 0, untracked: modified && i % 2 === 1 ? 1 : 0 },
   };
@@ -72,7 +77,8 @@ export function samples(t: TestContext, activity = false) {
   const at = Date.parse(instant);
   const events: ActivityEvent[] = [];
   function add(index: number, source: Source, kind: ActivityEvent["kind"], seconds: number) {
-    const row = db.prepare("SELECT id FROM worktrees WHERE path LIKE ?").get("%-feature-" + index)!;
+    const path = index < 0 ? repositories[index + 4]!.path : "%-feature-" + index;
+    const row = db.prepare("SELECT id FROM worktrees WHERE path LIKE ?").get(path)!;
     const key = (index * 7919 + (source === "claude" ? 86457 : 71145)).toString(16).padStart(8, "b");
     events.push({
       schemaVersion: 1, eventId: `evt_${events.length}`, worktreeId: row.id as WorktreeId,
@@ -83,6 +89,7 @@ export function samples(t: TestContext, activity = false) {
   add(3, "claude", "turn.started", 240);
   add(3, "claude", "tool.used", 24);
   add(3, "codex", "permission.requested", 12);
+  add(-4, "codex", "permission.requested", 42);
   add(1, "codex", "permission.requested", 87);
   add(0, "claude", "turn.started", 152);
   add(4, "codex", "turn.stopped", 172);

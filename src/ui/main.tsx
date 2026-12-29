@@ -8,12 +8,12 @@ import type { Board, BoardRow, Project } from "../board/model.ts";
 import { reasons } from "../git/labels.ts";
 import { useBoard } from "./api.ts";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
-import { Inspector, InspectorHead, ProjectMark, Result } from "./Detail.tsx";
+import { Inspector, InspectorHead, MainBadge, ProjectMark, Result } from "./Detail.tsx";
 import { GitHistory } from "./GitHistory.tsx";
 import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
-  branchName, categories, changed, changes, changeText, clock, concern, initial, latest, loadFilters, orders,
-  products, select, stages, stamp, title, type Filters,
+  branchName, categories, changed, changes, changeText, clock, concern, initial, isMain, isTargetBranch, latest,
+  loadFilters, orders, products, scopes, select, stages, stamp, title, type Filters,
 } from "./view.ts";
 import "./style.css";
 
@@ -124,8 +124,10 @@ function Row({ row, project, selected, choose }: {
   const task = row.progress?.task;
   const reason = concern(row)[1];
   const at = latest(row);
-  if (s.integration.reason === "inspecting") return <div className="grid row" aria-busy="true">
-    <span className="feature"><small>{project.name}{s.main && "（メイン）"}</small>
+  const main = isMain(s);
+  const rowClass = main ? "grid row main-tree" : "grid row";
+  if (s.integration.reason === "inspecting") return <div className={rowClass} aria-busy="true">
+    <span className="feature"><small className="caption">{main && <MainBadge />}{project.name}</small>
       <strong>{branchName(s)}</strong><code>{s.path}</code></span>
     <span className="activity">詳細を取得中…</span>
     <span className="comparison"><small>先端</small><code>{s.head?.slice(0, 12) ?? "なし"}</code></span>
@@ -138,28 +140,36 @@ function Row({ row, project, selected, choose }: {
     const next = event.key === "ArrowUp" ? current.previousElementSibling : current.nextElementSibling;
     if (next instanceof HTMLButtonElement) next.focus();
   }
-  return <button id={id} className="grid row" aria-pressed={selected} onClick={event => {
+  return <button id={id} className={rowClass} aria-pressed={selected} onClick={event => {
     choose(id);
     if (event.detail === 0 && wideScreen.matches) {
       requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".inspector-head button")?.focus());
     }
   }} onKeyDown={move}>
     <span className="feature">
-      {task ? <small className="mobile">機能名</small> : <small>先端の件名</small>}
+      <small className={task && !main ? "mobile" : "caption"}>
+        {main && <MainBadge />}{s.bare ? "管理用リポジトリ" : task ? "機能名" : "先端の件名"}
+      </small>
       <strong>{title(row)}</strong>
       <span className="branch"><ProjectMark project={project} />
-        <span>{project.name}{s.main && "（メイン）"}<span className="slash"> / </span><code>{branchName(s)}</code></span>
+        <span>{project.name}{!s.bare && <><span className="slash"> / </span><code>{branchName(s)}</code></>}</span>
       </span>
       {reason && <small className="warning"><TriangleAlert />{reason}</small>}
     </span>
-    <ActivityCell row={row} />
-    <span className="comparison">
-      <Result value={s} /><small>→ <code>{s.target ?? "未設定"}</code></small>
-    </span>
-    <span className="change">
-      <span className={changed(s) === 0 ? "" : "warning"}>{changeText(s)}</span>
-      <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
-    </span>
+    {s.bare ? <span className="bare">作業ファイルなし</span> : <>
+      <ActivityCell row={row} />
+      <span className="comparison">
+        <Result value={s} />
+        {isTargetBranch(s) ? <small>
+          {s.integration.state === "same" ? <>先端 <code>{s.head?.slice(0, 12)}</code></> :
+            s.integration.reason === "unborn" ? "先端なし" : "先端未確認"}
+        </small> : <small>→ <code>{s.target ?? "未設定"}</code></small>}
+      </span>
+      <span className="change">
+        <span className={changed(s) === 0 ? "" : "warning"}>{changeText(s)}</span>
+        <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
+      </span>
+    </>}
     <time dateTime={at} title={(row.endedAt ? "保管 " : at === task?.reportedAt ? "最終報告 " :
       row.sessions.length ? "最終活動 " : "Git 観測 ") + stamp(at)}>{clock(at)}</time>
   </button>;
@@ -171,13 +181,11 @@ function Empty({ board, filters, reset, register }: {
   if (board.scanning && !board.rows.length) return <div className="empty">Git を走査しています…</div>;
   if (!filters.history && !board.projects.some(p => p.monitoring)) return <div className="empty">
     <GitBranch /><h2>プロジェクトを登録しましょう</h2>
-    <p>ローカルの Git リポジトリを指定すると、追加のワークツリーを一覧で確認できます。</p>
+    <p>ローカルの Git リポジトリを指定すると、メインと追加のワークツリーを一覧で確認できます。</p>
     <button className="primary" onClick={register}><Plus />プロジェクトを登録</button>
   </div>;
   if (!board.rows.length && filters.history) return <div className="empty"><History /><h2>履歴はまだありません</h2>
     <p>完了・中止・保管した作業、登録が終了した場所や監視を停止したプロジェクトが表示されます。</p></div>;
-  if (!filters.main && board.rows.length && board.rows.every(r => r.snapshot.main)) return <div className="empty">
-    <GitBranch /><h2>追加の作業場所はありません</h2><p>「メインも表示」を選ぶと管理元も確認できます。</p></div>;
   return <div className="empty">
     <ListFilter /><h2>条件に一致する作業場所はありません</h2>
     {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
@@ -232,7 +240,7 @@ function App() {
   const current = board.projects.find(p => p.id === filters.project);
   const project = detail && view.projects.get(detail.row.projectId);
   const conditions = [
-    filters.history ? "作業履歴" : "ワークツリー", current?.name, !filters.main && "追加のみ", filters.query,
+    filters.history ? "作業履歴" : "ワークツリー", current?.name, filters.scope !== "すべて" && filters.scope, filters.query,
     filters.source && products[filters.source], filters.stage && stages[filters.stage],
     filters.category !== "すべて" && filters.category, filters.change !== changes[0] && filters.change, filters.target,
   ].filter(Boolean).join("・");
@@ -262,7 +270,7 @@ function App() {
               <Radio />連携診断{receptionIssue && "・要確認"}</button>
           </h1>
           <p>{current?.name ?? (filters.history ? "全プロジェクト" : "全" + projects.length + "プロジェクト")}<span className="slash"> / </span>
-            {filters.history ? "保存した記録" : filters.main ? "メインと追加の作業場所" : "追加の作業場所"}</p>
+            {filters.history ? "保存した記録" : filters.scope === "すべて" ? "メインと追加の作業場所" : filters.scope}</p>
         </div>
         <div className="actions">
           <small role="status" title={board.observedAt ? stamp(board.observedAt) : ""}><Clock3 />
@@ -278,17 +286,20 @@ function App() {
           <Controls filters={filters} view={view} filter={filter} />
           <div className="list-info">
             <span role="status">{view.rows.length}件を表示　/　全 {view.counts[0]}件</span>
-            <label><input type="checkbox" checked={filters.main} onChange={e => filter({ main: e.target.checked })} />メインも表示</label>
+            <div className="scope" role="group" aria-label="作業場所の種類">
+              {scopes.map(scope => <button key={scope} aria-pressed={scope === filters.scope}
+                onClick={() => filter({ scope })}>{scope}</button>)}
+            </div>
           </div>
           <div className="grid labels">
             <span>機能名 / ブランチ</span><span>担当 / 段階</span>
-            <span>取り込み</span><span>未コミット</span><span>{filters.history ? "記録" : "最終"}</span>
+            <span>取り込み / 先端</span><span>未コミット</span><span>{filters.history ? "記録" : "最終"}</span>
           </div>
           <div className="rows" aria-label="作業場所の一覧">
             {view.rows.map(row => <Row key={row.id} row={row} project={view.projects.get(row.projectId)!} selected={row.id === selected} choose={choose} />)}
           </div>
           {!view.rows.length && <Empty board={board} filters={filters} register={register}
-            reset={() => filter({ ...initial, history: filters.history, main: filters.main })} />}
+            reset={() => filter({ ...initial, history: filters.history })} />}
         </div>
         {selected && (wide || (!dialog && !diagnosis)) && (wide ?
           <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">{inspector}</aside> :

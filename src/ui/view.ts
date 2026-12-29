@@ -5,6 +5,7 @@ import { labels, reasons } from "../git/labels.ts";
 
 export const categories = ["すべて", "要確認", "稼働中", "取り込み待ち", "履歴内"] as const;
 export type Category = typeof categories[number];
+export const scopes = ["すべて", "メインのみ", "追加のみ"] as const;
 export const changes = ["すべての変更", "変更あり", "変更なし", "競合", "取得不可"] as const;
 export const orders = ["優先度順", "観測順", "件名順"] as const;
 export const products = { claude: "Claude Code", codex: "Codex", user: "利用者" };
@@ -27,7 +28,7 @@ export const notifications: Record<ActivityEvent["kind"], string> = {
 };
 export interface Filters {
   history: boolean;
-  main: boolean;
+  scope: typeof scopes[number];
   project: string;
   query: string;
   source: Reporter | "";
@@ -38,7 +39,7 @@ export interface Filters {
   order: typeof orders[number];
 }
 export const initial: Filters = {
-  history: false, main: false, project: "", query: "", source: "", stage: "", category: "すべて", change: changes[0], target: "", order: orders[0],
+  history: false, scope: scopes[0], project: "", query: "", source: "", stage: "", category: "すべて", change: changes[0], target: "", order: orders[0],
 };
 
 export function loadFilters(): Filters {
@@ -47,13 +48,37 @@ export function loadFilters(): Filters {
     if (input && categories.includes(input.category) && changes.includes(input.change) && orders.includes(input.order) &&
       ["project", "query", "target"].every(key => typeof input[key] === "string") &&
       ["", ...Object.keys(products)].includes(input.source ?? "") && ["", ...Object.keys(stages)].includes(input.stage ?? "") &&
-      typeof input.main === "boolean" && typeof input.history === "boolean") return { ...initial, ...input };
+      typeof input.history === "boolean") {
+      // 旧画面は未操作でも main: false を保存していた。ほかの絞り込みだけを引き継ぐ。
+      const { main, scope, ...rest } = input;
+      return { ...initial, ...rest, scope: scopes.includes(scope) ? scope : initial.scope };
+    }
   } catch { /* 保存を許可していないブラウザでも表示できる。 */ }
   return initial;
 }
 
+export function isMain(row: Snapshot) {
+  return row.main && !row.bare;
+}
+
+// 作業場所の種類と比較先は独立。別のブランチが同じコミットを指す場合は通常の比較を行う。
+export function isTargetBranch(row: Snapshot) {
+  return row.branch !== null && row.branch === row.target;
+}
+
+export function comparisonState(row: Snapshot) {
+  if (row.bare) return "bare";
+  return isTargetBranch(row) && row.integration.state === "same" ? "reference" : row.integration.state;
+}
+
+const comparisonLabels = { ...labels, reference: "基準ブランチ", bare: "bare 管理元" };
+
+export function comparisonLabel(row: Snapshot) {
+  return comparisonLabels[comparisonState(row)];
+}
+
 export function included(row: Snapshot) {
-  return ["included", "mapped", "same"].includes(row.integration.state);
+  return ["included", "mapped", "same"].includes(comparisonState(row));
 }
 
 export function changed(row: Snapshot) {
@@ -61,6 +86,7 @@ export function changed(row: Snapshot) {
 }
 
 export function changeText(row: Snapshot) {
+  if (row.bare) return "対象外";
   if (row.integration.reason === "inspecting") return "取得中";
   const count = changed(row);
   if (row.changes?.conflicts) return "競合 " + row.changes.conflicts + "件";
@@ -159,7 +185,7 @@ function contains(row: BoardRow, project: Project, terms: string[]) {
     task?.title, task?.next, task?.taskId, task?.head, task && products[task.source], stages[task?.stage ?? "unreported"],
     task?.verification?.checked, task?.verification?.remaining, concern(row)[1],
     s.targetHead, s.base?.target, s.base?.targetHead, s.originHead, s.integration.firstIncluded, s.integration.mapped,
-    labels[s.integration.state], attention(s, row.sessions),
+    isMain(s) ? "メイン" : "", comparisonLabel(s), attention(s, row.sessions),
     ...row.sessions.flatMap(a => [products[a.source], states[a.state]])].join(" "));
   return terms.every(term => text.includes(term));
 }
@@ -167,7 +193,8 @@ function contains(row: BoardRow, project: Project, terms: string[]) {
 export function select(board: Board, filters: Filters) {
   const projects = new Map(board.projects.map(p => [p.id, p]));
   const terms = normalize(filters.query).trim().split(/\s+/);
-  const inView = board.rows.filter(r => filters.main || !r.snapshot.main);
+  const inView = board.rows.filter(({ snapshot: s }) =>
+    filters.scope === "すべて" || (!s.bare && s.main === (filters.scope === "メインのみ")));
   const targets = new Set(inView.map(r => r.snapshot.target ?? "未設定"));
   const projectCounts = new Map<string, number>();
   const pool = inView.filter(row => {
@@ -186,7 +213,9 @@ export function select(board: Board, filters: Filters) {
     const first = filters.order === "優先度順" ? concern(a)[0] - concern(b)[0] :
       filters.order === "件名順" ? title(a).localeCompare(title(b), "ja") : 0;
     const time = (row: BoardRow) => filters.order === "観測順" ? row.snapshot.observedAt : latest(row);
-    return first || time(b).localeCompare(time(a)) || a.id.localeCompare(b.id);
+    return first || time(b).localeCompare(time(a)) ||
+      (filters.order === "優先度順" && Number(isMain(b.snapshot)) - Number(isMain(a.snapshot))) ||
+      a.id.localeCompare(b.id);
   });
   if (filters.target) targets.add(filters.target);
   return { projects, targets: [...targets].sort(), projectCounts, counts, rows,
