@@ -155,7 +155,7 @@ export function inbox(db: DatabaseSync, root?: string) {
     }
   }
   async function collectReports(files: string[], now: number,
-    verify: (id: WorktreeId, observed: string) => Promise<string | null>, updated: (id: string) => void) {
+    verify: (id: WorktreeId, observed: string, report: Envelope["report"]) => Promise<string | null>, updated: (id: string) => void) {
     if (!catalog) return;
     const batch: { file: string; message: Envelope }[] = [];
     for (const file of files) {
@@ -175,7 +175,7 @@ export function inbox(db: DatabaseSync, root?: string) {
       try {
         if (!receipt(db, source, report)) {
           const id = report.worktreeId;
-          const head = await verify(id, observedHead);
+          const head = await verify(id, observedHead, report);
           if (!catalog) return;
           const registered = catalog.repos.some(r => r.trees.some(t => t.id === id));
           const result = applyReport(db, source, report, at, registered && head ?

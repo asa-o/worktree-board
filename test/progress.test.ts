@@ -353,6 +353,36 @@ test("A5 別の登録リポジトリの作業IDと同名再作成した旧世代
   assert.equal(replacement.progress, undefined);
 });
 
+test("A6 作業先が不変でも完了時の比較先を読み直して履歴を固定する", async t => {
+  const { service, send, id, create, linked, main, git, commit } = await prepare(t);
+  const head = commit(linked, "統合.txt");
+  await service.rescan({});
+  assert.equal(service.detail(id).row.snapshot.integration.state, "outside");
+  git(main, "merge", "--ff-only", head);
+  await send("codex", { ...create, stage: "done", head });
+  const past = service.list(true).rows[0]!;
+  assert.equal(past.snapshot.integration.state, "same");
+  assert.equal(past.snapshot.targetHead, head);
+  commit(main, "その後.txt");
+  await service.rescan({});
+  assert.equal(service.detail(id).row.snapshot.integration.state, "included");
+  assert.equal(service.detail(past.id).row.snapshot.targetHead, head);
+});
+
+test("G1 main の優先走査で比較先が動いた別の場所も再判定して配信する", async t => {
+  const { service, start, id, main, linked, git, commit, advance, flush } = await prepare(t);
+  const head = commit(linked, "比較.txt");
+  await service.rescan({});
+  git(main, "merge", "--ff-only", head);
+  const ids: string[] = [];
+  service.changes.on("change", (changed?: string[]) => ids.push(...changed ?? []));
+  await (await start("claude", "merge", main)).stop();
+  advance(501);
+  await flush();
+  assert.equal(service.detail(id).row.snapshot.integration.state, "same");
+  assert.ok(ids.includes(id));
+});
+
 test("A6 定期走査より先に完了報告が届いても、報告時の先端と判定を保管する", async t => {
   const { service, send, id, create, linked, commit } = await prepare(t);
   const head = commit(linked, "先端.txt");

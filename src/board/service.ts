@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { boardReport, repositoryId, taskId, worktreeId, type RepositoryId, type WorktreeId } from "../contracts.ts";
+import { boardReport, repositoryId, taskId, worktreeId, type BoardReport, type RepositoryId, type WorktreeId } from "../contracts.ts";
 import { inbox } from "../activity/inbox.ts";
 import { catalogFor } from "../activity/files.ts";
 import { liveHead } from "../progress/channel.ts";
@@ -9,7 +9,7 @@ import { applyReport, associate, association, taskAt } from "../progress/store.t
 import { activityHistory, attachSessions, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
 import { readGraph } from "../git/graph.ts";
-import { canonical } from "../git/inspect.ts";
+import { canonical, snapshot, targetChanged } from "../git/inspect.ts";
 import { branch, InspectionError, issueOf, parseConfig, retention, type Repository } from "../git/model.ts";
 import { parseList, parseRefs } from "../git/parse.ts";
 import { read, reader, type Git } from "../git/read.ts";
@@ -106,12 +106,17 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       JSON.stringify(r) !== JSON.stringify(old.get(r.id))).map(r => r.id));
   }
 
-  async function verifyHead(place: WorktreeId, observed?: string) {
+  async function verifyHead(place: WorktreeId, observed?: string, closing?: Pick<BoardReport, "stage" | "taskId">) {
     const row = state.rows.find(r => r.id === place);
     if (!row || row.archived) return null;
-    // コミット直後の完了報告でも、古い走査の先端を保管しない。値は必ず Git から読み直す。
-    if (observed && row.snapshot.head !== observed && !editing) {
-      await schedule([registered(row.projectId)], new Set([row.snapshot.path]));
+    // 終了時は作業先の HEAD が同じでも、比較先と関連場所を含めて観測を確定する。
+    const freeze = closing?.stage === "done" || closing?.stage === "cancelled";
+    if (freeze || (observed && row.snapshot.head !== observed)) {
+      const paths = new Set([row.snapshot.path]);
+      if (freeze && closing.taskId) for (const related of state.rows) {
+        if (!related.archived && related.progress?.task?.taskId === closing.taskId) paths.add(related.snapshot.path);
+      }
+      await schedule([registered(row.projectId)], paths);
     }
     const latest = findRow(place);
     if (latest.archived || latest.snapshot.presence !== "registered") return null;
@@ -122,7 +127,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   async function correct(id: string, input: unknown) {
     const report = boardReport.parse(input);
     if (report.taskId !== taskId.parse(id) || report.turnRef || report.defer) throw new RequestError(400, "訂正の対象を確認してください。");
-    const head = await verifyHead(report.worktreeId);
+    const head = await verifyHead(report.worktreeId, report.head, report);
     if (!head) throw new RequestError(409, "現在の先端を確認できません。再取得してください。");
     const result = applyReport(db, "user", report, new Date(now()).toISOString(), head);
     if (result.status === "invalid") throw new RequestError(400, "作業と場所を確認してください。");
@@ -137,7 +142,11 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     const command = association.parse(input);
     const place = command.worktreeId;
     if (findRow(place).archived) throw new RequestError(409, "登録中の場所を指定してください。");
-    const head = command.action === "keep" || command.action === "archive" ? null : await verifyHead(place);
+    const candidate = "requestId" in command && command.action !== "keep"
+      ? detail(place).reports.find(r => r.requestId === command.requestId) : undefined;
+    const head = command.action === "keep" || command.action === "archive" ? null :
+      await verifyHead(place, candidate?.head, candidate && { stage: candidate.stage,
+        taskId: command.action === "attach" ? command.primary?.taskId : candidate.taskId ?? undefined });
     if (!associate(db, id === "new" ? null : taskId.parse(id), command, new Date(now()).toISOString(), head)) {
       throw new RequestError(409, "作業ID、現在の版と先端を確認して選び直してください。");
     }
@@ -191,7 +200,13 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
         initial = await registrations(git, state.projects.filter(p => repos.some(r => r.path === p.path)), now);
         if (initial.length) notify();
       }
-      const result = await scan(db, repos, { git, focus, now: () => new Date(now()) });
+      const previous = new Map<Repository, Map<string, Snapshot>>();
+      for (const repo of focus.keys()) {
+        const project = state.projects.find(p => p.monitoring && p.path === repo.path);
+        previous.set(repo, new Map(state.rows.filter(r => r.projectId === project?.id && !r.archived)
+          .map(r => [r.snapshot.path, r.snapshot])));
+      }
+      const result = await scan(db, repos, { git, focus, previous, now: () => new Date(now()) });
       initial = [];
       const before = state;
       reload(result.repositories.flatMap((r, i) => r.repositoryId && !r.issues.length && !focus.has(repos[i]!) ?
@@ -242,9 +257,10 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       const rows = state.rows.filter(row => row.projectId === project?.id && !row.archived);
       let changed = true;
       try {
-        const list = parseList(await read(git, repo.path, "worktree", "list", "--porcelain", "-z"));
+        const refs = await snapshot(git, repo.path);
+        const list = parseList(refs.list);
         changed = !!project?.issues.length || list.length !== rows.length || rows.some(({ snapshot: s }) =>
-          s.presence !== "registered" || !list.some(entry => entry.path === s.path && entry.head === s.head &&
+          s.presence !== "registered" || targetChanged(s, refs.refs) || !list.some(entry => entry.path === s.path && entry.head === s.head &&
             entry.branch === s.branch && entry.locked === s.locked && entry.prunable === s.prunable));
       } catch { /* 通常の走査で取得失敗を記録する。 */ }
       if (changed && !editing && config.repositories.includes(repo)) background([repo]);

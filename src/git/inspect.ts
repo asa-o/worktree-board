@@ -52,14 +52,20 @@ function pending(row: Inspection, issue: Issue) {
   if (!row.issues.includes(issue)) row.issues.push(issue);
 }
 
-function unstable(row: Inspection, original: Registration, current: Registration | undefined,
-  refs: Map<string, string>) {
-  if (row.issues.includes("unstable") || JSON.stringify(original) !== JSON.stringify(current)) return true;
-  if (row.branch && !row.prunable && row.head !== (refs.get("refs/heads/" + row.branch) ?? null)) return true;
+export type Comparison = Pick<Inspection, "target" | "targetHead" | "originHead" | "base">;
+
+export function targetChanged(row: Comparison, refs: Map<string, string>) {
   if (row.base && row.base.targetHead !== (refs.get("refs/heads/" + row.base.target) ?? null)) return true;
   if (!row.target) return false;
   return row.targetHead !== (refs.get("refs/heads/" + row.target) ?? null) ||
     row.originHead !== (refs.get("refs/remotes/origin/" + row.target) ?? null);
+}
+
+function unstable(row: Inspection, original: Registration, current: Registration | undefined,
+  refs: Map<string, string>) {
+  if (row.issues.includes("unstable") || JSON.stringify(original) !== JSON.stringify(current)) return true;
+  if (row.branch && !row.prunable && row.head !== (refs.get("refs/heads/" + row.branch) ?? null)) return true;
+  return targetChanged(row, refs);
 }
 
 // 同じリポジトリの同じ走査内に限り、固定したコミットの情報を共有する。
@@ -163,7 +169,7 @@ async function inspectTree(git: Git, config: Repository, common: string, entry: 
   return row;
 }
 
-async function snapshot(git: Git, cwd: string) {
+export async function snapshot(git: Git, cwd: string) {
   const list = await read(git, cwd, "worktree", "list", "--porcelain", "-z");
   const refs = await read(git, cwd, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/", "refs/remotes/origin/");
   return { list, refs: parseRefs(refs) };
@@ -183,7 +189,7 @@ async function parallel<T, R>(items: T[], processItem: (item: T) => Promise<R>):
 }
 
 export async function discover(config: Repository, git: Git, lookup: Lookup, seen: Set<string>,
-  focus?: Set<string>): Promise<Discovery> {
+  focus?: Set<string>, previous?: Map<string, Comparison>): Promise<Discovery> {
   const result: Discovery = { config, commonDir: null, entries: [], candidates: [], issues: [], attempts: 0 };
   try {
     const cwd = canonical(config.path);
@@ -201,9 +207,15 @@ export async function discover(config: Repository, git: Git, lookup: Lookup, see
       result.attempts = attempt;
       const start = await snapshot(git, cwd);
       const all = parseList(start.list);
-      const selected = focus?.size ? all.filter(entry => focus.has(entry.path)) : undefined;
+      // 指定場所に加え、同じ参照一覧で比較先の更新が分かった場所も再判定する。
+      const paths = new Set(focus);
+      if (focus?.size) for (const entry of all) {
+        const prior = previous?.get(entry.path);
+        if (prior && targetChanged(prior, start.refs)) paths.add(entry.path);
+      }
+      const selected = focus?.size ? all.filter(entry => paths.has(entry.path)) : undefined;
       // 優先走査中に対象が移動・消失したら、登録全体を照合し直す。
-      const registrations = selected && selected.length === focus?.size ? selected : all;
+      const registrations = selected && selected.length === paths.size ? selected : all;
       result.focused = registrations.length < all.length;
       const cache = commits(git, cwd, dirs[1] === "true", config);
       result.candidates = [...start.refs.keys()].filter(ref => ref.startsWith("refs/heads/")).map(ref => ref.slice(11));
