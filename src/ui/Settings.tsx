@@ -54,6 +54,7 @@ export function Override({ project, id, save, busy }: { project: Project; id: st
 }
 
 interface Options {
+  inactivityDays: number;
   projects: Project[]; busy: boolean; close: () => void; save: Save; retention: Retention; erased: () => void;
 }
 
@@ -123,7 +124,7 @@ export function Registration({ busy, initial, dismiss, save }: Pick<Options, "bu
   </Modal>;
 }
 
-function Storage({ projects, retention, save, busy, erased }: Options) {
+function Storage({ projects, retention, inactivityDays, save, busy, erased }: Options) {
   const [id, select] = useState("");
   const [preview, show] = useState<Erasure>();
   const [working, work] = useState(false);
@@ -149,6 +150,16 @@ function Storage({ projects, retention, save, busy, erased }: Options) {
     } catch (error) { setMessage((error as Error).message); }
     finally { work(false); }
   }
+  async function saveThreshold(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const days = Number(new FormData(event.currentTarget).get("inactivityDays"));
+    work(true);
+    try {
+      await save("inactivity", { days });
+      setMessage("長期停滞の判定日数を保存しました。");
+    } catch (error) { setMessage((error as Error).message); }
+    finally { work(false); }
+  }
   async function erase() {
     if (!preview || !project) return;
     work(true);
@@ -160,6 +171,13 @@ function Storage({ projects, retention, save, busy, erased }: Options) {
     finally { select(""); show(undefined); work(false); }
   }
   return <>
+    <form className="inactivity" onSubmit={saveThreshold}>
+      <label>長期停滞の判定（日）
+        <input name="inactivityDays" type="number" min="1" max="3650" required defaultValue={inactivityDays} />
+      </label>
+      <button className="secondary" disabled={busy || working}>判定日数を保存</button>
+      <p>指定した日数を過ぎても活動がない未完了の作業を「要確認」に表示します。</p>
+    </form>
     <form onSubmit={submit}>
       <h3>自動で整理する記録</h3>
       <div className="days">

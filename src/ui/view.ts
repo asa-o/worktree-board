@@ -120,7 +120,8 @@ export function attention(row: Snapshot, sessions: Session[] = []) {
 
 export function latest(row: BoardRow) {
   if (row.endedAt) return row.endedAt;
-  return [row.progress?.task?.reportedAt, row.sessions[0]?.at].filter((at): at is string => !!at).sort().at(-1) ??
+  return [row.progress?.task?.reportedAt, row.sessions[0]?.at, row.snapshot.gitChangedAt]
+    .filter((at): at is string => !!at).sort().at(-1) ??
     row.snapshot.observedAt;
 }
 
@@ -128,7 +129,7 @@ export function title(row: BoardRow) {
   return row.progress?.task?.title ?? subject(row.snapshot);
 }
 
-export function concern({ snapshot: s, archived, sessions, progress }: BoardRow): [number, string] {
+export function concern({ snapshot: s, archived, sessions, progress, stalledSince }: BoardRow): [number, string] {
   const task = progress?.task;
   const active = archived ? [] : sessions;
   if (progress?.conflicts) return [1, "報告の競合"];
@@ -145,6 +146,7 @@ export function concern({ snapshot: s, archived, sessions, progress }: BoardRow)
   const issue = attention(s);
   if (issue) return [3, issue];
   if (active.some(a => a.missingReport)) return [4, "今回の報告なし"];
+  if (stalledSince) return [4, "長期停滞"];
   if (active.some(a => a.state === "stale")) return [4, "更新途絶"];
   return [5, ""];
 }

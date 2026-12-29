@@ -27,6 +27,7 @@ export function settings(file?: string) {
   const input = text === null ? { repositories: [] } : JSON.parse(text.replace(/^\uFEFF/, ""));
   let repositories = parseConfig(input, base);
   let days: Retention | undefined = input.retention;
+  let threshold: number | undefined = input.inactivityDays;
   // 段階1の相対パスは設定ファイルを基準とした表記のまま保持する。
   const sourcePaths = new Map(repositories.map((r, index) => [r.path, input.repositories[index].path as string]));
   if (repositories.some(repo => !localPath(repo.path)) || new Set(repositories.map(r => r.path)).size !== repositories.length) {
@@ -35,7 +36,8 @@ export function settings(file?: string) {
   return {
     get repositories() { return repositories; },
     get retention(): Retention { return days ?? { events: 30, diagnostics: 7 }; },
-    save(next: Repository[], retention = days) {
+    get inactivityDays() { return threshold ?? 7; },
+    save(next: Repository[], retention = days, inactivityDays = threshold) {
       if (file) {
         databasePath(file, next, false);
         if (text !== read()) throw new RequestError(409, "設定ファイルが変更されました。再起動して読み直してください。");
@@ -44,7 +46,7 @@ export function settings(file?: string) {
           parents: Object.keys(repo.parents).length ? repo.parents : undefined,
           worktreeParents: Object.keys(repo.worktreeParents).length ? repo.worktreeParents : undefined,
           mappings: repo.mappings.length ? repo.mappings : undefined,
-        })), retention }, null, 2) + "\n";
+        })), retention, inactivityDays }, null, 2) + "\n";
         const temporary = resolve(base, ".board-" + randomUUID() + ".tmp");
         try {
           writeFileSync(temporary, output, { flag: "wx", mode: 0o600, flush: true });
@@ -58,6 +60,7 @@ export function settings(file?: string) {
       }
       repositories = next;
       days = retention;
+      threshold = inactivityDays;
     },
   };
 }

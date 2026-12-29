@@ -9,6 +9,8 @@ import { receive } from "../src/activity/receive.ts";
 import { progressServer } from "../src/activity/setup.ts";
 import { boardService } from "../src/board/service.ts";
 import { settings } from "../src/board/settings.ts";
+import { day } from "../src/board/maintenance.ts";
+import { applyReport } from "../src/progress/store.ts";
 import type { BoardReport, Source, WorktreeId } from "../src/contracts.ts";
 import { openBoard } from "../src/git/database.ts";
 import { invoke } from "../src/progress/channel.ts";
@@ -351,6 +353,74 @@ test("A5 別の登録リポジトリの作業IDと同名再作成した旧世代
   assert.equal(service.detail(id).row.progress?.task?.revision, 1);
   const replacement = service.list(false).rows.find(r => r.id !== id && r.snapshot.path === linked)!;
   assert.equal(replacement.progress, undefined);
+});
+
+test("長期停滞は7日で要確認になり、定期走査では延長せず実際の変更・報告・活動で解除する", async t => {
+  const { db, data, configs, run, head, linked, commit } = gitLab(t);
+  const path = join(data, "設定.json");
+  const root = join(data, "受信");
+  const config = settings(path);
+  config.save(configs({}));
+  let time = Date.parse("2026-12-20T00:00:00.000Z");
+  const now = () => time;
+  const stamp = () => new Date(time).toISOString();
+  const service = boardService(db, config, run, { root, now });
+  await service.rescan({});
+  const [main, extra] = service.list(false).rows.toSorted((a, b) => Number(b.snapshot.main) - Number(a.snapshot.main));
+  const id = extra!.snapshot.worktreeId!;
+  const create = { requestId: "req_stalled", worktreeId: id, create: true, expectedRevision: 0,
+    title: "更新の確認", stage: "implementing", head };
+  const taskId = applyReport(db, "claude", create, stamp(), head).taskId!;
+  applyReport(db, "codex", { ...create, requestId: "req_closed", worktreeId: main!.id, stage: "done" }, stamp(), head);
+  const reported = stamp();
+  const tick = async (ms: number) => { time += ms; service.tick(); await service.idle(); };
+  const stalled = () => service.detail(id).row.stalledSince;
+  await tick(7 * day - 1000);
+  assert.equal(stalled(), undefined);
+  const notified: string[] = [];
+  service.changes.on("change", (ids?: string[]) => notified.push(...ids ?? []));
+  await tick(1000);
+  assert.equal(stalled(), reported);
+  assert.ok(notified.includes(id));
+  assert.equal(concern(service.detail(id).row)[1], "長期停滞");
+  assert.equal(select(service.list(false), { ...initial, category: "要確認" }).rows.length, 1);
+  assert.ok(service.list(true).rows.every(row => !row.stalledSince));
+  commit(main!.snapshot.path, "比較先のみ.txt");
+  await tick(day);
+  assert.equal(stalled(), reported);
+  assert.throws(() => service.setInactivity({ days: 0 }));
+  assert.throws(() => service.setInactivity({ days: 3651 }));
+  service.setInactivity({ days: 10 });
+  assert.equal(stalled(), undefined);
+  service.setInactivity({ days: 2 });
+  assert.equal(stalled(), reported);
+  service.keep({ events: 30, diagnostics: 7 });
+  assert.equal(settings(path).inactivityDays, 2);
+  writeFileSync(join(linked, "追加.txt"), "例");
+  await service.rescan({});
+  assert.equal(stalled(), undefined);
+  const modified = stamp();
+  // 変化時刻を保存していなかった版の観測だけでも、最初の再走査で変化を遡る。
+  db.prepare("UPDATE observations SET payload=json_remove(payload,'$.gitChangedAt') WHERE worktree_id=?").run(id);
+  await tick(day);
+  assert.equal(service.detail(id).row.snapshot.gitChangedAt, modified);
+  assert.equal(stalled(), undefined);
+  await tick(day);
+  assert.equal(stalled(), modified);
+  const nextHead = commit(linked, "追加.txt");
+  await service.rescan({});
+  assert.equal(stalled(), undefined);
+  await tick(2 * day);
+  assert.ok(stalled());
+  await service.correct(taskId, { taskId, worktreeId: id, requestId: "req_fresh", head: nextHead,
+    title: "更新の確認", stage: "testing", expectedRevision: 1 });
+  assert.equal(stalled(), undefined);
+  await tick(2 * day);
+  assert.ok(stalled());
+  await receive(root, "claude", { cwd: linked, session_id: "新規", hook_event_name: "UserPromptSubmit" }, stamp());
+  await tick(0);
+  assert.equal(stalled(), undefined);
+  await service.close();
 });
 
 test("A3 受信箱の257件目に開始通知があっても順序を保ち、報告を一度だけ受理する", async t => {

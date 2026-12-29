@@ -165,6 +165,22 @@ interface Active {
   missing_since: string | null;
 }
 
+// 初回観測や比較先の変化、取得失敗は作業の進展に数えない。
+// 旧版の履歴では時刻が未記録なので、直近の変化まで遡って一度だけ補う。
+function gitChangedAt(db: DatabaseSync, id: WorktreeId, current: Inspection, at: string) {
+  let newer: Pick<Inspection, "branch" | "head" | "changes"> = current;
+  for (const record of db.prepare("SELECT payload FROM observations WHERE worktree_id=? ORDER BY id DESC").iterate(id)) {
+    const previous = JSON.parse(String(record.payload)) as Observation;
+    if (previous.presence !== "registered") continue;
+    if (previous.head !== newer.head || previous.branch !== newer.branch ||
+        (newer.changes && previous.changes && JSON.stringify(newer.changes) !== JSON.stringify(previous.changes))) return at;
+    if (previous.gitChangedAt !== undefined) return previous.gitChangedAt;
+    newer = previous;
+    at = previous.observedAt;
+  }
+  return null;
+}
+
 function observe(db: DatabaseSync, repo: RepositoryId, entry: Inspection, prior: Active | undefined, at: string): Observation {
   const { identity, ...row } = entry;
   const known = Boolean(identity && row.adminDir);
@@ -183,6 +199,7 @@ function observe(db: DatabaseSync, repo: RepositoryId, entry: Inspection, prior:
   }
   return {
     ...row, worktreeId: id, generation, observedAt: at,
+    gitChangedAt: prior && known ? gitChangedAt(db, prior.id, entry, at) : null,
     firstSeen: prior?.first_seen ?? (known ? at : null), lastSeen: known ? at : prior?.last_seen ?? null,
     presence: known ? "registered" : "unavailable", missingSince: known ? null : prior?.missing_since ?? null, endedAt: null,
   };

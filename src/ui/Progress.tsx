@@ -103,6 +103,7 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
       ...(r.requiresResume && !["done", "cancelled"].includes(r.stage) && { resume: true }) });
   }
   return <section className="progress">
+    {row.stalledSince && <p className="warning">長期停滞 ・ {stamp(row.stalledSince)} 以降、活動を確認できていません。</p>}
     {missing && <p className="warning">今回の報告なし{task && "。前回の記録を表示しています。"}</p>}
     {!!row.progress?.outdated && <p className="warning">先端を照合できない報告は履歴にのみ保存しました。</p>}
     {task && <>

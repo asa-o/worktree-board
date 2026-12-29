@@ -172,7 +172,7 @@ function Row({ row, project, selected, choose }: {
       </span>
     </>}
     <time dateTime={at} title={(row.endedAt ? "保管 " : at === task?.reportedAt ? "最終報告 " :
-      row.sessions.length ? "最終活動 " : "Git 観測 ") + stamp(at)}>{clock(at)}</time>
+      at === s.gitChangedAt ? "Git 変更 " : row.sessions.length ? "最終活動 " : "Git 観測 ") + stamp(at)}>{clock(at)}</time>
   </button>;
 }
 
@@ -330,7 +330,7 @@ function App() {
     {dialog === "register" && <Registration initial={draft} busy={board.scanning} save={save}
       dismiss={value => { setDraft(value); dismiss(); }} />}
     {dialog === "settings" && <Settings projects={board.projects} current={graph ? graphProject?.id ?? "" : filters.project} register={register}
-      retention={board.retention} busy={board.scanning}
+      retention={board.retention} inactivityDays={board.inactivityDays} busy={board.scanning}
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
       close={dismiss} save={save} />}
     {diagnosis && <Diagnostics reception={board.reception} close={() => showDiagnosis(false)} />}

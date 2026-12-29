@@ -20,9 +20,11 @@ const repository = z.strictObject({
 export const retention = z.strictObject({
   events: z.int().min(1).max(3650), diagnostics: z.int().min(1).max(3650),
 });
+export const inactivityDays = z.int().min(1).max(3650);
 
 export function parseConfig(input: unknown, base: string) {
-  const config = z.strictObject({ repositories: z.array(repository), retention: retention.optional() }).parse(input);
+  const config = z.strictObject({ repositories: z.array(repository), retention: retention.optional(),
+    inactivityDays: inactivityDays.optional() }).parse(input);
   return config.repositories.map(item => {
     const path = resolve(base, item.path);
     return { ...item, path, name: item.name ?? basename(path) };
@@ -107,6 +109,7 @@ export interface Discovery {
 }
 
 export interface Observation extends Omit<Inspection, "identity"> {
+  gitChangedAt?: string | null;
   worktreeId: WorktreeId | null;
   generation: number | null;
   observedAt: string;

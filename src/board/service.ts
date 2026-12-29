@@ -10,7 +10,7 @@ import { activityHistory, attachSessions, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
 import { readGraph } from "../git/graph.ts";
 import { canonical, snapshot, targetChanged } from "../git/inspect.ts";
-import { branch, InspectionError, issueOf, parseConfig, retention, type Repository } from "../git/model.ts";
+import { branch, inactivityDays, InspectionError, issueOf, parseConfig, retention, type Repository } from "../git/model.ts";
 import { parseList, parseRefs } from "../git/parse.ts";
 import { read, reader, type Git } from "../git/read.ts";
 import { scan } from "../git/scan.ts";
@@ -37,7 +37,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   let state = readState(db, config.repositories);
   let initial: typeof state.rows = [];
   const receiver = inbox(db, options.root);
-  attachSessions(db, state.rows, now());
+  refreshActivity(now());
   let sequence = state.sequence + Number(db.prepare(`SELECT
     (SELECT count(*) FROM reports) + (SELECT coalesce(max(seq),0) FROM events) AS n`).get()!.n);
   const changes = new EventEmitter();
@@ -60,16 +60,34 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     changes.emit("change", ids);
   }
 
+  function refreshActivity(at: number) {
+    const changed = new Set(attachSessions(db, state.rows, at));
+    for (const row of state.rows) {
+      const task = row.progress?.task;
+      let since: string | undefined;
+      if (!row.archived && task && !task.closedAt && row.snapshot.presence === "registered") {
+        const latest = [task.reportedAt, row.sessions[0]?.at, row.snapshot.gitChangedAt]
+          .filter((value): value is string => !!value).sort().at(-1)!;
+        if (at - Date.parse(latest) >= config.inactivityDays * day) since = latest;
+      }
+      if (row.stalledSince === since) continue;
+      if (since) row.stalledSince = since;
+      else delete row.stalledSince;
+      changed.add(row.id);
+    }
+    return changed;
+  }
+
   function reload(scanned: RepositoryId[] = []) {
     state = readState(db, config.repositories);
-    attachSessions(db, state.rows, now());
+    refreshActivity(now());
     receiver.sync(state.projects, scanned);
   }
 
   function diagnostics(): Diagnostics {
     const { observedAt, partial } = state;
     return { sequence, observedAt, partial, scanning: !!running, failed, reception: receiver.status,
-      retention: config.retention, maintenanceFailed };
+      retention: config.retention, inactivityDays: config.inactivityDays, maintenanceFailed };
   }
 
   function list(history: boolean): Board {
@@ -99,7 +117,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   function progressChanged(place: string) {
     const before = state;
     state = readState(db, config.repositories);
-    attachSessions(db, state.rows, now());
+    refreshActivity(now());
     receiver.refreshReports();
     const old = new Map(before.rows.map(r => [r.id, r]));
     if (old.size !== state.rows.length || state.rows.some(r => !old.has(r.id))) return notify();
@@ -276,7 +294,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       const removed = expire(db, options.root, config.retention, at);
       if (removed) {
         receiver.refreshReports();
-        attachSessions(db, state.rows, at);
+        refreshActivity(at);
       }
       nextMaintenance = at + day;
       maintenanceFailed = false;
@@ -286,6 +304,14 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       nextMaintenance = at + 60_000;
       notify([]);
     }
+  }
+
+  function setInactivity(input: unknown) {
+    if (editing) throw new RequestError(409, "設定を保存中です。");
+    const value = z.strictObject({ days: inactivityDays }).parse(input);
+    config.save(config.repositories, undefined, value.days);
+    refreshActivity(now());
+    notify();
   }
 
   function keep(input: unknown) {
@@ -340,7 +366,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
     if (changed.size || at - lastExpiry >= 1000) {
       lastExpiry = at;
-      for (const id of attachSessions(db, state.rows, at)) changed.add(id);
+      for (const id of refreshActivity(at)) changed.add(id);
     }
     if (changed.size || status !== JSON.stringify(receiver.status)) notify([...changed]);
     for (const id of rescan) if (!priority.has(id)) priority.set(id, at + 500);
@@ -493,6 +519,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
 
   return { changes, diagnostics, list, detail, rescan, configure, recheck, commits, worktreeCommits, correct, changeLink,
     memos: memoStore(db, now),
-    pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, removal, idle: async () => { await reporting; await running; } };
+    pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, setInactivity, removal,
+    idle: async () => { await reporting; await running; } };
 }
 export type BoardService = ReturnType<typeof boardService>;

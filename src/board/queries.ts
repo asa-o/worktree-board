@@ -202,7 +202,7 @@ export function timeline(db: DatabaseSync, row: BoardRow) {
   ).iterate(row.snapshot.worktreeId)) {
     const observation = snapshot(String(record.payload));
     if (row.archived === "task" && observation.observedAt > row.snapshot.observedAt) break;
-    const { observedAt, lastSeen, ...state } = observation;
+    const { observedAt, lastSeen, gitChangedAt, ...state } = observation;
     const key = JSON.stringify(state);
     if (previous !== key) events.push(observation);
     previous = key;

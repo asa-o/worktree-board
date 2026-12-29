@@ -22,6 +22,7 @@ export interface BoardRow {
   snapshot: Snapshot;
   archived: "ended" | "stopped" | "task" | null;
   progress?: Progress;
+  stalledSince?: string;
   endedAt: string | null;
   sessions: Session[];
 }
@@ -90,6 +91,7 @@ export interface Erasure {
 
 export interface Diagnostics {
   sequence: number;
+  inactivityDays: number;
   retention: Retention;
   maintenanceFailed: boolean;
   scanning: boolean;

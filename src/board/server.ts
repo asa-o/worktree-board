@@ -87,6 +87,7 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     }
     if (method === "POST" && url === "/api/rescan") await service.rescan(input);
     else if (method === "POST" && url === "/api/retention") service.keep(input);
+    else if (method === "POST" && url === "/api/inactivity") service.setInactivity(input);
     else if (method === "POST" && remove) service.removal(remove[1]!, input);
     else if (method === "POST" && task && task[2] === "reports") return service.correct(task[1]!, input);
     else if (method === "POST" && task) await service.changeLink(task[1]!, input);

@@ -344,6 +344,8 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
 }
 .settings label, .override label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .settings form, .override form { display: grid; gap: 16px; }
+.settings .inactivity { grid-template-columns: 1fr auto; align-items: end; gap: 8px; margin-bottom: 18px; }
+.inactivity p { grid-column: 1 / -1; }
 .settings p, .override form p { color: var(--muted); font-size: 13px; }
 .settings p.warning { color: var(--warning); }
 .setting-tabs, .days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -436,6 +438,9 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
   .scope { flex: 1 0 auto; }
   .scope button { flex: auto; padding: 6px 8px; }
   .settings { padding: 16px; }
+  .settings .inactivity { margin-bottom: 12px; }
+  .settings .inactivity + form { gap: 10px; }
+  .erasure { margin: 14px 0 4px; padding-top: 12px; gap: 8px; }
   .controls select { flex-basis: 45%; }
   .controls select[aria-label="担当"] { width: auto; }
 }

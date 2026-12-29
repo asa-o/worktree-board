@@ -8,6 +8,7 @@ import { publish } from "../src/activity/files.ts";
 import { serve } from "../src/board/server.ts";
 import { boardService, type BoardService } from "../src/board/service.ts";
 import { settings } from "../src/board/settings.ts";
+import { applyReport } from "../src/progress/store.ts";
 import { createLab } from "../src/probe/lab.ts";
 import { keyword, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
@@ -52,8 +53,9 @@ async function checkWidths(page: Page) {
 
 async function capture(page: Page, label: string) {
   if (!process.env.BOARD_CAPTURE) return;
-  mkdirSync(".local/screens", { recursive: true });
-  await page.screenshot({ path: ".local/screens/" + label + ".png" });
+  const folder = process.env.BOARD_CAPTURE_DIR ?? ".local/screens";
+  mkdirSync(folder, { recursive: true });
+  await page.screenshot({ path: join(folder, label + ".png") });
 }
 
 test("メモの追加、検索、編集、移動、ピン留め、原文コピーと削除を確認する", async t => {
@@ -990,6 +992,33 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   assert.equal(await rows.count(), 0);
 });
 
+test("U2 長期停滞の一覧と詳細が判定日数の変更で更新される", async t => {
+  const { db, run, configs, head } = gitLab(t);
+  const config = settings();
+  config.save(configs({}));
+  const service = boardService(db, config, run, { now: () => Date.parse("2026-12-29T06:00:00.000Z") });
+  await service.rescan({});
+  const id = service.list(false).rows.find(r => !r.snapshot.main)!.id;
+  applyReport(db, "codex", { worktreeId: id, head, stage: "implementing", title: "しおりを編集",
+    create: true, expectedRevision: 0, requestId: "req_shelf" }, "2026-12-21T06:00:00.000Z", head);
+  await service.rescan({});
+  const page = await browser(t, service);
+  const row = page.locator(".row").filter({ hasText: "しおりを編集" });
+  await row.getByText("長期停滞", { exact: true }).waitFor();
+  await row.click();
+  await page.locator(".inspector").getByText(/以降、活動を確認できていません/).waitFor();
+  await checkWidths(page);
+  await page.getByRole("button", { name: "プロジェクト設定" }).click();
+  await page.getByRole("button", { name: "保存データ" }).click();
+  await page.getByLabel("長期停滞の判定（日）").fill("10");
+  await page.getByRole("button", { name: "判定日数を保存" }).click();
+  await page.getByText("長期停滞の判定日数を保存しました。").waitFor();
+  await page.keyboard.press("Escape");
+  await row.getByText("長期停滞", { exact: true }).waitFor({ state: "detached" });
+  await page.locator(".inspector").getByText(/以降、活動を確認できていません/).waitFor({ state: "detached" });
+  assert.equal(await page.locator(".metrics b").nth(1).innerText(), "0");
+});
+
 test("D1 保存データの保持期間と削除対象を広幅・狭幅で確認し、選択を変えると確認を取り消す", async t => {
   const service = samples(t, true);
   const page = await browser(t, service);
@@ -1001,11 +1030,19 @@ test("D1 保存データの保持期間と削除対象を広幅・狭幅で確�
   await page.getByRole("button", { name: "プロジェクト設定" }).click();
   await page.getByRole("button", { name: "保存データ" }).click();
   const days = page.getByLabel("稼働の履歴（日）");
+  const threshold = page.getByLabel("長期停滞の判定（日）");
+  assert.equal(await threshold.inputValue(), "7");
+  await threshold.fill("14");
+  await page.getByRole("button", { name: "判定日数を保存" }).click();
+  await page.getByText("長期停滞の判定日数を保存しました。").waitFor();
+  assert.equal(service.diagnostics().inactivityDays, 14);
+  assert.equal(service.diagnostics().retention.events, 30);
   assert.equal(await days.inputValue(), "30");
   await days.fill("45");
   await page.getByRole("button", { name: "保持期間を保存" }).click();
   await page.getByText("保持期間を保存しました。").waitFor();
   assert.equal(service.diagnostics().retention.events, 45);
+  assert.equal(service.diagnostics().inactivityDays, 14);
   const select = page.getByLabel("削除対象");
   await select.selectOption(project.id);
   await page.getByText(/作業場所 27件/).waitFor();
