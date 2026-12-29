@@ -58,8 +58,11 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     if (url === "/api/overview" || url === "/api/history") return service.list(url === "/api/history");
     if (url === "/api/diagnostics") return service.diagnostics();
     if (url === "/api/events") return stream(service, response);
-    const graph = /^\/api\/repositories\/([\w-]+)\/commits(?:\?offset=(\d{1,9}))?$/.exec(url!);
-    if (graph) return service.commits(graph[1]!, Number(graph[2] ?? 0));
+    const graph = /^\/api\/(repositories|worktrees)\/([\w-]+)\/commits(?:\?offset=(\d{1,9}))?$/.exec(url!);
+    if (graph) {
+      const [, scope, id, offset] = graph;
+      return scope === "worktrees" ? service.worktreeCommits(id!, Number(offset ?? 0)) : service.commits(id!, Number(offset ?? 0));
+    }
     const remove = /^\/api\/repositories\/([\w-]+)\/erasure$/.exec(url!);
     if (remove) return service.removal(remove[1]!);
     const match = /^\/api\/worktrees\/([\w-]+)$/.exec(url!);

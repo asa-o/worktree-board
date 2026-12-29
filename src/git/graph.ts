@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { safeSubject } from "../contracts.ts";
 import { canonical } from "./inspect.ts";
-import { InspectionError, oid } from "./model.ts";
+import { InspectionError, oid, type Registration } from "./model.ts";
 import { parseList } from "./parse.ts";
 import { read, type Git } from "./read.ts";
 
@@ -50,7 +50,9 @@ function labels(refs: string, detached: string[]) {
   return byId;
 }
 
-async function snapshot(git: Git, cwd: string, common: string) {
+type Worktree = Pick<Registration, "path" | "branch" | "head">;
+
+async function snapshot(git: Git, cwd: string, common: string, worktree?: Worktree) {
   const [dir, shallow] = (await read(git, cwd, "rev-parse", "--path-format=absolute",
     "--git-common-dir", "--is-shallow-repository")).trimEnd().split("\n");
   if (!dir || canonical(dir) !== common) throw new InspectionError("different_repository");
@@ -60,8 +62,12 @@ async function snapshot(git: Git, cwd: string, common: string) {
       "refs/heads/", "refs/remotes/", "refs/tags/"),
     read(git, cwd, "worktree", "list", "--porcelain", "-z"),
   ]);
-  const detached = [...new Set(parseList(worktrees).flatMap(w => w.detached && w.head ? [w.head] : []))];
-  const version = createHash("sha256").update(JSON.stringify([refs, detached, shallow])).digest("hex");
+  const entries = parseList(worktrees);
+  // 同じ先端の別ブランチへの切り替えも参照一覧だけでは検出できない。
+  if (worktree && !entries.some(w => !w.bare && !w.prunable && w.path === worktree.path &&
+      w.branch === worktree.branch && w.head === worktree.head)) throw new InspectionError("unstable");
+  const detached = [...new Set(entries.flatMap(w => w.detached && w.head ? [w.head] : []))];
+  const version = createHash("sha256").update(JSON.stringify([refs, detached, shallow, worktree?.branch, worktree?.head])).digest("hex");
   return { refs, detached, shallow: shallow === "true", version };
 }
 
@@ -81,14 +87,16 @@ function parseCommits(log: string, refs: Map<string, CommitRef[]>) {
 }
 
 // 表示要求時だけ読む。観測履歴や作業の取り込み判定には使わず、本文・メールアドレスも取得しない。
-export async function readGraph(git: Git, cwd: string, common: string, offset: number): Promise<CommitPage> {
-  const start = await snapshot(git, cwd, common);
+export async function readGraph(git: Git, cwd: string, common: string, offset: number, worktree?: Worktree): Promise<CommitPage> {
+  const start = await snapshot(git, cwd, common, worktree);
   const refs = labels(start.refs, start.detached);
-  const log = refs.size ? await read(git, cwd, "log", "--no-patch", "--no-show-signature", "--no-notes",
+  const tips = worktree ? (worktree.head ? [oid.parse(worktree.head)] : []) :
+    refs.size ? ["--branches", "--remotes", "--tags", ...start.detached] : [];
+  const log = tips.length ? await read(git, cwd, "log", "--no-patch", "--no-show-signature", "--no-notes",
     "--no-decorate", "--no-color", "--topo-order", "--skip=" + offset, "--max-count=" + (pageSize + 1),
     "--encoding=UTF-8", "-z", "--format=%H%x00%P%x00%cI%x00%an%x00%s",
-    "--branches", "--remotes", "--tags", ...start.detached, "--") : "";
-  if (start.version !== (await snapshot(git, cwd, common)).version) throw new InspectionError("unstable");
+    ...tips, "--") : "";
+  if (start.version !== (await snapshot(git, cwd, common, worktree)).version) throw new InspectionError("unstable");
   const commits = parseCommits(log, refs);
   return { commits: commits.slice(0, pageSize), more: commits.length > pageSize, version: start.version, shallow: start.shallow };
 }

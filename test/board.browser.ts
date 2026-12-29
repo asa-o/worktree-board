@@ -56,6 +56,101 @@ async function capture(page: Page, label: string) {
   await page.screenshot({ path: ".local/screens/" + label + ".png" });
 }
 
+test("右ペインの Git ツリーは選択したワークツリーと再走査後の先端に追従し、他の枝の履歴を混ぜない", async t => {
+  const { main, linked, db, run, git, configs, commit } = gitLab(t);
+  commit(linked, "訪問.txt", "訪問日を追加");
+  commit(main, "予定.txt", "予定を追加");
+  const config = settings();
+  config.save(configs({}));
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  let requests = 0;
+  const page = await browser(t, { ...service, worktreeCommits: (id, offset) => {
+    requests++;
+    return service.worktreeCommits(id, offset);
+  } });
+  const pane = page.locator(".inspector");
+  const lines = pane.locator(".commit-line");
+  const rows = page.locator(".row");
+  await rows.filter({ hasText: "訪問日を追加" }).click();
+  await pane.getByText("判定根拠").waitFor();
+  assert.equal(requests, 0);
+  await pane.getByRole("button", { name: "Git ツリー" }).click();
+  await lines.first().getByText("試験 訪問日を追加").waitFor();
+  assert.equal(await lines.count(), 2);
+  await pane.locator(".graph-head").getByText("probe").waitFor();
+  await rows.filter({ hasText: "予定を追加" }).click();
+  await lines.first().getByText("試験 予定を追加").waitFor();
+  assert.equal(await lines.count(), 2);
+  await pane.locator(".graph-head").getByText("main").waitFor();
+  await rows.filter({ hasText: "訪問日を追加" }).click();
+  await lines.first().getByText("試験 訪問日を追加").waitFor();
+  git(linked, "switch", "--detach", "-q");
+  await pane.getByRole("button", { name: "ツリーを再取得" }).click();
+  await pane.getByRole("alert").filter({ hasText: /ワークツリー一覧/ }).waitFor();
+  await service.rescan({});
+  await pane.locator(".graph-head").getByText(/detached HEAD/).waitFor();
+  assert.equal(await pane.getByRole("alert").count(), 0);
+  await lines.first().getByText("試験 訪問日を追加").waitFor();
+  commit(linked, "地図.txt", "地図を追加");
+  await page.locator(".actions").getByText("再取得").click();
+  await lines.first().getByText("試験 地図を追加").waitFor();
+  assert.equal(await lines.count(), 3);
+  await pane.getByRole("button", { name: "詳細", exact: true }).click();
+  await pane.getByText("判定根拠").waitFor();
+  assert.equal(await lines.count(), 0);
+  await page.getByRole("button", { name: "作業履歴", exact: true }).click();
+  await page.getByRole("heading", { name: "作業履歴" }).waitFor();
+  assert.equal(await pane.getByRole("button", { name: "Git ツリー" }).count(), 0);
+});
+
+test("右ペインの詳細とツリーの切り替え、続きを取得、親への移動、Esc での復帰を広幅・狭幅で確認する", async t => {
+  const service = samples(t, true);
+  const { id, snapshot } = service.list(false).rows.find(r => r.snapshot.branch === "feature/visit-label-0")!;
+  const sample = graphSample();
+  const tip = sample.commits[0]!;
+  tip.id = snapshot.head!;
+  tip.subject = snapshot.subject!;
+  tip.refs = [{ kind: "branch", name: snapshot.branch! }];
+  sample.commits[5]!.subject = "地図に訪問日のラベルを追加する";
+  const page = await browser(t, { ...service, worktreeCommits: async (place, offset = 0) => ({
+    ...sample, commits: place === id ? sample.commits.slice(offset, offset + 25) : [], more: !offset,
+  }) });
+  const pane = page.locator(".inspector");
+  const lines = pane.locator(".commit-line");
+  await page.locator(".row").filter({ hasText: snapshot.branch! }).click();
+  await pane.getByText("報告を訂正").click();
+  await pane.getByLabel("機能名").fill("編集中の機能名");
+  await pane.getByRole("button", { name: "Git ツリー" }).click();
+  await lines.first().waitFor();
+  await checkWidths(page);
+  await capture(page, "worktree-tree");
+  const more = pane.getByRole("button", { name: "さらに古いコミットを表示" });
+  await more.click();
+  await more.waitFor({ state: "detached" });
+  assert.equal(await lines.count(), 33);
+  await pane.getByRole("button", { name: "詳細", exact: true }).click();
+  assert.equal(await pane.getByLabel("機能名").inputValue(), "編集中の機能名");
+  await pane.getByRole("button", { name: "Git ツリー" }).click();
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await lines.first().waitFor();
+    await checkWidths(page);
+    if (width === 390) await capture(page, "worktree-tree-narrow");
+    await lines.first().focus();
+    await page.keyboard.press("Enter");
+    await pane.getByRole("button", { name: "ツリーに戻る" }).waitFor();
+    await pane.locator(".commit-parent").getByText(sample.commits[1]!.subject!).click();
+    await pane.getByRole("heading", { name: sample.commits[1]!.subject! }).waitFor();
+    await checkWidths(page);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".commit-line:focus");
+    assert.ok(await lines.nth(1).evaluate(el => el.matches(":focus")));
+  }
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".row:focus");
+});
+
 test("Git 履歴を広幅・狭幅で開き、分岐、参照、親への移動と元の一覧の絞り込みを確認する", async t => {
   const service = samples(t, true);
   const travel = service.list(false).projects.find(p => p.name === "旅の手帳")!;
@@ -119,10 +214,25 @@ test("Git 履歴の続きを取得し、参照が変われば混ぜずに再取�
   first.subject = title;
   first.refs[1]!.name = branch;
   let version = "a";
-  const page = await browser(t, { ...service, commits: async (_, offset = 0) => ({
-    ...data, version, commits: data.commits.slice(offset, offset + 20), more: !offset,
-  }) }, 2);
+  const page = await browser(t, { ...service,
+    commits: async (_, offset = 0) => ({
+      ...data, version, commits: data.commits.slice(offset, offset + 20), more: !offset,
+    }),
+    worktreeCommits: async id => ({
+      ...data, commits: [{ ...first, id: service.detail(id).row.snapshot.head! }, ...data.commits.slice(1)],
+    }),
+  }, 2);
   await page.setViewportSize({ width: 390, height: 980 });
+  await page.locator(".main-tree").first().click();
+  await page.getByRole("button", { name: "Git ツリー" }).click();
+  await page.locator(".commit-line").first().waitFor();
+  await checkWidths(page);
+  await page.locator(".commit-line").first().click();
+  await page.locator(".ref-pair").getByText(branch, { exact: true }).waitFor();
+  await checkWidths(page);
+  await page.getByRole("button", { name: "ツリーに戻る" }).click();
+  await page.waitForSelector(".commit-line:focus");
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Git 履歴" }).click();
   const more = page.getByRole("button", { name: "さらに古いコミットを表示" });
   const rows = page.locator(".commit-line");
@@ -400,15 +510,22 @@ test("初回走査中、初回コミット前、取得失敗と bare の管理�
   assert.doesNotMatch(await manager.innerText(), /取得不可|段階未報告|判定保留/);
   await manager.click();
   await page.locator(".inspector").getByText(/作業ファイルを持たない/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Git ツリー" }).count(), 0);
   await page.getByRole("button", { name: "メインのみ" }).click();
   assert.equal(await page.locator(".row").count(), 1);
+  await row.click();
+  await page.getByRole("button", { name: "Git ツリー" }).click();
+  await page.getByText("コミットはまだありません").waitFor();
   const head = commit(empty, "予定.txt");
   await service.rescan({});
   await row.getByText(head.slice(0, 12)).waitFor();
   await row.getByText("基準ブランチ").waitFor();
+  await page.locator(".commit-line").getByText("試験 予定.txt").waitFor();
   renameSync(empty, join(root, "退避"));
   await service.rescan({});
   await row.getByText("先端未確認").waitFor();
+  await page.getByText(/作業場所を確認できません/).waitFor();
+  assert.equal(await page.locator(".commit-line").count(), 0);
   assert.doesNotMatch(await row.innerText(), /基準ブランチ|変更なし/);
   assert.equal(await page.locator(".metrics b").last().innerText(), "0");
 });

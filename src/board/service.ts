@@ -14,7 +14,7 @@ import { branch, InspectionError, issueOf, parseConfig, retention, type Reposito
 import { parseList, parseRefs } from "../git/parse.ts";
 import { read, reader, type Git } from "../git/read.ts";
 import { scan } from "../git/scan.ts";
-import type { Board, Detail, Diagnostics, Recheck } from "./model.ts";
+import type { Board, Detail, Diagnostics, Recheck, Snapshot } from "./model.ts";
 import { progressHistory, readState, registrations, timeline } from "./queries.ts";
 import { localPath, RequestError, type Settings } from "./settings.ts";
 import { day, erasure, expire } from "./maintenance.ts";
@@ -151,17 +151,29 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   async function commits(id: string, offset = 0) {
-    const key = repositoryId.parse(id);
+    return commitPage(repositoryId.parse(id), offset);
+  }
+
+  async function worktreeCommits(id: string, offset = 0) {
+    const { projectId, archived, snapshot } = findRow(id);
+    if (archived || snapshot.presence !== "registered" || !snapshot.worktreeId || snapshot.bare) {
+      throw new RequestError(409, "登録中のワークツリーを選んでください。");
+    }
+    return commitPage(projectId, offset, snapshot);
+  }
+
+  async function commitPage(key: RepositoryId, offset: number, worktree?: Snapshot) {
     const repo = registered(key);
     const common = db.prepare("SELECT common_dir FROM repositories WHERE id=?").get(key)?.common_dir;
     if (typeof common !== "string") throw new RequestError(409, "Git の走査が完了してから再取得してください。");
     try {
-      const page = await readGraph(git, repo.path, common, offset);
+      const page = await readGraph(git, repo.path, common, offset, worktree);
       if (repo !== registered(key)) throw new RequestError(409, "登録設定が変わりました。再取得してください。");
       return page;
     } catch (error) {
       if (error instanceof RequestError) throw error;
       if (error instanceof InspectionError && error.issue === "unstable") {
+        if (worktree) throw new RequestError(409, "Git の状態が変わりました。ワークツリー一覧の「再取得」で更新してください。");
         throw new RequestError(409, "取得中に Git の履歴が変わりました。再取得してください。");
       }
       throw new RequestError(503, "Git の履歴を取得できません。登録先とリポジトリの状態を確認してください。");
@@ -451,7 +463,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  return { changes, diagnostics, list, detail, rescan, configure, recheck, commits, correct, changeLink, pickFolder: folderPicker(options.pickFolder),
-    watch, tick, close, keep, removal, idle: async () => { await reporting; await running; } };
+  return { changes, diagnostics, list, detail, rescan, configure, recheck, commits, worktreeCommits, correct, changeLink,
+    pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, removal, idle: async () => { await reporting; await running; } };
 }
 export type BoardService = ReturnType<typeof boardService>;

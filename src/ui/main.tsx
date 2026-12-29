@@ -9,7 +9,7 @@ import { reasons } from "../git/labels.ts";
 import { useBoard } from "./api.ts";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, MainBadge, ProjectMark, Result } from "./Detail.tsx";
-import { GitHistory } from "./GitHistory.tsx";
+import { GitHistory, WorktreeGraph } from "./GitHistory.tsx";
 import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
   branchName, categories, changed, changes, changeText, clock, concern, initial, isMain, isTargetBranch, latest,
@@ -198,6 +198,7 @@ function App() {
   const [filters, setFilters] = useState(loadFilters);
   const [graphId, showGraph] = useState<string | null>(null);
   const [selected, choose] = useState<string | null>(null);
+  const [tree, showTree] = useState(false);
   const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
   const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
   const [draft, setDraft] = useState(emptyRegistration);
@@ -244,12 +245,20 @@ function App() {
     filters.source && products[filters.source], filters.stage && stages[filters.stage],
     filters.category !== "すべて" && filters.category, filters.change !== changes[0] && filters.change, filters.target,
   ].filter(Boolean).join("・");
+  const snapshot = detail?.row.snapshot;
+  const canSwitch = !filters.history && project?.monitoring && snapshot && !snapshot.bare && !detail?.row.archived;
+  const inTree = !!canSwitch && tree;
   const inspector = selected && <>
-    <InspectorHead project={project} close={close} />
-    {detailError ? <p className="warning">{detailError}</p> : detail && project ?
-      <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
-        resumed={id => { choose(id); filter({ history: false, category: "すべて" }); }}
-        outside={view.rows.some(row => row.id === selected) ? "" : conditions} /> : <p>詳細を読み込み中…</p>}
+    <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined} />
+    {detailError ? <p className="warning">{detailError}</p> : detail && project ? <>
+      {!view.rows.some(row => row.id === selected) &&
+        <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
+      <div hidden={inTree}>
+        <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+          resumed={id => { choose(id); filter({ history: false, category: "すべて" }); }} />
+      </div>
+      {inTree && <WorktreeGraph key={JSON.stringify([selected, snapshot.branch, snapshot.head, snapshot.presence])} snapshot={snapshot} />}
+    </> : <p>詳細を読み込み中…</p>}
   </>;
   const issues = projects.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
   const receptionIssue = board.reception.overdue || board.reception.failure || (["claude", "codex"] as const)

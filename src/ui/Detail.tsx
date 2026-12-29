@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, CircleDashed, GitBranch, GitCommitHorizontal, House, RefreshCw, X } from "lucide-react";
+import { CheckCircle2, CircleDashed, FileText, GitBranch, GitCommitHorizontal, GitGraph, House, RefreshCw, X } from "lucide-react";
 import { CopyValue } from "./CopyValue.tsx";
 import type { BoardRow, Detail, Project, Recheck, Snapshot } from "../board/model.ts";
 import type { Integration } from "../git/model.ts";
@@ -142,13 +142,12 @@ function GitStatus({ row, project, busy, save }: {
   </>;
 }
 
-export function Inspector({ detail, project, outside, busy, save, resumed }: {
-  detail: Detail; project: Project; outside: string; busy: boolean; save: Save; resumed: (id: string) => void;
+export function Inspector({ detail, project, busy, save, resumed }: {
+  detail: Detail; project: Project; busy: boolean; save: Save; resumed: (id: string) => void;
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;
   return <>
-    {outside && <p className="notice">選択した作業場所は「{outside}」の表示条件から外れています。</p>}
     {!s.bare && <small>{row.progress?.task ? "機能名" : "先端の件名"}</small>}
     <h2>{title(row)}</h2>
     <div className="tags">
@@ -180,9 +179,18 @@ export function Inspector({ detail, project, outside, busy, save, resumed }: {
   </>;
 }
 
-export function InspectorHead({ project, close }: { project: Project | undefined; close: () => void }) {
-  return <header className="inspector-head">
-    {project && <span><ProjectMark project={project} />{project.name}</span>}
-    <button className="icon" aria-label="詳細を閉じる" onClick={close}><X /></button>
+export function InspectorHead({ project, close, tree, switchView }: {
+  project: Project | undefined; close: () => void; tree: boolean; switchView: ((tree: boolean) => void) | undefined;
+}) {
+  return <header className="inspector-top">
+    <div className="inspector-head">
+      {project && <span><ProjectMark project={project} />{project.name}</span>}
+      <button className="icon" aria-label="詳細を閉じる" onClick={close}><X /></button>
+    </div>
+    {switchView && <div className="inspector-switch" role="group" aria-label="作業場所の表示"
+      onClick={event => event.currentTarget.closest("aside, dialog")?.scrollTo(0, 0)}>
+      <button aria-pressed={!tree} onClick={() => switchView(false)}><FileText />詳細</button>
+      <button aria-pressed={tree} onClick={() => switchView(true)}><GitGraph />Git ツリー</button>
+    </div>}
   </header>;
 }

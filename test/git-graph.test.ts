@@ -47,6 +47,54 @@ test("Git 履歴は親の順序、複数の参照、注釈タグ、ブランチ�
   }
 });
 
+test("ワークツリーの履歴は選択した先端の祖先だけを返し、同じ先端での枝の変更や登録解除を見逃さない", async t => {
+  const { db, main, linked, git, commit, head, run, configs } = gitLab(t);
+  const topic = commit(linked, "地図.txt");
+  const base = commit(main, "日付.txt");
+  git(linked, "merge", "--no-ff", "main", "-m", "日付を統合");
+  const merge = git(linked, "rev-parse", "HEAD");
+  const other = commit(main, "予定.txt");
+  git(main, "branch", "別の枝", merge);
+  const config = settings();
+  config.save(configs({}));
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  const { rows, projects } = service.list(false);
+  const linkedId = rows.find(r => !r.snapshot.main)!.id;
+  const server = await serve(service, 0, new Map());
+  t.after(() => server.close());
+  const url = server.origin + "/api/worktrees/" + linkedId + "/commits";
+  const headers = { authorization: "Bearer " + server.token };
+  const get = (suffix = "") => fetch(url + suffix, { headers });
+  assert.equal((await fetch(url)).status, 401);
+  for (const query of ["?branch=main", "?offset=-1", "?path=other", "?offset=0&head=" + other]) {
+    assert.equal((await get(query)).status, 404);
+  }
+  assert.equal((await fetch(url.replace(linkedId, "wt_missing"), { headers })).status, 404);
+  const before = sequence(db);
+  const first: CommitPage = await (await get()).json();
+  assert.equal(first.commits[0]!.id, merge);
+  assert.deepEqual(first.commits.map(c => c.id).sort(), [merge, base, topic, head].sort());
+  assert.deepEqual(first.commits[0]!.parents, [topic, base]);
+  const next: CommitPage = await (await get("?offset=2")).json();
+  assert.deepEqual(next.commits, first.commits.slice(2));
+  assert.equal(first.version, next.version);
+  const mainPage = await service.worktreeCommits(rows.find(r => r.snapshot.main)!.id);
+  assert.deepEqual(mainPage.commits.map(c => c.id), [other, base, head]);
+  assert.notEqual(first.version, mainPage.version);
+  assert.equal(sequence(db), before);
+  git(linked, "switch", "別の枝");
+  assert.equal((await get()).status, 409);
+  git(linked, "switch", "--detach", "-q");
+  const detached = commit(linked, "一時.txt");
+  await service.rescan({});
+  const current: CommitPage = await (await get()).json();
+  assert.equal(current.commits[0]!.id, detached);
+  assert.deepEqual(current.commits.slice(1), first.commits);
+  await service.configure(projects[0]!.id, { monitoring: false });
+  assert.equal((await get()).status, 409);
+});
+
 test("履歴 API は登録中の対象のみ100件ずつ返し、ページ境界で変更を検出できる", async t => {
   const { db, main, git, head, run, env, configs } = gitLab(t);
   // 一時リポジトリに空コミットをまとめて作成する。

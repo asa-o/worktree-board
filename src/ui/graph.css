@@ -1,4 +1,4 @@
-.git-history .graph-scroll {
+.panel.graph-scroll {
   background: #f2f2f2;
   max-height: calc(100dvh - 140px);
   overflow: auto;
@@ -6,6 +6,21 @@
   scrollbar-color: #c5c7c9 transparent;
   padding-block: 6px;
 }
+.worktree-graph .graph-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--teal); }
+.graph-head code { font-weight: 600; }
+.graph-head small { margin-left: auto; flex: none; }
+.graph-head .icon { margin-right: -6px; }
+.worktree-graph .graph-scroll {
+  max-height: max(240px, calc(100dvh - 212px));
+  margin-inline: -10px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.worktree-graph .commit-refs { max-width: 45%; gap: 3px; }
+.worktree-graph .commit-ref { padding-inline: 5px; }
+.worktree-graph .inspector-head { flex-wrap: wrap; }
+.back-to-tree { color: var(--teal); padding-block: 6px; }
+.back-to-tree:hover { text-decoration: underline; }
 .commit-list { position: relative; isolation: isolate; }
 .commit-list > svg { position: absolute; top: 0; left: 0; pointer-events: none; stroke-width: 2; }
 .commit-list .commit-line {

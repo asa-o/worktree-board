@@ -33,6 +33,7 @@ test("G5 編集中も対象のファイル・参照・index・設定を変えず
   assert.equal(result.linkedRow.changes?.unstaged, 1);
   assert.equal(result.mainRow.changes?.tracked, 0);
   await readGraph(isolated, main, canonical(join(main, ".git")), 0);
+  await readGraph(isolated, main, canonical(join(main, ".git")), 0, result.linkedRow);
   assert.deepEqual(snapshot(main, linked), before);
   assert.equal(existsSync(join(root, "trace")), false);
 
