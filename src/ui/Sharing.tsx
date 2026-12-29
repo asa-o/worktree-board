@@ -31,11 +31,11 @@ export function Sharing({ projects }: { projects: Project[] }) {
         <p>{{ waiting: "登録待ち", active: "共有中", retiring: "クラウドの解除待ち", blocked: "送信停止" }[b.status]}
           {b.warning}　除外 {b.omitted} 件</p>
         {b.status === "waiting" && <button className="primary" disabled={busy}
-          onClick={() => update({ kind: "start", slot: b.slot })}>本人用画面で許可済み・送信開始</button>}
+          onClick={() => update({ kind: "start", slot: b.slot })}>管理画面で許可済み・送信開始</button>}
         {b.status !== "retiring" && <button className="danger" disabled={busy}
           onClick={() => confirm("この枠の共有データと履歴を削除しますか？") && update({ kind: "stop", slot: b.slot })}>共有を解除</button>}
       </div>)}
-      {data.pending && <label>本人用画面に貼り付ける登録情報
+      {data.pending && <label>管理画面に貼り付ける登録情報
         <textarea readOnly rows={5} onFocus={e => e.currentTarget.select()} value={JSON.stringify(data.pending)} />
       </label>}
       <label>共有するプロジェクト<select value={project} disabled={busy} onChange={e => {
@@ -57,8 +57,13 @@ export function Sharing({ projects }: { projects: Project[] }) {
         onClick={() => update({ kind: "preview", project, allow, options: extra })}>送信内容を確認</button>
       {data.preview && <>
         <label>送信例 · {data.preview.rows.length} 行 · 除外 {data.preview.omitted} 件
-          <textarea readOnly rows={7} value={JSON.stringify(data.preview.rows, null, 2)} />
+          <textarea readOnly rows={7} value={JSON.stringify(data.preview.details ? { rows: data.preview.rows, details: data.preview.details } : data.preview.rows, null, 2)} />
         </label>
+        {extra.includes("timeline") && <p>時系列には共有開始時の表示内容と以降の変化を保存します。</p>}
+        {extra.some(k => k.endsWith("Graph")) && <p>Git の各ページには既存の履歴も含め、別 ID・親の順番・日時を送ります。
+          上の例は現在の一覧です。履歴の対象は {extra.filter(k => k.endsWith("Graph")).map(k => optionLabels[k]).join("、")}。
+          追加項目は {extra.filter(k => ["subject", "oid", "author", "refs"].includes(k)).map(k => optionLabels[k]).join("、") || "なし"}。
+          履歴の除外件数は取得時に確認できます。</p>}
         <button className="primary" disabled={busy} onClick={() => {
           void update({ kind: "prepare", project, allow, options: extra }); choose(""); change([]); setExtra([]);
         }}>登録情報を作る</button>

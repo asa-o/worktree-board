@@ -6,6 +6,7 @@ import type { Permission } from "../cloud-contract/view.ts";
 import type { Navigation } from "./navigation.ts";
 import { ApiError, request } from "./client.ts";
 import { format, type Entry, type View } from "./data.ts";
+import { retained } from "./status.ts";
 import { connection } from "../cloud-contract/notices.ts";
 
 const messages = {
@@ -30,6 +31,11 @@ function useGraph(source: Source, active: boolean, offline: boolean) {
   const [action, load] = useState<{ cursor?: string; refresh?: boolean }>({});
   const latest = useRef(page);
   const completed = useRef<typeof action>(undefined);
+  const [observed, recheck] = useState(source.version);
+  useEffect(() => {
+    // 一覧の通番は稼働の更新でも進む。依頼中の版は受付番号の照会時に検査される。
+    if (!busy && latest.current) recheck(source.version);
+  }, [source.version]);
   const kind = placeId ? "worktreeGraph" : "projectGraph";
   const allowed = !!grant?.options.includes(kind);
   useEffect(() => {
@@ -102,7 +108,7 @@ function useGraph(source: Source, active: boolean, offline: boolean) {
     wait(true); warn("");
     void run().finally(() => { if (alive) wait(false); });
     return () => { alive = false; clearTimeout(timer); controller.abort(); };
-  }, [slotId, placeId, active, online, offline, allowed, action, source.version]);
+  }, [slotId, placeId, active, online, offline, allowed, action, observed]);
   return { page, busy, error, load, allowed };
 }
 
@@ -128,6 +134,7 @@ export function Graph({ source, nav, active, offline, summary, update, matches }
     update?.(slotId, page ? { at: page.at, title: first ? first.subject ?? first.oid?.slice(0, 12) ?? "件名は非共有" : "先端なし",
       ids: page.commits.flatMap(c => c.oid ? [c.oid] : []) } : undefined);
   }, [page, slotId]);
+  if (!source.version) return <p>初回の同期待ち</p>;
   if (!allowed) return <p>{source.grant ? "履歴は共有対象外" : "旧版で取得不可"}</p>;
   return <div className="remote-graph" onKeyDown={e => {
     if (e.key === "Escape" && current) { e.preventDefault(); close(); }
@@ -173,10 +180,10 @@ export function ProjectGraphs({ view, nav, now, offline, rows }: {
   const groups = view.summary.groups.filter(g => view.summary.devices.some(d => Object.values(d.slots).some(s => s.groupId === g.groupId)));
   const group = nav.page.graph || groups[0]?.groupId;
   const sources = view.summary.devices.flatMap(pc => Object.entries(pc.slots).flatMap(([slotId, slot]) => {
-    if (slot.groupId !== group) return [];
+    if (slot.groupId !== group || slot.version && !retained(slot, now)) return [];
     const stopped = connection(pc.lastSeen, now) !== "online";
     const target = rows.find(r => r.slotId === slotId && r.r.main)?.r.text?.target;
-    return [{ name: pc.name, slotId, version: slot.version, grant: view.grants[slotId], target, stopped,
+    return [{ name: pc.name, slotId, version: slot.version, grant: slot.version ? view.grants[slotId] : undefined, target, stopped,
       status: offline ? "現在不明" : stopped ? "通信途絶" : slot.version ? "接続中" : "同期待ち" }];
   }));
   const selected = sources.some(s => s.slotId === nav.page.source) ? nav.page.source : sources[0]?.slotId;

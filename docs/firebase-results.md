@@ -2,6 +2,8 @@
 
 [実装順と受け入れ条件](firebase-plan.md) ｜ [設定の配置](firebase-environment.md) ｜ [運用手順](firebase-operations.md)
 
+F6 以降の本人用画面、管理、追加許可、2台の履歴を含む測定と未確認事項は[統合ボードの検証記録](unified-results.md)を参照。以下は F0〜F5 当時の記録。
+
 ## F0　通信契約と試験環境
 
 Windows、Node.js 24、JDK 21（JAVA_HOME）、Node と同じ場所にグローバル導入した Firebase CLI 15.39.0 を使用。リポジトリ直下で次を実行する。実設定やログインは不要。

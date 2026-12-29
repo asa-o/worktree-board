@@ -4,7 +4,8 @@ import { fromShared } from "../board-view/model.ts";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { snapshot, summary, type Summary } from "../cloud-contract/owner.ts";
-import { connection } from "../cloud-contract/notices.ts";
+import { freshness, retained } from "./status.ts";
+export { healthLabels } from "./status.ts";
 import { ApiError, request } from "./client.ts";
 
 export const refresh = () => window.dispatchEvent(new Event("board-refresh"));
@@ -40,11 +41,18 @@ export function useData() {
         const cache = new Map<string, Snapshot>();
         const missing: string[] = [];
         for (const pc of data.devices) for (const [id, slot] of Object.entries(pc.slots)) {
-          if (!slot.version) continue;
+          if (!retained(slot, Date.parse(data.now))) continue;
           const old = previous?.cache.get(id);
-          if (!slot.receivedAt || Date.parse(data.now) - Date.parse(slot.receivedAt) >= 30 * 86400000) continue;
           if (old && JSON.stringify(previous?.grants[id]) === JSON.stringify(grants[id]) && old.deviceId === pc.deviceId && old.version === slot.version && old.groupId === slot.groupId) cache.set(id, old);
           else missing.push(id);
+        }
+        if (!enabled || current !== version) return;
+        // 別枠の読み込みに失敗しても、失効を確認できた枠は表示に戻さない。
+        if (previous && (previous.history && !history || [...previous.cache.keys()].some(id =>
+          !data.devices.some(pc => pc.slots[id] && retained(pc.slots[id]!, Date.parse(data.now))) ||
+          JSON.stringify(previous?.grants[id]) !== JSON.stringify(grants[id])))) {
+          previous = { grants, history, summary: data, cache: new Map(cache), at, last: previous.last };
+          set(previous);
         }
         while (missing.length) {
           const keys = missing.splice(0, 8);
@@ -90,7 +98,6 @@ export function useData() {
   return { view, error, now };
 }
 
-export const healthLabels = { ok: "同期済み", failed: "同期失敗", partial: "一部取得失敗", pending: "同期待ち", oversized: "上限超過" };
 export const format = (at: string | number) => new Intl.DateTimeFormat("ja-JP", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 }).format(new Date(at));
@@ -104,12 +111,9 @@ export function combine({ summary, cache, grants }: View, now: number, offline: 
   return summary.devices.flatMap(pc => Object.entries(pc.slots).flatMap(([id, slot]) => {
     const item = cache.get(id);
     if (!item || item.deviceId !== pc.deviceId || item.version !== slot.version || slot.groupId !== item.groupId) return [];
-    const connected = connection(pc.lastSeen, now) === "online";
-    const fresh = !offline && connected && !slot.skew && slot.health === "ok" && !!slot.receivedAt &&
-      now - Date.parse(slot.receivedAt) < 600000;
+    if (!retained(slot, now)) return [];
+    const { status, fresh } = freshness(pc.lastSeen, slot, now, offline);
     const group = summary.groups.find(g => g.groupId === slot.groupId)?.name;
-    const status = offline ? "現在不明" : !connected ? "通信途絶" : slot.skew ? "時刻または同期遅延を確認" :
-      slot.health !== "ok" ? healthLabels[slot.health] : fresh ? "同期済み" : "前回値";
     return item.rows.map(r => {
       const grant = grants[id];
       const detail = grant?.options.includes("detail") ? item.details?.find(d => d.placeId === r.placeId) : undefined;

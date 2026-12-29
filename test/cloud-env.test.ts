@@ -14,6 +14,16 @@ test("実配備は demo・不一致・仮値・未知キーを拒否。ブラウ
   const { env, client } = deploySettings(projectId, t, w, s);
   assert.equal(env.BOARD_REGION, t.region);
   assert.deepEqual(client, { ...w, region: t.region });
+  const flags = { v2Enabled: "BOARD_V2_ENABLED", historyEnabled: "BOARD_HISTORY_ENABLED", managementEnabled: "BOARD_MANAGEMENT_ENABLED" } as const;
+  for (const [key, value] of Object.entries(flags)) {
+    const off = deploySettings(projectId, t, w, { ...s, [key]: false });
+    for (const flag of Object.values(flags)) {
+      assert.equal(env[flag], "true");
+      assert.equal(off.env[flag], String(flag !== value));
+    }
+    assert.deepEqual(off.client, client);
+    assert.throws(() => deploySettings(projectId, t, w, { ...s, [key]: "false" }));
+  }
   assert.throws(() => deploySettings("different", t, w, s));
   for (const extra of [{ projectId: "different" }, { ownerUid: "" }, { authDomain: "example.invalid" }, { apiKey: "demo-only" }]) {
     assert.throws(() => deploySettings(projectId, t, { ...w, ...extra }, s));

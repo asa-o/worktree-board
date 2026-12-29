@@ -29,7 +29,10 @@ export function History({ id, rows, version, open, jump, read }: {
       const detail = list[0];
       if (id && !detail) { warn("この通知は期限切れか解除済みです。"); return; }
     }
-    void load().catch(() => { if (active) warn("通知を読み込めませんでした。"); });
+    void load().catch(() => {
+      if (!active) return;
+      set([]); more(null); warn("通知を読み込めませんでした。");
+    });
     return () => { active = false; };
   }, [id, unread, version, count]);
   const item = items.find(n => n.id === id);

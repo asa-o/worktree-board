@@ -1,6 +1,9 @@
 {
   "ownerUid": "",
   "pushEnabled": false,
+  "v2Enabled": true,
+  "historyEnabled": true,
+  "managementEnabled": true,
   "serviceAccounts": {
     "ingest": "",
     "owner": "",

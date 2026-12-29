@@ -20,7 +20,7 @@ test("C24〜C26・C30 両起点、同時要求・期限・制限、版の変化�
   const q = { kind: "projectGraph", slotId };
   const work = (i: number) => ({ kind: "worktreeGraph", slotId, placeId: rows[i].placeId });
   const request = (data: object) => call(token, "v2/queries", data);
-  assert.equal((await call(secret, "v2/roots", root)).status, 200);
+  for (let i = 0; i < 2; i++) assert.equal((await (await call(secret, "v2/roots", root)).json()).prefetch, true);
   assert.equal((await request({ ...q, offset: 10 })).status, 400);
   assert.equal((await request({ ...q, path: "任意" })).status, 400);
   assert.equal((await request({ ...work(1), placeId: randomUUID() })).status, 403);
@@ -42,6 +42,10 @@ test("C24〜C26・C30 両起点、同時要求・期限・制限、版の変化�
   const ready = await (await call(token, "v2/queries/" + ticket.id)).json();
   assert.equal(ready.status, "ready");
   assert.deepEqual(ready.page.commits[99].parents, commits[99]!.parents);
+  assert.equal((await (await call(secret, "v2/roots", root)).json()).prefetch, false);
+  const dayLater = Date.now() + 86400000;
+  assert.equal((await readPage(database(), q, dayLater, false)).status, "ready");
+  assert.equal((await readPage(database(), { ...q, cursor: ready.next }, dayLater, true)).status, "offline");
   assert.equal((await request({ ...work(0), cursor: ready.next })).status, 403);
   assert.equal((await (await request({ ...q, cursor: ready.next })).json()).status, "pending");
   const continuation = await take();
@@ -64,6 +68,7 @@ test("C24〜C26・C30 両起点、同時要求・期限・制限、版の変化�
   assert.equal((await call(token, "v2/queries/" + ticket.id)).status, 403);
   assert.equal((await send({ job: waiting })).status, 403);
   for (let i = 0; i < 3; i++) await cleanup(db, Date.now(), Date.now() + 10000);
+  assert.equal((await db.doc("graphQueues/" + deviceId).get()).exists, false);
   for (const name of ["graphRequests", "graphPages", "graphCursors"]) {
     assert.equal((await db.collection(name).where("slotId", "==", slotId).get()).size, 0);
   }

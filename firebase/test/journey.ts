@@ -90,7 +90,30 @@ async function machine(t: TestContext, token: string, group: string, desk: boole
   const result = await readJob(db, service2, job, deviceId);
   assert.ok(result?.page);
   assert.equal((await call(secret, "v2/pages", result)).status, 200);
-  return { deviceId, slotId, head, placeId, lab };
+  async function revise() {
+    db.exec("DELETE FROM milestones");
+    for (const revision of [2, 3]) {
+      const next = applyReport(lab.db, revision === 2 ? "claude" : "codex", {
+        worktreeId, head, requestId: "req_changes_" + revision, taskId: first.taskId,
+        expectedRevision: revision - 1, stage: "testing", title: report.title,
+        verification: { status: revision === 2 ? "failed" : "passed", checked: "日付と地図の対応" },
+      }, new Date().toISOString(), head);
+      assert.equal(next.status, "accepted");
+    }
+    const current = boardService(lab.db, config, lab.run);
+    await current.rescan({});
+    const tick = Date.now() + 11000;
+    const packet = prepare(db, lab.db, current.confirmed(), tick)!;
+    const result = await call(secret, "v2/sync", JSON.parse(packet.body));
+    assert.equal(result.status, 200);
+    acknowledge(db, lab.db, packet, await result.json(), tick);
+    const update = eventBatch(db, deviceId)!;
+    assert.deepEqual(update.items.filter(i => i.task).map(i => [i.kind, i.task?.revision, i.task?.verification]),
+      [["report", 2, "failed"], ["handoff", 3, "passed"]]);
+    assert.equal((await call(secret, "v2/events", update)).status, 200);
+    assert.equal((await call(secret, "v2/events", update)).status, 200);
+  }
+  return { deviceId, slotId, head, placeId, lab, revise };
 }
 
 test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親・時系列・解除を確認", async t => {
@@ -141,10 +164,10 @@ test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親�
   await button("絞り込みを解除").click();
   await view.getByLabel("作業場所", { exact: true }).selectOption("追加のみ");
   await view.setViewportSize({ width: 390, height: 844 });
+  await view.screenshot({ path: join(out, "paired-narrow.png") });
   await button("詳細条件を開く").tap();
   await view.getByLabel("作業段階", { exact: true }).waitFor();
   await button("詳細条件を閉じる").tap();
-  await view.screenshot({ path: join(out, "paired-narrow.png") });
   await laptop.focus();
   await view.keyboard.press("Enter");
   await button("Git ツリー").tap();
@@ -185,12 +208,32 @@ test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親�
   await right.getByRole("button", { name: "ツリーに戻る" }).click();
   await left.locator(".commit-detail").waitFor();
   await right.locator(".commit-line").first().waitFor();
+  await browser.setOffline(true);
+  await view.getByRole("alert").filter({ hasText: "閲覧端末" }).waitFor();
+  assert.equal(await graphs.count(), 2);
+  await browser.setOffline(false);
+  await view.getByRole("alert").filter({ hasText: "閲覧端末" }).waitFor({ state: "detached" });
+  const device = database().doc("devices/" + note.deviceId);
+  await device.update({ lastSeen: new Date(Date.now() - 86400000).toISOString() });
+  await button("再取得").click();
+  await right.getByText("ノート · 通信途絶").waitFor();
+  await left.getByText("机 · 接続中").waitFor();
+  await right.locator(".commit-line").first().waitFor();
+  await note.revise();
+  await button("再取得").click();
+  await right.getByText("ノート · 接続中").waitFor();
+  await button("作業に戻る").click();
+  const timeline = view.locator(".journal");
+  await timeline.getByText(/版 3.*成功/).waitFor();
+  assert.equal(await timeline.getByText(/版 2.*失敗/).count(), 1);
+  await timeline.getByText(/引き継ぎ/).waitFor();
+  await button("Git 履歴").click();
   await call(token, "revoke", { deviceId: note.deviceId });
   await button("再取得").click();
   await right.waitFor({ state: "detached" });
   assert.equal(await graphs.count(), 1);
   assert.equal(note.lab.git(note.lab.linked, "rev-parse", "HEAD"), note.head);
-  assert.equal(note.lab.db.prepare("SELECT count(*) AS n FROM reports").get()!.n, 1);
+  assert.equal(note.lab.db.prepare("SELECT count(*) AS n FROM reports").get()!.n, 3);
   await call(token, "revoke", { deviceId: desk.deviceId });
   for (let i = 0; i < 3; i++) await cleanup(database(), Date.now(), Date.now() + 10000);
   await button("ログアウト").click();

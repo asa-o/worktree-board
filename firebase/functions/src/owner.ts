@@ -21,7 +21,10 @@ export function retire(db: Firestore, tx: Transaction, pc: Stored, slotId: strin
     tx.delete(db.doc("graphRoots/" + id));
     tx.delete(db.doc("viewDetails/" + id));
   }
-  if (!Object.keys(pc.slots).length) pc.offlineAt = null;
+  if (!Object.keys(pc.slots).length) {
+    pc.offlineAt = null;
+    tx.delete(db.doc("graphQueues/" + pc.deviceId));
+  }
   tx.set(db.collection("cleanup").doc(key), { deviceId: pc.deviceId, slotId: slotId ?? null, due: now });
   tx.set(db.collection("devices").doc(pc.deviceId), slotId ? pc : { active: false });
 }

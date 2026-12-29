@@ -4,6 +4,7 @@ import { production, web } from "../src/cloud-contract/environment.ts";
 const account = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\.iam\.gserviceaccount\.com$/);
 export const server = z.strictObject({
   ownerUid: z.string().regex(/^[\w-]{0,128}$/), pushEnabled: z.boolean(),
+  v2Enabled: z.boolean().default(true), historyEnabled: z.boolean().default(true), managementEnabled: z.boolean().default(true),
   serviceAccounts: z.strictObject({ ingest: account, owner: account, delivery: account, maintenance: account }),
 });
 
@@ -22,6 +23,8 @@ export function deploySettings(project: string, input: unknown, client: unknown,
     client: { ...w.data, region },
     env: {
       BOARD_REGION: region, BOARD_OWNER_UID: s.data.ownerUid, BOARD_WEB_ORIGIN: "https://" + w.data.authDomain,
+      BOARD_V2_ENABLED: String(s.data.v2Enabled), BOARD_HISTORY_ENABLED: String(s.data.historyEnabled),
+      BOARD_MANAGEMENT_ENABLED: String(s.data.managementEnabled),
       BOARD_PUSH_ENABLED: String(s.data.pushEnabled),
       ...Object.fromEntries(Object.entries(s.data.serviceAccounts).map(([k, v]) => ["BOARD_" + k.toUpperCase() + "_SERVICE_ACCOUNT", v])),
     },

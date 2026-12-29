@@ -24,7 +24,7 @@ Windows の本人専用、リポジトリ・共有フォルダ・クラウド同
 | --- | --- |
 | [firebase-target.json](examples/firebase/firebase-target.example.json) | Firebase コンソールの「プロジェクトの設定」→「全般」で **プロジェクト ID** を確認。`region` は Functions の配備先。初期案は東京。各 PC はこれだけを使って受信先を決定し、送信資格は端末ごとに別途発行する |
 | [firebase-web.json](examples/firebase/firebase-web.example.json) | 「全般」→「マイアプリ」の Web アプリの SDK 構成から `projectId / apiKey / authDomain / appId / messagingSenderId` を転記。`vapidPublicKey` は「Cloud Messaging」→「ウェブプッシュ証明書」の**公開鍵**。通知の導入前は空でよい |
-| [firebase-server.json](examples/firebase/firebase-server.example.json) | `ownerUid` は Authentication のユーザー一覧で本人を確認して設定する。`pushEnabled` は配信試験まで `false`。`serviceAccounts` は受信、所有者 API、配信、定期点検に割り当てる IAM 実行アカウントのメールアドレス。鍵ファイルは不要 |
+| [firebase-server.json](examples/firebase/firebase-server.example.json) | `ownerUid` は Authentication のユーザー一覧で本人を確認して設定する。`pushEnabled` は配信試験まで `false`。`v2Enabled`、`historyEnabled`、`managementEnabled` は省略時 `true`。追加の送受信、履歴取得、管理操作を個別に停止できる。`serviceAccounts` は受信、所有者 API、配信、定期点検に割り当てる IAM 実行アカウントのメールアドレス。鍵ファイルは不要 |
 
 - ひな形は項目の見本。実環境の準備時は必要なものだけを上の保存先に別名でコピーし、コピー先で編集する。Git 管理下のひな形を実値に書き換えない。スマホへのファイル配置は不要。
 - [表示名とプロジェクト ID](https://firebase.google.com/docs/projects/learn-more) は別の項目。作成済みの表示名から ID を推測しない。実配備時には対象 ID、Web 構成、認証ドメイン、CLI の明示的な `--project` 指定を照合する。初版で使うドメインは `<projectId>.firebaseapp.com`。不一致、仮値、`demo-` の ID では実配備を止める。
@@ -42,7 +42,7 @@ Windows の本人専用、リポジトリ・共有フォルダ・クラウド同
 
 1. **PWA**　Firebase の [Web 用 API キー](https://firebase.google.com/docs/projects/api-keys)などは公開されたクライアントから読める。用途と制限を確認し、実値は配備時だけ許可リストで注入する。[Vite の公開変数](https://vite.dev/guide/env-and-mode)にサーバー設定を入れない。`process.env` 全体や JSON 一式の埋め込みは禁止。許可 UID の判定はサーバー側で行う。
 2. **配備用ディレクトリ**　配備処理は毎回空の `staging` 配下に必要なファイルだけを集める。`firebase/firebase.json` を基準に、相対配置を保ち、Hosting の公開先を `hosting/dist/`、Functions のソースを `functions/` に限定。ローカル版の `dist/` は別物。Git の除外、Functions のアップロード除外、Hosting の公開範囲を個別に確認する。
-3. **Functions の非機密設定**　配備時だけ `staging\<配備ごとの ID>\functions\.env.<projectId>` に `BOARD_REGION`、`BOARD_OWNER_UID`、`BOARD_PUSH_ENABLED`、`BOARD_WEB_ORIGIN`、`BOARD_{INGEST,OWNER,DELIVERY,MAINTENANCE}_SERVICE_ACCOUNT` を生成する。リージョンは接続先から、Web オリジンは照合済みの認証ドメインと HTTPS から決める。改行や未知の項目を拒否。CLI に読み込ませたファイルはソースアーカイブと Hosting から除外する。リージョンと実行アカウントは配備時のパラメーターとして渡す。
+3. **Functions の非機密設定**　配備時だけ `staging\<配備ごとの ID>\functions\.env.<projectId>` に `BOARD_REGION`、`BOARD_OWNER_UID`、`BOARD_PUSH_ENABLED`、`BOARD_V2_ENABLED`、`BOARD_HISTORY_ENABLED`、`BOARD_MANAGEMENT_ENABLED`、`BOARD_WEB_ORIGIN`、`BOARD_{INGEST,OWNER,DELIVERY,MAINTENANCE}_SERVICE_ACCOUNT` を生成する。リージョンは接続先から、Web オリジンは照合済みの認証ドメインと HTTPS から決める。改行や未知の項目を拒否。CLI に読み込ませたファイルはソースアーカイブと Hosting から除外する。リージョンと実行アカウントは配備時のパラメーターとして渡す。
 4. **初期状態**　所有者 UID が空の間は全データ API を拒否し、配信も停止。最初にログインしたアカウントに自動付与しない。本人の UID 確認後に再配備する。配信は明示的な有効値と通知先の許可が両方そろったときだけ。実行アカウントが空のまま権限の広い既定アカウントで実配備しない。
 5. **秘密**　[Admin SDK のデフォルト認証](https://firebase.google.com/docs/admin/setup)で Functions の実行権限を利用する。VAPID 秘密鍵を取り出さない。追加の秘密が必要になったときだけ [Secret Manager](https://firebase.google.com/docs/functions/config-env?hl=en) の `defineSecret` を使い、必要な関数だけに関連付ける。平文の環境ファイルやコマンド引数には書かない。終了・異常時に一時配備物を整理し、検証記録には設定値を転記しない。
 

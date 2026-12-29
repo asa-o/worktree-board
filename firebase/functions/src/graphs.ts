@@ -32,9 +32,11 @@ export async function publish(db: Firestore, input: unknown, secret: string, now
       !grant.options.includes("worktreeGraph") || !saved.rows.some(r => r.placeId === place &&
         r.presence === "registered" && r.git.state !== "bare"))) throw new Refusal();
     const ref = db.doc("graphRoots/" + data.slotId);
-    const old = await tx.get(ref);
+    // 同じ起点の再送でも、前回の先頭ページが未着・追い出し済みなら取り直す。
+    const first = data.project && await tx.get(db.doc("graphPages/" + pageKey(
+      { slotId: data.slotId, kind: "projectGraph" }, data.project, 0)));
     tx.set(ref, { ...data, expiresAt: iso(now + retention) });
-    return { prefetch: !!data.project && (!old.exists || old.get("project") !== data.project || old.get("expiresAt") <= iso(now)) };
+    return { prefetch: !!first && (!first.exists || first.get("expiresAt") <= iso(now)) };
   });
 }
 

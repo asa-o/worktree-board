@@ -1,3 +1,4 @@
+import { details } from "./details.ts";
 import { options, registration2 } from "../cloud-contract/view.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -14,7 +15,7 @@ import { bindings, openState, stop, transaction, type Binding } from "./state.ts
 
 export interface LocalInfo {
   enabled: boolean; message?: string; pending?: Registration | ReturnType<typeof registration2.parse>; bindings: Binding[];
-  preview?: ReturnType<typeof extract>;
+  preview?: ReturnType<typeof extract> & { details?: ReturnType<typeof details> };
 }
 export type LocalApi = (input?: unknown) => LocalInfo;
 export function shareBoard(file: string, source: DatabaseSync, service: BoardService) {
@@ -46,14 +47,21 @@ export function localShare(file: string, board: () => Board,
   } else error = "メモリ DB では共有できません。";
   const api: LocalApi = input => {
     if (error) return { enabled: false, bindings: [], message: error };
-    let preview: ReturnType<typeof extract> | undefined;
+    let preview: LocalInfo["preview"];
     if (input) {
       const a = action.parse(input);
       if ("project" in a) {
         const b = board();
         if (a.project.startsWith("repo_pending_") || !b.projects.some(p => p.monitoring && p.id === a.project)) throw new RequestError(400, "監視状態を確認してください。");
-        if (a.kind === "preview") preview = extract(b, a.project, a.allow, () => randomUUID());
-        else {
+        if (a.kind === "preview") {
+          const temporary = new Map<string, string>();
+          const identify = (raw: string) => {
+            if (!temporary.has(raw)) temporary.set(raw, randomUUID());
+            return temporary.get(raw)!;
+          };
+          preview = extract(b, a.project, a.allow, identify);
+          if (a.options.includes("detail") && !preview.partial) preview.details = details(b, a.project, preview.rows, identify);
+        } else {
           init(true);
           const list = bindings(db!);
           if (list.length >= 16 || list.some(v => v.project === a.project)) throw new RequestError(409, "登録済みまたは上限です。");

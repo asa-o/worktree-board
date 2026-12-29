@@ -1,3 +1,4 @@
+import { freshness, retained } from "../src/remote/status.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -58,4 +59,22 @@ test("C18 手動変更だけが右ペインの選択を移す", () => {
   assert.equal(pick("a", false, undefined, true, true), undefined);
   assert.equal(pick(null, false, "b", true, true), null);
   assert.equal(pick(undefined, false, "b", true, false), undefined);
+});
+
+test("C29 途絶・前回値・部分失敗を現在の稼働に含めず、24時間後の復帰と30日の失効を区別", () => {
+  const now = Date.now(), at = new Date(now).toISOString();
+  const slot = { health: "ok" as const, receivedAt: at, skew: false, fields: [], version: 1, groupId: randomUUID() };
+  const after = (seconds: number, seen = at) => freshness(seen, slot, now + seconds * 1000, false);
+  assert.equal(after(179).fresh, true);
+  assert.deepEqual(after(180), { fresh: false, status: "通信途絶" });
+  const newer = new Date(now + 590000).toISOString();
+  assert.equal(after(599, newer).fresh, true);
+  assert.deepEqual(after(600, newer), { fresh: false, status: "前回値" });
+  assert.deepEqual(freshness(at, slot, now, true), { fresh: false, status: "現在不明" });
+  assert.equal(freshness(at, { ...slot, health: "partial" }, now, false).fresh, false);
+  const day = 86400000, back = new Date(now + day).toISOString();
+  assert.equal(after(86400, back).fresh, false);
+  assert.equal(freshness(back, { ...slot, receivedAt: back, version: 2 }, now + day, false).fresh, true);
+  assert.ok(retained(slot, now + day));
+  assert.ok(!retained(slot, now + day * 30));
 });

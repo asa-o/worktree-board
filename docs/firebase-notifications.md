@@ -39,8 +39,8 @@
 2. 「この端末で通知を受け取る」を押したときだけ権限を求める。拒否されたら再要求を繰り返さず、設定の案内と履歴を表示する。テスト通知は別の明示操作とする。
 3. [FCM Web の登録手順](https://firebase.google.com/docs/cloud-messaging/web/get-started)に従う。Web Push 用の公開 VAPID 鍵と既存の Service Worker 登録を指定。`onRegistered` を先に購読し、`register` で取得した Firebase Installation ID（FID）を所有者 API に送る。クライアントと [Admin SDK の fid 指定](https://firebase.google.com/docs/cloud-messaging/send/admin-sdk)を一緒に固定・検証する。登録情報や VAPID 秘密鍵をログに出さない。
 4. 通知先にはブラウザ別のランダムな登録 ID、FID、登録世代、別名、最終登録日時、対象 PC・グループ・種類、休止時間帯と IANA タイムゾーンを持たせる。既定は全対象・標準の種類・休止なし。最大5端末。日付をまたぐ休止にも対応し、休止中の通知は履歴だけ。解除後のまとめ送りはしない。
-5. 再起動時のコールバックと FID 変更時に同じ登録 ID を更新する。FID が変わる場合は世代を進める。同じ FID の二重登録を防ぐ。権限取消、登録解除、ログアウト時はサーバーで無効化し、[unregister](https://firebase.google.com/docs/reference/js/messaging)・ローカル購読情報の整理を行う。明示的に再許可するまで自動再登録を禁じる。
-6. オフラインのログアウトではローカルの表示と認証を先に消し、サーバー側の解除が未確認と知らせる。紛失した端末は別の端末から配信を解除し、必要なら Auth のセッションも失効させる。送信済みの通知は回収できない。[無効になった FID](https://firebase.google.com/docs/cloud-messaging/manage-tokens) は送信時の世代と一致するときだけ無効化し、未更新90日でも整理する。
+5. 管理セッション中に、再起動時のコールバックと FID 変更時に同じ登録 ID を更新する。FID が変わる場合は世代を進める。同じ FID の二重登録を防ぐ。管理画面での登録解除時はサーバーで無効化し、[unregister](https://firebase.google.com/docs/reference/js/messaging)・ローカル購読情報の整理を行う。明示的に再許可するまで自動再登録を禁じる。
+6. 閲覧画面からのログアウトでは表示を消し、端末の購読解除を試みてからログアウトする。サーバー側は管理画面で解除を確認する。紛失した端末は別の端末から配信を解除し、必要なら Auth のセッションも失効させる。送信済みの通知は回収できない。[無効になった FID](https://firebase.google.com/docs/cloud-messaging/manage-tokens) は送信時の世代と一致するときだけ無効化し、未更新90日でも整理する。
 
 ## 3. 重複・順序逆転・未達を扱う
 
@@ -76,4 +76,4 @@ sequenceDiagram
 - FCM は[エンドツーエンド暗号化ではない](https://firebase.google.com/docs/cloud-messaging/customize-messages/set-message-type)。データのみのメッセージに、版と意味を含まない通知 ID だけを入れる。通知 ID も開発情報を復元できない値とする。トピックへの一斉配信は使わない。
 - [前面では onMessage、背面では onBackgroundMessage](https://firebase.google.com/docs/cloud-messaging/web/receive-messages)を使う。前面はアプリ内の案内と再取得、背面は Service Worker の `showNotification` に一本化。OS には「Worktree Board」「確認が必要な作業があります」の固定文だけを出す。通常終了などにも同じ文言を使用する。
 - `notificationclick` を FCM の読み込み前に登録。形式を検証した ID から同一オリジンの `/#/notifications/{noticeId}` だけを構築する。既存ウィンドウがあれば前面に戻す。外部 URL や任意の操作を受け取らない。
-- ログインを求められた場合は復帰先の ID だけを一時保持する。本人確認と閲覧許可を通過し、詳細の表示に成功してから既読とする。作業場所が消えた場合は発生時の記録を表示。期限切れ・権限解除・不明 ID は内容を返さず通知一覧へ案内する。
+- ログインを求められた場合は復帰先の ID だけを一時保持する。本人確認と閲覧許可を通過してから詳細を開く。既読は管理画面の「既読にする」で明示的に記録する。作業場所が消えた場合は発生時の記録を表示。期限切れ・権限解除・不明 ID は内容を返さず通知一覧へ案内する。

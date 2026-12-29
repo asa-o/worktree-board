@@ -138,6 +138,11 @@ test("C21・C22・C32 v2 の詳細と送信位置を別 DB に保存し、未対
   assert.doesNotMatch(next.body + JSON.stringify(changed), /非公開|session_|wt_|repo_|task_|path|subject/);
   postpone(f.current(), next, Date.now() + 11000);
   assert.equal(f.send(5000), undefined);
+  f.restart();
+  const resume = f.send(61000)!;
+  assert.equal(JSON.parse(resume.body).kind, "pulse");
+  f.ack(resume);
+  assert.equal(JSON.parse(f.send()!.body).v, 2);
   assert.equal(f.source.prepare("PRAGMA user_version").get()!.user_version, 4);
   f.board.projects[0]!.monitoring = false;
   assert.equal(JSON.parse(f.send()!.body).kind, "retire");

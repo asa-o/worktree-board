@@ -4,7 +4,7 @@
 
 **再開時の現在地**　F0〜F5 のローカル実装と短時間試験を実施。[検証記録](firebase-results.md)と[導入・停止・復旧](firebase-operations.md)を参照。個別の環境の運用状況は公開文書に記録しない。
 
-**統合ボードの実装を依頼された場合**　[画面設計](unified-board.md)、[次期の通信契約案](unified-board-sync.md)、[F6〜F12 の実装計画](unified-board-plan.md)の順に読み、F6 から進める。既存の v1 の許可を維持する。以下の初回実装用の依頼文と手順は F0〜F5 の記録。
+**統合ボードの続き**　[画面](unified-board.md)、[通信契約](unified-board-sync.md)、[F6〜F12 の実装と検証](unified-results.md)を確認する。既存の v1 の許可を維持し、配備・切り戻しには[運用手順](firebase-operations.md)を使う。以下の初回実装用の依頼文と手順は F0〜F5 の記録。
 
 ## 次のセッションに渡す依頼文
 
