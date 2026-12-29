@@ -7,7 +7,7 @@ import { serve } from "../src/board/server.ts";
 import { boardService } from "../src/board/service.ts";
 import { settings } from "../src/board/settings.ts";
 import { sequence } from "../src/git/database.ts";
-import { attention, comparisonLabel, included, initial, isMain, select } from "../src/ui/view.ts";
+import { activitySource, attention, comparisonLabel, concern, included, initial, isMain, latest, select } from "../src/ui/view.ts";
 import { keyword, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 
@@ -50,6 +50,58 @@ test("U1 メイン4件と追加100件から件名、枝、パス、IDを検索�
   assert.equal(past.rows[0]!.snapshot.integration.state, "included");
   assert.equal(past.rows[0]!.archived, "ended");
   assert.equal(service.detail(past.rows[0]!.id).events.length, 3);
+});
+
+test("最終活動は初回の先端日時を使い、再取得や比較先の更新では動かず、作業場所の変化で進む", async t => {
+  const { main, linked, db, configs, run, commit } = gitLab(t);
+  const config = settings();
+  config.save(configs({}));
+  let now = Date.now() + 60_000;
+  const service = boardService(db, config, run, { now: () => now });
+  const rescan = async () => {
+    now += 60_000;
+    await service.rescan({});
+    return service.list(false).rows.find(row => row.snapshot.path === linked)!;
+  };
+  const first = await rescan();
+  const at = first.snapshot.committedAt!;
+  assert.ok(at);
+  assert.equal(latest(first), at);
+  assert.equal(activitySource(first, at), "先端のコミット");
+  commit(main, "比較先.txt");
+  const updated = await rescan();
+  assert.notEqual(updated.snapshot.observedAt, first.snapshot.observedAt);
+  assert.notEqual(updated.snapshot.targetHead, first.snapshot.targetHead);
+  assert.equal(latest(updated), at);
+  writeFileSync(join(linked, "追加.txt"), "新規");
+  const modified = await rescan();
+  assert.equal(latest(modified), new Date(now).toISOString());
+  assert.equal(activitySource(modified, latest(modified)!), "Git の変化を検出");
+  assert.equal(latest(await rescan()), latest(modified));
+  commit(linked, "追加.txt");
+  assert.equal(latest(await rescan()), new Date(now).toISOString());
+});
+
+test("要確認の順位と最終活動順を区別し、日時不明は末尾、保管済みは終了日時を使う", t => {
+  const service = samples(t, true);
+  const board = service.list(false);
+  const ranked = select(board, initial).rows;
+  const ranks = ranked.map(row => concern(row)[0]);
+  assert.deepEqual(ranks, ranks.toSorted((a, b) => a - b));
+  assert.deepEqual([...new Set(ranks)], [1, 2, 3, 4, 5]);
+  const conflict = ranked[0]!;
+  const unknown = ranked.find(row => !row.snapshot.committedAt && !row.sessions.length && !row.progress)!;
+  assert.equal(latest(unknown), undefined);
+  assert.equal(latest(conflict), conflict.sessions[0]?.at);
+  const reported = ranked.find(row => row.progress?.task?.title === "訪問日の地図ラベル")!;
+  assert.equal(latest(reported), reported.progress!.task!.reportedAt);
+  const recent = { ...unknown, snapshot: { ...unknown.snapshot, gitChangedAt: board.observedAt } };
+  const subset = { ...board, rows: [reported, conflict, recent] };
+  assert.deepEqual(select(subset, initial).rows, [conflict, reported, recent]);
+  assert.deepEqual(select(subset, { ...initial, order: "最終活動順" }).rows, [recent, conflict, reported]);
+  assert.equal(latest(select(board, { ...initial, order: "最終活動順" }).rows.at(-1)!), undefined);
+  const history = service.list(true).rows[0]!;
+  assert.equal(latest(history), history.endedAt);
 });
 
 test("メインの場所、比較先のブランチ、同じ先端の別ブランチを区別する", async t => {

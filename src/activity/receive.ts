@@ -20,11 +20,33 @@ const input = z.object({
   event_id: key.nullish(), turn_id: key.nullish(), tool_use_id: key.nullish(),
   agent_id: key.nullish(), subagent_id: key.nullish(), parent_session_id: key.nullish(),
   is_subagent: z.boolean().optional(),
+  last_assistant_message: z.unknown().optional(),
 });
 const cursor = z.strictObject({
   ordinal: z.int().nonnegative(), at: z.string(), turn: turnRef.nullable(),
   ambiguous: z.boolean(), lastStart: z.string().nullable(),
 });
+
+// Claude の Stop には質問専用のフラグがない。末尾の問いかけと、その後に選択肢だけが続く場合を拾う。
+// 本文はこの場で破棄し、会話ファイルを読みに行かない。
+function asksForReply(message: unknown) {
+  if (typeof message !== "string") return false;
+  const lines = message.slice(-4096).split("\n").map(line => line.trim()).filter(Boolean);
+  const asks = (line: string) => {
+    if (line.startsWith(">")) return false;
+    const end = line.slice(-120).replace(/[*_~]+$/, "").trimEnd();
+    if (/[?？]$|(?:ですか|ますか|ませんか|でしょうか|ましょうか|よろしいか)[。.]?$/.test(end)) return true;
+    // 「何かあればお知らせください」など、任意の追加依頼を促す結びは除く。
+    if (/(?:あれば|ありましたら|ございましたら|必要なら|お気軽に)[^。！？]{0,24}[。！!]?$/.test(end)) return false;
+    return /(?:教えて|お知らせ|お聞かせ|選んで|お選び|ご回答|ご指定|ご返信|ご指示)(?:ください|下さい)[。！!]?$/.test(end) ||
+      /(?:回答|返信|返事|指示)(?:をお待ちして(?:います|おります)|待ちです)[。！!]?$/.test(end);
+  };
+  if (asks(lines.at(-1) ?? "")) return true;
+  const option = /^(?:[-*+]|(?:\d+|[A-Za-z])[.)、）]|[①-⑩])\s+/;
+  let options = 0;
+  while (option.test(lines.at(-1 - options) ?? "")) options++;
+  return options >= 2 && asks(lines.at(-1 - options) ?? "");
+}
 
 // 同一セッションの発番から公開までを排他する。前のプロセスが強制終了した場合も復旧できる。
 async function acquire(lock: string) {
@@ -117,6 +139,9 @@ export async function receive(root: string, product: Source, raw: unknown, obser
       const state = statSync(target, { throwIfNoEntry: false }) ? cursor.parse(readFile(target, 2048)) :
         { ordinal: 0, at: "", turn: null, ambiguous: false, lastStart: null };
       numberEvent(event, state, salt);
+      // 通常の Stop と同じイベントID・終了処理を使い、照合できた親の通知だけを区別する。
+      if (product === "claude" && kind === "turn.stopped" && !child && !event.uncertain &&
+          asksForReply(value.last_assistant_message)) event.kind = "turn.question";
       const checked = activityEvent.parse(event);
       publish(target, state);
       publish(join(folder, randomUUID() + ".ready"), checked);

@@ -27,7 +27,13 @@ export interface BoardRow {
   sessions: Session[];
 }
 
-export type Activity = "idle" | "running" | "permission" | "stopped" | "interrupted" |
+// セッションは最終通知の降順。監視開始前の作業は先端のコミット日時だけが手がかりになる。
+export function lastActivity(row: BoardRow) {
+  return [row.progress?.task?.reportedAt, row.sessions[0]?.at, row.snapshot.gitChangedAt]
+    .filter((at): at is string => !!at).sort().at(-1) ?? row.snapshot.committedAt;
+}
+
+export type Activity = "idle" | "running" | "permission" | "awaiting_answer" | "stopped" | "interrupted" |
   "failed" | "ended" | "moved" | "stale";
 
 export interface Session {

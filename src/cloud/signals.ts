@@ -36,7 +36,7 @@ function delayed(source: DatabaseSync, e: Event): Signal["kind"] | undefined {
   if (e.kind === "permission.requested") return binding.state === "permission" ? "permission" : undefined;
   const latest = source.prepare(`SELECT seq FROM events WHERE worktree_id=? AND held IS NULL AND parent_key IS NULL
     AND kind LIKE 'turn.%' ORDER BY observed_at DESC,seq DESC LIMIT 1`).get(e.worktree_id);
-  if (latest?.seq !== e.seq || binding.state !== "stopped") return;
+  if (latest?.seq !== e.seq || binding.state !== (e.kind === "turn.question" ? "awaiting_answer" : "stopped")) return;
   const reports = source.prepare("SELECT * FROM reports WHERE source=? AND session_key=? AND turn_ref=?")
     .all(product, key, turn) as unknown as StoredReport[];
   if (!reports.length) return "missing";
@@ -88,7 +88,7 @@ export function collect(db: DatabaseSync, source: DatabaseSync, board: Board, b:
       } else {
         const events = source.prepare(`SELECT e.* FROM events e JOIN worktrees w ON w.id=e.worktree_id
           WHERE w.repo_id=? AND e.seq>? AND e.seq<=? AND e.held IS NULL AND e.parent_key IS NULL
-          AND e.kind IN ('permission.requested','turn.stopped','turn.failed','turn.interrupted') ORDER BY e.seq`)
+          AND e.kind IN ('permission.requested','turn.stopped','turn.question','turn.failed','turn.interrupted') ORDER BY e.seq`)
           .all(b.project, prior.seq!, tail.seq!) as unknown as Event[];
         for (const e of events) {
           if (!e.turn_ref) continue;

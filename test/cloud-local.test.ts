@@ -30,6 +30,18 @@ test("C1 選択した確定行だけを匿名化し、表示件名・秘密・�
   assert.equal(extract(board, item.projectId, [], () => randomUUID()).rows.length, 25);
   assert.equal(extract(board, item.projectId, [], () => randomUUID()).partial, true);
 });
+test("C1 回答待ちはローカルに残し、共有時は応答終了とまとめる", t => {
+  const board = samples(t, true).confirmed();
+  const item = board.rows.find(r => r.sessions.some(a => a.state === "awaiting_answer"))!;
+  const waiting = item.sessions.find(a => a.state === "awaiting_answer")!;
+  item.sessions.unshift({ ...waiting, state: "stopped", key: "other", at: "2026-12-28T00:00:00.000Z" });
+  const { rows } = extract(board, item.projectId, [], () => randomUUID());
+  assert.deepEqual(rows.flatMap(r => r.activity).filter(a => a.at === waiting.at), [
+    { source: "claude", child: false, state: "stopped", at: waiting.at, count: 2 },
+  ]);
+  assert.equal(waiting.state, "awaiting_answer");
+});
+
 test("C3 Windows の現在のユーザーだけで復号する DPAPI 往復", { skip: process.platform !== "win32" }, () => {
   const input = randomBytes(32);
   const saved = dpapi(input, true);

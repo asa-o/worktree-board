@@ -9,7 +9,7 @@ import { activityEvent, type Source } from "../src/contracts.ts";
 import { boardService } from "../src/board/service.ts";
 import { settings } from "../src/board/settings.ts";
 import { openBoard, sequence } from "../src/git/database.ts";
-import { initial, select } from "../src/ui/view.ts";
+import { concern, initial, latest, primary, select } from "../src/ui/view.ts";
 import { gitLab } from "./git-lab.ts";
 
 const hook = join(import.meta.dirname, "../src/activity/hook.ts");
@@ -195,6 +195,73 @@ for (const source of products) {
     } finally { resumed.close(); }
   });
 }
+
+test("A1 Claude の質問は回答待ちとし、本文を残さず、報告漏れと次の依頼を独立して扱う", async t => {
+  const { service, root, folder, db, send, advance, detail, id } = await prepare(t);
+  const first = await send("claude", "UserPromptSubmit");
+  const question = await send("claude", "Stop", { last_assistant_message: secret + " の表示はどちらにしますか？" });
+  assert.equal(question?.kind, "turn.question");
+  assert.equal(question.turnRef, first?.turnRef);
+  for (const path of [folder, join(root, "cursors")]) {
+    for (const file of readdirSync(path)) assert.doesNotMatch(readFileSync(join(path, file), "utf8"), /example-test-only|どちら/);
+  }
+  advance();
+  const row = detail().row;
+  assert.equal(primary(row.sessions)?.state, "awaiting_answer");
+  assert.equal(primary(row.sessions)?.missingReport, true);
+  assert.equal(service.diagnostics().reception.sources.claude.missingReports, 1);
+  assert.equal(latest(row), question.observedAt);
+  assert.deepEqual(concern(row), [2, "Claude の質問を確認"]);
+  const waiting = select(service.list(false), { ...initial, query: "回答待ち" });
+  assert.equal(waiting.rows[0]?.id, id);
+  assert.deepEqual(waiting.counts.slice(0, 3), [1, 1, 0]);
+  assert.doesNotMatch(JSON.stringify([detail(), db.prepare("SELECT * FROM events").all()]),
+    /example-test-only|どちら|"stage"|"verification"/);
+  await send("claude", "PostToolUse");
+  advance(600_000);
+  await service.idle();
+  assert.equal(detail().activity[0]?.held, "closed");
+  assert.equal(primary(detail().row.sessions)?.state, "awaiting_answer");
+  const next = await send("claude", "UserPromptSubmit");
+  advance();
+  assert.notEqual(next?.turnRef, first?.turnRef);
+  assert.equal(primary(detail().row.sessions)?.state, "running");
+  assert.equal(select(service.list(false), { ...initial, query: "回答待ち" }).rows.length, 0);
+  await send("claude", "Stop", { last_assistant_message: "変更しました。" });
+  advance();
+  assert.equal(primary(detail().row.sessions)?.state, "stopped");
+  await service.close();
+});
+
+test("A2 末尾の質問と選択肢を識別し、途中の問いや引用、別製品、子、古い終了では回答待ちにしない", async t => {
+  const { send, advance, detail, service } = await prepare(t);
+  for (const [text, expected] of [
+    ["**この案で進めますか？**  \n", true], ["Which one?", true], ["どちらにしますか。", true],
+    ["希望の形式を教えてください。", true], ["どれにしますか？\n\n1. 旅行\n2. 読書", true],
+    ["ご回答をお待ちしています。", true], ["不明点があればお知らせください。", false],
+    [undefined, false], [42, false], ["質問ですか？\n解決しました。", false],
+    ["> 進めますか？", false], ["「進めますか？」", false], ["ご確認ください。", false],
+  ] as const) {
+    await send("claude", "UserPromptSubmit");
+    const event = await send("claude", "Stop", { last_assistant_message: text });
+    assert.equal(event?.kind, expected ? "turn.question" : "turn.stopped");
+  }
+  const question = { last_assistant_message: "このまま進めますか？" };
+  assert.equal((await send("codex", "Stop", { ...question, turn_id: "c" }))?.kind, "turn.stopped");
+  assert.equal((await send("claude", "Stop", { ...question, agent_id: "child", turn_id: "d" }))?.kind, "turn.stopped");
+  await send("claude", "UserPromptSubmit", { turn_id: "current" });
+  await send("claude", "Stop", { ...question, turn_id: "previous" });
+  advance();
+  assert.equal(detail().activity[0]?.held, "turn");
+  assert.equal(primary(detail().row.sessions)?.state, "running");
+  await send("claude", "Stop", { ...question, turn_id: "current" });
+  advance();
+  assert.equal(primary(detail().row.sessions)?.state, "awaiting_answer");
+  await send("claude", "SessionEnd");
+  advance();
+  assert.equal(primary(detail().row.sessions)?.state, "ended");
+  await service.close();
+});
 
 test("A1 10分の更新途絶と復帰・別の作業場所への移動を独立して扱う", async t => {
   const { service, detail, send, advance, main } = await prepare(t);

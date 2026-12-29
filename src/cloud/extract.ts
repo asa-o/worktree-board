@@ -32,11 +32,13 @@ export function extract(board: Board, project: string, allow: Field[], identify:
     const activity: Row["activity"] = [];
     for (const session of sessions) {
       const child = !!session.parent;
-      const found = activity.find(a => a.source === session.source && a.child === child && a.state === session.state);
+      // 質問の推定はローカル表示に限り、共有先には従来の応答終了として集計する。
+      const state = session.state === "awaiting_answer" ? "stopped" : session.state;
+      const found = activity.find(a => a.source === session.source && a.child === child && a.state === state);
       if (found) {
         found.count++;
         if (session.at > found.at) found.at = session.at;
-      } else activity.push({ source: session.source, child, state: session.state, at: session.at, count: 1 });
+      } else activity.push({ source: session.source, child, state, at: session.at, count: 1 });
     }
     const t = p?.task, c = s.changes;
     const optional = { title: t?.title, branch: s.branch, target: s.target, next: t?.next,

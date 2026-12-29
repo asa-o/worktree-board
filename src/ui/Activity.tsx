@@ -1,5 +1,5 @@
 import { Activity, Radio, X } from "lucide-react";
-import type { BoardRow, Detail, Reception } from "../board/model.ts";
+import type { Board, BoardRow, Detail, Reception } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
 import { Modal } from "./Settings.tsx";
 import { included, live, notifications, primary, products, stages, stamp, states } from "./view.ts";
@@ -20,9 +20,11 @@ export function connection(reception: Reception, source: Source) {
   return lastAt ? "受信あり" : "未確認";
 }
 
-export function Diagnostics({ reception, close }: { reception: Reception; close: () => void }) {
+export function Diagnostics({ board, close }: { board: Board; close: () => void }) {
+  const { reception, observedAt } = board;
   return <Modal label="連携診断" close={close}>
     <header><h2><Radio />連携診断</h2><button className="icon" aria-label="診断を閉じる" onClick={close}><X /></button></header>
+    <p>Git の最終走査　{observedAt ? stamp(observedAt) : "未走査"}</p>
     {reception.enabled ? <>
       <p>受信箱の未処理 {reception.pending}件 ・ 起動後の不正または対象外の通知 {reception.invalid}件</p>
       {reception.overdue && <p className="warning">受信箱に24時間以上残っている通知があります。監視停止中のプロジェクトと保存先を確認してください。</p>}
@@ -70,7 +72,7 @@ export function ActivityCell({ row }: { row: BoardRow }) {
 
 export function Sessions({ row }: { row: BoardRow }) {
   const { sessions } = row;
-  return <section className="sessions">
+  return <section className={row.archived ? "sessions archived" : "sessions"}>
     <h3>担当と稼働<span>{sessions.length ? sessions.length + " セッション" : "未接続"}</span></h3>
     {sessions.map(s => <div className="session" key={s.source + s.key}>
       <span>{products[s.source]} <code>{s.key}</code>{s.parent && "（子）"}</span>
@@ -82,6 +84,8 @@ export function Sessions({ row }: { row: BoardRow }) {
       <p className="warning">複数セッションが稼働中です。編集するファイルの重複に注意してください。</p>}
     {!row.archived && sessions.some(s => s.state === "permission") &&
       <p className="warning">承認の判断は要求元の製品で行ってください。</p>}
+    {!row.archived && sessions.some(s => s.state === "awaiting_answer") &&
+      <p className="warning">Claude の返答の末尾から回答待ちと推定しました。質問は Claude で確認してください。</p>}
     {sessions.some(s => s.state === "stale") && <p>10分以上通知がありません。長い処理が続いている可能性があります。</p>}
     {!row.progress?.task && <p className="muted">作業段階・次の作業・検証結果は未報告です。</p>}
   </section>;

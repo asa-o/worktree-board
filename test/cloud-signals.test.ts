@@ -77,6 +77,17 @@ test("C10 60秒未報告と後着の完了を別々に残す", t => {
   report("done", "partial", 61);
   assert.deepEqual(tick(62).map(s => s.kind), ["missing", "done"]);
 });
+test("C10 回答待ちでも60秒の猶予と報告の有無を従来どおり判定する", t => {
+  const missing = timeline(t);
+  missing.event("turn.question", 0);
+  assert.deepEqual(missing.tick(59), []);
+  assert.deepEqual(missing.tick(60).map(s => s.kind), ["missing"]);
+  const reported = timeline(t);
+  reported.event("turn.question", 0);
+  reported.report("designing", "not_run", 30);
+  assert.deepEqual(reported.tick(60).map(s => s.kind), ["stopped"]);
+});
+
 test("C10 失敗直後の成功は履歴だけ、未採用の完了は判断待ち", t => {
   const { tick, report } = timeline(t);
   report("awaiting_review", "failed", 1);

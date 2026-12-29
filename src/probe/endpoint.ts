@@ -14,14 +14,15 @@ function send(res: ServerResponse, type: string, payload: object) {
 }
 
 // 各 CLI が読む最小限の固定応答。外部モデルや認証は使わない。
-function messages(res: ServerResponse, id: string, tool?: Tool) {
+function messages(res: ServerResponse, id: string, tool: Tool | undefined, question: boolean) {
   const usage = { input_tokens: 1, output_tokens: 1 };
   send(res, "message_start", { message: {
     id: "msg_" + id, type: "message", role: "assistant", model: "claude-sonnet-4-6",
     content: [], stop_reason: null, stop_sequence: null, usage,
   } });
   const block = tool ? { type: "tool_use", id: "toolu_" + id, name: tool.name, input: {} } : { type: "text", text: "" };
-  const delta = tool ? { type: "input_json_delta", partial_json: JSON.stringify(tool.input) } : { type: "text_delta", text: "試験終了" };
+  const delta = tool ? { type: "input_json_delta", partial_json: JSON.stringify(tool.input) } :
+    { type: "text_delta", text: question ? "試験終了。どちらの案にしますか？" : "試験終了" };
   send(res, "content_block_start", { index: 0, content_block: block });
   send(res, "content_block_delta", { index: 0, delta });
   send(res, "content_block_stop", { index: 0 });
@@ -40,7 +41,7 @@ function responses(res: ServerResponse, id: string, tool?: Tool) {
   send(res, "response.completed", { response: { ...response, status: "completed", output: [item] } });
 }
 
-export const scenarios = ["normal", "denied", "untrusted", "unsupported", "stopped", "interrupt", "move"] as const;
+export const scenarios = ["normal", "denied", "untrusted", "unsupported", "stopped", "interrupt", "move", "question"] as const;
 export type Scenario = typeof scenarios[number];
 
 export type Step = (round: number, input: string, last: string, tools: string) =>
@@ -90,7 +91,7 @@ export async function endpoint(product: Source, lab: Lab, scenario: Scenario, st
       tool = product === "claude"
         ? { name: "Read", input: { file_path: join(lab.cwd, "absent.txt") } }
         : { name: "exec_command", input: { cmd: "exit 7", login: false } };
-    } else if (seen.requests === reportAt && seen.listed && seen.context && turnRef) {
+    } else if (scenario !== "question" && seen.requests === reportAt && seen.listed && seen.context && turnRef) {
       if (scenario === "normal") {
         seen.failedTool = product === "claude" ? /does not exist|not found/i.test(last) : /(?:exited with code|exit code:) 7/i.test(last);
       }
@@ -110,7 +111,8 @@ export async function endpoint(product: Source, lab: Lab, scenario: Scenario, st
       seen.denied = /denied|declined|rejected|requires approval|requires permission|permission to use|haven't granted|not allowed/i.test(last);
     }
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
-    (product === "claude" ? messages : responses)(res, String(seen.requests), tool);
+    if (product === "claude") messages(res, String(seen.requests), tool, scenario === "question");
+    else responses(res, String(seen.requests), tool);
     res.end();
   });
   server.listen(0, "127.0.0.1");

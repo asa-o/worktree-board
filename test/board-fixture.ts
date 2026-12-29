@@ -94,6 +94,8 @@ export function samples(t: TestContext, activity = false, source?: ReturnType<ty
   add(0, "claude", "turn.started", 152);
   add(4, "codex", "turn.stopped", 172);
   add(5, "claude", "turn.interrupted", 281);
+  add(6, "claude", "turn.started", 160);
+  add(6, "claude", "turn.question", 65);
   add(12, "codex", "tool.used", 360);
   add(97, "claude", "session.started", 940);
   applyEvents(db, events, instant);
@@ -113,6 +115,7 @@ export function samples(t: TestContext, activity = false, source?: ReturnType<ty
   report(1, "codex", "録音タイマーのずれを修正", "testing", "一時停止からの復帰を確認する", 95);
   report(0, "claude", "訪問日の地図ラベル", "awaiting_merge", "本流への反映を確認", 90);
   report(5, "claude", "再生速度の設定", "awaiting_review", "速度の選択肢をレビュー", 310);
+  report(6, "claude", "カレンダーの祝日表示", "designing", "祝日の配色を決める", 72);
   report(12, "codex", "旅程表の訪問日表示", "awaiting_merge", "地図の変更を取り込む", 420);
   report(14, "claude", "カレンダーのキーボード移動", "awaiting_merge", "次のリリースへ統合", 530);
   report(17, "codex", "再生速度のプリセット", "on_hold", "初期値の決定待ち", 670);
