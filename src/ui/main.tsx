@@ -1,3 +1,5 @@
+import { fromLocal, pick } from "../board-view/model.ts";
+import { Priority } from "../board-view/Reading.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -12,8 +14,8 @@ import { Inspector, InspectorHead, MainBadge, ProjectMark, Result } from "./Deta
 import { GitHistory, WorktreeGraph } from "./GitHistory.tsx";
 import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
-  activitySource, branchName, categories, changed, changes, changeText, clock, concern, initial, isMain, isTargetBranch, latest,
-  loadFilters, monthDay, orders, products, scopes, select, stages, stamp, title, type Filters,
+  branchName, categories, changed, changes, changeText, clock, initial, isMain, isTargetBranch,
+  loadFilters, monthDay, orders, products, scopes, select, stages, stamp, type Filters,
 } from "./view.ts";
 import "./style.css";
 import { MemoButton, Memos } from "./Memos.tsx";
@@ -176,9 +178,8 @@ function Row({ row, project, selected, choose }: {
 }) {
   const { snapshot: s, id } = row;
   const task = row.progress?.task;
-  const [priority, reason] = concern(row);
-  const at = latest(row);
-  const main = isMain(s);
+  const value = fromLocal(row);
+  const { at, main } = value;
   const rowClass = main ? "grid row main-tree" : "grid row";
   if (s.integration.reason === "inspecting") return <div className={rowClass} aria-busy="true">
     <span className="feature"><small className="caption">{main && <MainBadge />}{project.name}</small>
@@ -205,11 +206,11 @@ function Row({ row, project, selected, choose }: {
       <small className={task && !main ? "mobile" : "caption"}>
         {main && <MainBadge />}{s.bare ? "管理用リポジトリ" : task ? "機能名" : "先端の件名"}
       </small>
-      <strong>{title(row)}</strong>
+      <strong>{value.title}</strong>
       <span className="branch"><ProjectMark project={project} />
         <span>{project.name}{!s.bare && <><span className="slash"> / </span><code>{branchName(s)}</code></>}</span>
       </span>
-      {reason && <small className="warning"><b className={"priority rank" + priority}>優先{priority}</b><span>{reason}</span></small>}
+      <Priority value={value} />
     </span>
     {s.bare ? <span className="bare">作業ファイルなし</span> : <>
       <ActivityCell row={row} />
@@ -225,7 +226,7 @@ function Row({ row, project, selected, choose }: {
         <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
       </span>
     </>}
-    {at ? <time className="row-time" dateTime={at} title={activitySource(row, at) + " " + stamp(at)}>
+    {at ? <time className="row-time" dateTime={at} title={value.basis + " " + stamp(at)}>
       <span>{monthDay(at)}</span> {clock(at)}
     </time> : <span className="row-time" title="活動日時が不明です">—</span>}
   </button>;
@@ -298,9 +299,7 @@ function App() {
     // 表示条件を操作したときだけ選び直す。走査や通知で条件から外れた行は保持する。
     const filtersChanged = previousFilters.current !== filters;
     previousFilters.current = filters;
-    if (selected === null || inList) return;
-    if (selected !== undefined && !filtersChanged) return;
-    choose(wide ? firstRow : null);
+    choose(pick(selected, !!inList, firstRow, filtersChanged, wide));
   }, [board, filters, firstRow, inList, wide, selected]);
   useEffect(() => {
     if (board && filters.project && !board.projects.some(p => p.id === filters.project)) filter({ project: "" });

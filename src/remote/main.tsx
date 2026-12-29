@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useNavigation } from "./navigation.ts";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { Bell, CircleAlert, Monitor, Radio, RefreshCw } from "lucide-react";
@@ -13,35 +14,14 @@ import { current, disable, message, serviceWorker } from "./messaging.ts";
 import { payload } from "../cloud-contract/push.ts";
 import "./style.css";
 
-const route = () => /^#\/notifications\/([a-f0-9]{64})$/.exec(location.hash)?.[1] ?? "";
 function Board() {
   const { view, error, now } = useData();
   const { banner, clear } = usePush(!!view);
-  const [tab, show] = useState(route() ? "通知" : "作業");
-  const [notice, focus] = useState(route);
-  const [selected, select] = useState("");
+  const nav = useNavigation();
+  const { page: { tab, notice }, go } = nav;
   const [scope, filter] = useState("すべて");
-  const position = useRef(0);
-  useEffect(() => {
-    function navigate() { focus(route()); show("通知"); refresh(); }
-    window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
-  }, []);
-  function open(id: string) {
-    history.replaceState(null, "", id ? "/#/notifications/" + id : "/");
-    focus(id); show("通知");
-  }
-  function change(name: string) {
-    if (notice) open("");
-    show(name);
-  }
-  function choose(key: string) {
-    if (!selected && key) position.current = scrollY;
-    select(key);
-    if (!key || matchMedia("(max-width: 800px)").matches) {
-      requestAnimationFrame(() => window.scrollTo(0, key ? 0 : position.current));
-    }
-  }
+  const open = (id: string) => go({ tab: "通知", notice: id });
+  const change = (tab: string) => go({ tab, notice: "" });
   if (!view) return <main><article>{error || "作業状況を確認中…"}{error && <button onClick={refresh}>再取得</button>}</article></main>;
   const data = view.summary;
   const rows = combine(view, now, !!error);
@@ -64,13 +44,13 @@ function Board() {
       <div className="stats">{stats.map(({ name, Icon, n }) => <button key={name}
         className={scope === name ? "marked" : ""} onClick={() => {
           if (name === "未読") open("");
-          else { filter(scope === name ? "すべて" : name); choose(""); }
+          else { filter(scope === name ? "すべて" : name); }
         }}><span><Icon />{name}</span><b>{error && name !== "未読" ? "—" : n}</b></button>)}</div>
       <small>全 PC の集計 · 通信途絶は PC 数、未読は通知数です。絞り込みは一覧に適用します。</small>
-      <Work data={data} rows={rows} scope={scope} filter={filter} selected={selected} choose={choose} now={now} />
+      <Work data={data} rows={rows} scope={scope} filter={filter} nav={nav} now={now} />
     </div>
     {tab === "通知" && <History id={notice} rows={rows} version={data.now} open={open}
-      jump={key => { change("作業"); filter("すべて"); choose(key); }} />}
+      jump={key => { go({ tab: "作業", selected: key, tree: false }); }} />}
     {tab === "接続と設定" && <div className="stack"><Connections data={data} refresh={refresh} /><Push data={data} /></div>}
   </main>;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { page, titles, type Notice, type Page } from "../cloud-contract/notices.ts";
-import { products, results, stages } from "../ui/view.ts";
+import { products, results, stages } from "../board-view/labels.ts";
 import { request } from "./client.ts";
 import { format, refresh, type Entry } from "./data.ts";
 
@@ -33,7 +33,7 @@ export function History({ id, rows, version, open, jump }: {
     return () => { active = false; };
   }, [id, unread, version, count]);
   const item = items.find(n => n.id === id);
-  const key = item?.slotId + "/" + item?.signal?.placeId;
+  const key = item?.deviceId + "/" + item?.slotId + "/" + item?.signal?.placeId;
   const entry = rows.find(e => e.key === key);
   useEffect(() => {
     if (!item || item.readAt) return;
@@ -58,7 +58,7 @@ export function History({ id, rows, version, open, jump }: {
         item.slotId && <p>現在の一覧にこの作業場所はありません。</p>}
     </article>}
     {!id && !items.length && <p>表示する通知はありません。</p>}
-    {!id && items.map(n => <button className="line notice" onClick={() => open(n.id)} key={n.id}>
+    {!id && items.map(n => <button id={"notice-" + n.id} className="line notice" onClick={() => open(n.id)} key={n.id}>
       <span>{!n.readAt && <b>未読　</b>}{titles[n.kind]}</span><small>{format(n.createdAt)}</small></button>)}
     {!id && next && <button onClick={() => extend(n => n + 1)}>さらに読み込む</button>}
   </section>;

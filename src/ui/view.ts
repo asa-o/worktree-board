@@ -1,3 +1,4 @@
+import { compare, fromLocal } from "../board-view/model.ts";
 import { type Board, type BoardRow, type Project } from "../board/model.ts";
 import { cleanupCandidate } from "../board/cleanup.ts";
 import type { ActivityEvent, Stage } from "../contracts.ts";
@@ -11,7 +12,7 @@ export const changes = ["すべての変更", "変更あり", "変更なし", "�
 export * from "../board-view/labels.ts";
 export * from "../board-view/local.ts";
 import { orders, stages, products, states } from "../board-view/labels.ts";
-import { attention, branchName, changed, changeText, comparisonLabel, concern, included, isMain, latest, live, sessionStates, title } from "../board-view/local.ts";
+import { attention, branchName, changed, changeText, comparisonLabel, concern, included, isMain, live, sessionStates } from "../board-view/local.ts";
 export const notifications: Record<ActivityEvent["kind"], string> = {
   "session.started": "セッション開始", "session.ended": "セッション終了", "turn.started": "処理開始",
   "turn.stopped": "応答終了", "turn.question": "質問を残して終了", "turn.interrupted": "中断", "turn.failed": "応答エラー", "tool.used": "ツール実行",
@@ -108,13 +109,9 @@ export function select(board: Board, filters: Filters) {
     return !filters.project || row.projectId === filters.project;
   });
   const counts = categories.map(category => pool.filter(row => matches(row, category, projects.get(row.projectId)!)).length);
-  const rows = pool.filter(row => matches(row, filters.category, projects.get(row.projectId)!)).sort((a, b) => {
-    const first = filters.order === "要確認を優先" ? concern(a)[0] - concern(b)[0] :
-      filters.order === "件名順" ? title(a).localeCompare(title(b), "ja") : 0;
-    return first || (latest(b) ?? "").localeCompare(latest(a) ?? "") ||
-      Number(isMain(b.snapshot)) - Number(isMain(a.snapshot)) ||
-      a.id.localeCompare(b.id);
-  });
+  const rows = pool.filter(row => matches(row, filters.category, projects.get(row.projectId)!))
+    .map(row => ({ row, value: fromLocal(row) }))
+    .sort((a, b) => compare(a.value, b.value, filters.order)).map(e => e.row);
   if (filters.target) targets.add(filters.target);
   return { projects, targets: [...targets].sort(), projectCounts, counts, rows,
     all: [...projectCounts.values()].reduce((a, b) => a + b, 0) };

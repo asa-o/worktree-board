@@ -1,5 +1,8 @@
+import { Changes, GitResult } from "../board-view/Reading.tsx";
+export { MainBadge } from "../board-view/Reading.tsx";
+import { MainBadge } from "../board-view/Reading.tsx";
 import { useState, type ReactNode } from "react";
-import { CheckCircle2, CircleDashed, FileText, GitBranch, GitCommitHorizontal, GitGraph, House, RefreshCw, X } from "lucide-react";
+import { FileText, GitBranch, GitCommitHorizontal, GitGraph, RefreshCw, X } from "lucide-react";
 import { CopyValue } from "./CopyValue.tsx";
 import { cleanupBlocker } from "../board/cleanup.ts";
 import type { BoardRow, Detail, Project, Recheck, Snapshot } from "../board/model.ts";
@@ -10,7 +13,7 @@ import { Override } from "./Settings.tsx";
 import { ActivityHistory, Sessions } from "./Activity.tsx";
 import { Progress, ProgressHistory } from "./Progress.tsx";
 import {
-  activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, included, isMain, isTargetBranch, latest, stamp, title,
+  activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, isMain, isTargetBranch, latest, stamp, title,
 } from "./view.ts";
 
 export function ProjectMark({ project }: { project: Project }) {
@@ -18,15 +21,8 @@ export function ProjectMark({ project }: { project: Project }) {
   return <span className={"mark color" + color} aria-hidden="true">{[...project.name][0]?.toUpperCase()}</span>;
 }
 
-export function MainBadge() {
-  return <span className="main-badge"><House aria-hidden="true" />メイン</span>;
-}
-
 export function Result({ value }: { value: Snapshot }) {
-  const status = comparisonState(value);
-  const Icon = included(value) ? CheckCircle2 : status === "outside" || status === "reference" ? GitBranch : CircleDashed;
-  return <span className={"result " + status}><Icon />{comparisonLabel(value)}
-    {status === "outside" && value.integration.ahead !== undefined && " " + value.integration.ahead + "件"}</span>;
+  return <GitResult status={comparisonState(value)} ahead={value.integration.ahead} />;
 }
 
 function Evidence({ integration: git }: { integration: Integration }) {
@@ -134,11 +130,7 @@ function GitStatus({ row, project, busy, save }: {
     {archived === "ended" && s.target && s.head && project.monitoring && <Recompare id={row.id} />}
     <section>
       <h3>未コミット変更<span className={c && !c.tracked && !c.untracked ? "muted" : "warning"}>{changeText(s)}</span></h3>
-      {c && <dl>
-        <dt>追跡中</dt><dd>{c.tracked}件（ステージ済み {c.staged} ・ 未ステージ {c.unstaged}）</dd>
-        <dt>未追跡</dt><dd>{c.untracked}項目</dd>
-        <dt>内訳</dt><dd>競合 {c.conflicts}件 ・ 改名 {c.renamed}件</dd>
-      </dl>}
+      <Changes value={c} />
     </section>
   </>;
 }

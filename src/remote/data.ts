@@ -1,7 +1,8 @@
+import { fromShared } from "../board-view/model.ts";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { snapshot, summary, type Summary, type Snapshot } from "../cloud-contract/owner.ts";
-import { connection, titles } from "../cloud-contract/notices.ts";
+import { connection } from "../cloud-contract/notices.ts";
 import { ApiError, request } from "./client.ts";
 
 export const refresh = () => window.dispatchEvent(new Event("board-refresh"));
@@ -26,7 +27,7 @@ export function useData() {
         for (const pc of data.devices) for (const [id, slot] of Object.entries(pc.slots)) {
           if (!slot.version) continue;
           const old = previous?.cache.get(id);
-          if (old && old.version >= slot.version) cache.set(id, old);
+          if (old && old.deviceId === pc.deviceId && old.version === slot.version && old.groupId === slot.groupId) cache.set(id, old);
           else missing.push(id);
         }
         while (missing.length) {
@@ -73,11 +74,6 @@ export function useData() {
 }
 
 export const healthLabels = { ok: "同期済み", failed: "同期失敗", partial: "一部取得失敗", pending: "同期待ち", oversized: "上限超過" };
-export const attention = {
-  ...titles, conflicts: "競合あり", multiple: "複数セッションが稼働中", pending: "関連付け待ち",
-  outside: "完了報告後も履歴外", outdated: "先端の照合が必要", head: "報告と異なる先端",
-  git: "Git 要確認", stale: "更新途絶",
-};
 export const format = (at: string | number) => new Intl.DateTimeFormat("ja-JP", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 }).format(new Date(at));
@@ -90,19 +86,19 @@ export function ago(at: string, now: number) {
 export function combine({ summary, cache }: View, now: number, offline: boolean) {
   return summary.devices.flatMap(pc => Object.entries(pc.slots).flatMap(([id, slot]) => {
     const item = cache.get(id);
-    if (!item) return [];
+    if (!item || item.deviceId !== pc.deviceId || item.version !== slot.version || slot.groupId !== item.groupId) return [];
     const connected = connection(pc.lastSeen, now) === "online";
     const fresh = !offline && connected && !slot.skew && slot.health === "ok" && !!slot.receivedAt &&
       now - Date.parse(slot.receivedAt) < 600000;
     const group = summary.groups.find(g => g.groupId === slot.groupId)?.name;
     const status = offline ? "現在不明" : !connected ? "通信途絶" : slot.skew ? "時刻または同期遅延を確認" :
       slot.health !== "ok" ? healthLabels[slot.health] : fresh ? "同期済み" : "前回値";
-    return item.rows.map(r => ({
-      key: id + "/" + r.placeId, pc, slot, group, r, status, fresh, received: item.receivedAt,
-      running: fresh && r.activity.some(a => a.state === "running" || a.state === "permission"),
-      review: fresh && !!r.attention,
-    }));
-  })).sort((a, b) => Number(b.review) - Number(a.review) || Number(b.running) - Number(a.running) ||
-    b.r.observedAt.localeCompare(a.r.observedAt));
+    return item.rows.map(r => {
+      const value = fromShared(pc.deviceId, id, r);
+      return { key: value.key, value, pc, slot, slotId: id, group, r, status, fresh, received: item.receivedAt,
+        running: fresh && value.activity.some(a => a.state === "running" || a.state === "permission"),
+        review: fresh && value.priority < 5 };
+    });
+  }));
 }
 export type Entry = ReturnType<typeof combine>[number];
