@@ -81,6 +81,42 @@ test("プロジェクトの追加は専用の登録画面、設定は選択中�
   }
 });
 
+test("フォルダの選択でパスだけを反映し、キャンセルや失敗でも手入力と下書きを保つ", async t => {
+  const { main, db, run } = gitLab(t);
+  let calls = 0;
+  const service = boardService(db, settings(), run, { pickFolder: async () => {
+    if (++calls === 1) return null;
+    if (calls === 2) throw new Error("開けない");
+    return main;
+  } });
+  const page = await browser(t, service);
+  await page.getByRole("button", { name: "プロジェクトを追加" }).click();
+  const dialog = page.getByRole("dialog");
+  const path = dialog.getByLabel(/絶対パス/);
+  const pick = dialog.getByRole("button", { name: "フォルダを選択" });
+  await path.fill("入力中");
+  await dialog.getByLabel(/表示名/).fill("旅の手帳");
+  await dialog.getByLabel(/既定の比較先/).fill("main");
+  await pick.click();
+  await pick.waitFor();
+  assert.equal(await path.inputValue(), "入力中");
+  await pick.click();
+  await dialog.getByText(/直接入力/).waitFor();
+  assert.equal(await path.inputValue(), "入力中");
+  assert.ok(await path.isEditable());
+  await page.setViewportSize({ width: 390, height: 840 });
+  await checkWidths(page);
+  await pick.click();
+  await pick.waitFor();
+  assert.equal(await path.inputValue(), main);
+  assert.equal(await dialog.getByLabel(/表示名/).inputValue(), "旅の手帳");
+  assert.equal(await dialog.getByLabel(/既定の比較先/).inputValue(), "main");
+  assert.equal(service.list(false).projects.length, 0);
+  await dialog.getByRole("button", { name: "登録して走査" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(service.list(false).projects[0]?.name, "旅の手帳");
+});
+
 test("未登録の3項目と編集内容を保存データの往復で失わず、登録成功と明示クリアで空にする", async t => {
   const { main, run, db } = gitLab(t);
   const service = boardService(db, settings(), run);

@@ -85,6 +85,38 @@ test("ループバックの API は認証・Host・Origin・JSON・登録IDを�
   } finally { await server.close(); }
 });
 
+test("フォルダ選択は本人の空の POST だけで開き、多重起動、パス指定、エラーの流出を防ぐ", async t => {
+  const { main, db, run } = gitLab(t);
+  const picked = Promise.withResolvers<string>();
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  const service = boardService(db, settings(), run, { pickFolder: async () => {
+    if (++calls === 1) { started.resolve(); return picked.promise; }
+    if (calls === 2) return null;
+    if (calls === 3) return "//example.invalid/share";
+    throw new Error("secret-example");
+  } });
+  const server = await serve(service, 0, new Map());
+  t.after(() => server.close());
+  const url = server.origin + "/api/folder";
+  const headers = { origin: server.origin, authorization: "Bearer " + server.token, "Content-Type": "application/json" };
+  const post = (body = "{}") => fetch(url, { method: "POST", headers, body });
+  assert.equal((await fetch(url, { headers })).status, 404);
+  assert.equal((await fetch(url, { method: "POST", headers: { origin: server.origin } })).status, 401);
+  assert.equal((await fetch(url, { method: "POST", headers: { ...headers, origin: "https://example.invalid" } })).status, 403);
+  assert.equal((await post('{"path":"example"}')).status, 400);
+  assert.equal(calls, 0);
+  const request = post();
+  await started.promise;
+  assert.equal((await post()).status, 409);
+  picked.resolve(main);
+  assert.deepEqual(await (await request).json(), { path: main });
+  assert.deepEqual(await (await post()).json(), { path: null });
+  assert.equal((await post()).status, 503);
+  assert.doesNotMatch(await (await post()).text(), /secret-example/);
+  assert.equal(service.list(false).projects.length, 0);
+});
+
 test("登録・重複防止・比較先・再取得・監視停止と履歴を再起動後も維持する", async t => {
   const { main, linked, data, db, run, git, commit } = gitLab(t);
   const file = join(data, "設定.json");

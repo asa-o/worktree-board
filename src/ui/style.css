@@ -303,6 +303,12 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
 .settings h2 svg { color: var(--teal); width: 21px; height: 21px; }
 .no-projects { display: grid; justify-items: center; gap: 12px; padding: 20px 0; }
 .project-path { background: var(--soft); padding: 10px; border-radius: 7px; }
+.folder-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; }
+.folder-field label { grid-column: 1 / -1; }
+.folder-field button { min-height: 38px; padding: 7px 10px; }
+@media (max-width: 460px) {
+  .folder-field { grid-template-columns: minmax(0, 1fr); }
+}
 .settings label, .override label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .settings form, .override form { display: grid; gap: 16px; }
 .settings p, .override form p { color: var(--muted); font-size: 13px; }

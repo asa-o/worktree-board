@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { FolderGit2, Plus, Settings2, X } from "lucide-react";
+import { FolderGit2, FolderOpen, Plus, Settings2, X } from "lucide-react";
 import type { Erasure, Project, Retention } from "../board/model.ts";
 import { api, type Save } from "./api.ts";
 
@@ -66,9 +66,24 @@ export function Registration({ busy, initial, dismiss, save }: Pick<Options, "bu
   const [draft, setDraft] = useState(initial);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+  const [picker, setPicker] = useState<AbortController>();
+  const pathId = useId();
+  useEffect(() => () => picker?.abort(), [picker]);
   const close = () => { if (!working) dismiss(draft); };
+  async function browse() {
+    const controller = new AbortController();
+    setPicker(controller);
+    setMessage("");
+    try {
+      const { path } = await api<{ path: string | null }>("folder", {}, "POST", controller.signal);
+      if (path) setDraft(previous => ({ ...previous, path }));
+    } catch (error) {
+      if (!controller.signal.aborted) setMessage((error as Error).message);
+    } finally { setPicker(undefined); }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (working || picker) return;
     const name = draft.name.trim();
     const target = draft.target.trim();
     setMessage("");
@@ -83,9 +98,14 @@ export function Registration({ busy, initial, dismiss, save }: Pick<Options, "bu
     <header><h2><FolderGit2 />プロジェクトを登録</h2><button className="icon" disabled={working} aria-label="登録を閉じる" onClick={close}><X /></button></header>
     <form onSubmit={submit} autoComplete="off">
       <p>リポジトリのルートを指定すると、すべてのワークツリーを自動で検出します。</p>
-      <label>信頼するローカルリポジトリの絶対パス
-        <input required name="path" value={draft.path} onChange={e => setDraft({ ...draft, path: e.target.value })} placeholder="D:\サンプル\日記" />
-      </label>
+      <div className="folder-field">
+        <label htmlFor={pathId}>信頼するローカルリポジトリの絶対パス</label>
+        <input id={pathId} required name="path" value={draft.path} readOnly={!!picker || working}
+          onChange={e => setDraft({ ...draft, path: e.target.value })} placeholder="D:\サンプル\日記" />
+        <button className="secondary" type="button" disabled={!!picker || working} onClick={browse}>
+          <FolderOpen />{picker ? "選択中…" : "フォルダを選択"}
+        </button>
+      </div>
       <label>表示名（任意）<input name="name" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })}
         maxLength={100} placeholder="フォルダ名を使用" /></label>
       <label>既定の比較先（任意・ローカルブランチ）
@@ -95,9 +115,9 @@ export function Registration({ busy, initial, dismiss, save }: Pick<Options, "bu
       <small>閉じても、このページを再読み込みするまで入力内容を保持します。</small>
       {message && <p className="warning" role="alert">{message}</p>}
       <footer>
-        <button className="link" type="button" disabled={working || !(draft.path || draft.name || draft.target)}
+        <button className="link" type="button" disabled={working || !!picker || !(draft.path || draft.name || draft.target)}
           onClick={() => { setDraft(emptyRegistration); setMessage(""); }}>入力をクリア</button>
-        <button className="primary" disabled={busy || working}><Plus />{working ? "登録中…" : "登録して走査"}</button>
+        <button className="primary" disabled={busy || working || !!picker}><Plus />{working ? "登録中…" : "登録して走査"}</button>
       </footer>
     </form>
   </Modal>;

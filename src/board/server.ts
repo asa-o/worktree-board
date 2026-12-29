@@ -69,6 +69,14 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     const remove = /^\/api\/repositories\/([\w-]+)\/erasure$/.exec(url!);
     const check = /^\/api\/worktrees\/([\w-]+)\/recheck$/.exec(url!);
     const task = /^\/api\/tasks\/([\w-]+)\/(reports|links)$/.exec(url!);
+    if (method === "POST" && url === "/api/folder") {
+      z.strictObject({}).parse(input);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      response.once("close", cancel);
+      try { return await service.pickFolder(controller.signal); }
+      finally { response.off("close", cancel); }
+    }
     if (method === "POST" && url === "/api/rescan") await service.rescan(input);
     else if (method === "POST" && url === "/api/retention") service.keep(input);
     else if (method === "POST" && remove) service.removal(remove[1]!, input);
