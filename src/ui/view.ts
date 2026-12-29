@@ -1,4 +1,4 @@
-import type { Activity, Board, BoardRow, Project, Session, Snapshot } from "../board/model.ts";
+import { lastActivity, type Activity, type Board, type BoardRow, type Project, type Session, type Snapshot } from "../board/model.ts";
 import type { ActivityEvent, BoardReport, Stage } from "../contracts.ts";
 import type { Reporter } from "../progress/model.ts";
 import { labels, reasons } from "../git/labels.ts";
@@ -7,7 +7,7 @@ export const categories = ["すべて", "要確認", "稼働中", "取り込み�
 export type Category = typeof categories[number];
 export const scopes = ["すべて", "メインのみ", "追加のみ"] as const;
 export const changes = ["すべての変更", "変更あり", "変更なし", "競合", "取得不可"] as const;
-export const orders = ["優先度順", "観測順", "件名順"] as const;
+export const orders = ["要確認を優先", "最終活動順", "件名順"] as const;
 export const products = { claude: "Claude Code", codex: "Codex", user: "利用者" };
 export const stages: Record<Stage, string> = {
   unreported: "未報告", researching: "調査中", designing: "設計中", implementing: "実装中",
@@ -45,6 +45,8 @@ export const initial: Filters = {
 export function loadFilters(): Filters {
   try {
     const input = JSON.parse(localStorage.getItem("board.filters") ?? "null");
+    if (input?.order === "優先度順") input.order = "要確認を優先";
+    if (input?.order === "観測順") input.order = "最終活動順";
     if (input && categories.includes(input.category) && changes.includes(input.change) && orders.includes(input.order) &&
       ["project", "query", "target"].every(key => typeof input[key] === "string") &&
       ["", ...Object.keys(products)].includes(input.source ?? "") && ["", ...Object.keys(stages)].includes(input.stage ?? "") &&
@@ -119,10 +121,15 @@ export function attention(row: Snapshot, sessions: Session[] = []) {
 }
 
 export function latest(row: BoardRow) {
-  if (row.endedAt) return row.endedAt;
-  return [row.progress?.task?.reportedAt, row.sessions[0]?.at, row.snapshot.gitChangedAt]
-    .filter((at): at is string => !!at).sort().at(-1) ??
-    row.snapshot.observedAt;
+  return row.endedAt ?? lastActivity(row);
+}
+
+export function activitySource(row: BoardRow, at: string) {
+  if (at === row.endedAt) return row.archived === "task" ? "保管" : "登録終了";
+  if (at === row.progress?.task?.reportedAt) return "進捗報告";
+  if (at === row.snapshot.gitChangedAt) return "Git の変化を検出";
+  if (at === row.sessions[0]?.at) return "エージェントの活動";
+  return "先端のコミット";
 }
 
 export function title(row: BoardRow) {
@@ -160,8 +167,10 @@ export function subject(row: Snapshot) {
 }
 
 const date = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "long" });
+const day = new Intl.DateTimeFormat("ja-JP", { month: "numeric", day: "numeric" });
 const time = new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 export function stamp(at: string) { return date.format(new Date(at)); }
+export function monthDay(at: string) { return day.format(new Date(at)); }
 export function clock(at: string) { return time.format(new Date(at)); }
 
 function matches(item: BoardRow, category: Category) {
@@ -212,11 +221,10 @@ export function select(board: Board, filters: Filters) {
   });
   const counts = categories.map(category => pool.filter(row => matches(row, category)).length);
   const rows = pool.filter(row => matches(row, filters.category)).sort((a, b) => {
-    const first = filters.order === "優先度順" ? concern(a)[0] - concern(b)[0] :
+    const first = filters.order === "要確認を優先" ? concern(a)[0] - concern(b)[0] :
       filters.order === "件名順" ? title(a).localeCompare(title(b), "ja") : 0;
-    const time = (row: BoardRow) => filters.order === "観測順" ? row.snapshot.observedAt : latest(row);
-    return first || time(b).localeCompare(time(a)) ||
-      (filters.order === "優先度順" && Number(isMain(b.snapshot)) - Number(isMain(a.snapshot))) ||
+    return first || (latest(b) ?? "").localeCompare(latest(a) ?? "") ||
+      Number(isMain(b.snapshot)) - Number(isMain(a.snapshot)) ||
       a.id.localeCompare(b.id);
   });
   if (filters.target) targets.add(filters.target);

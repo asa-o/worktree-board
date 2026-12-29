@@ -14,7 +14,7 @@ import { branch, inactivityDays, InspectionError, issueOf, parseConfig, retentio
 import { parseList, parseRefs } from "../git/parse.ts";
 import { read, reader, type Git } from "../git/read.ts";
 import { scan } from "../git/scan.ts";
-import type { Board, Detail, Diagnostics, Recheck, Snapshot } from "./model.ts";
+import { lastActivity, type Board, type Detail, type Diagnostics, type Recheck, type Snapshot } from "./model.ts";
 import { progressHistory, readState, registrations, timeline } from "./queries.ts";
 import { localPath, RequestError, type Settings } from "./settings.ts";
 import { day, erasure, expire, finishErasure } from "./maintenance.ts";
@@ -66,8 +66,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       const task = row.progress?.task;
       let since: string | undefined;
       if (!row.archived && task && !task.closedAt && row.snapshot.presence === "registered") {
-        const latest = [task.reportedAt, row.sessions[0]?.at, row.snapshot.gitChangedAt]
-          .filter((value): value is string => !!value).sort().at(-1)!;
+        const latest = lastActivity(row)!;
         if (at - Date.parse(latest) >= config.inactivityDays * day) since = latest;
       }
       if (row.stalledSince === since) continue;

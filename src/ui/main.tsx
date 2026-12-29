@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Activity, CheckCircle2, Clock3, GitBranch, GitGraph, GitMerge, History, LayoutGrid, ListFilter,
+  Activity, CheckCircle2, CircleHelp, GitBranch, GitGraph, GitMerge, History, LayoutGrid, ListFilter,
   Monitor, Plus, Radio, RefreshCw, Search, Settings2, TriangleAlert, X,
 } from "lucide-react";
 import type { Board, BoardRow, Project } from "../board/model.ts";
@@ -12,8 +12,8 @@ import { Inspector, InspectorHead, MainBadge, ProjectMark, Result } from "./Deta
 import { GitHistory, WorktreeGraph } from "./GitHistory.tsx";
 import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
-  branchName, categories, changed, changes, changeText, clock, concern, initial, isMain, isTargetBranch, latest,
-  loadFilters, orders, products, scopes, select, stages, stamp, title, type Filters,
+  activitySource, branchName, categories, changed, changes, changeText, clock, concern, initial, isMain, isTargetBranch, latest,
+  loadFilters, monthDay, orders, products, scopes, select, stages, stamp, title, type Filters,
 } from "./view.ts";
 import "./style.css";
 import { MemoButton, Memos } from "./Memos.tsx";
@@ -113,9 +113,35 @@ function Controls({ filters, view, filter }: { filters: Filters; view: View; fil
       {view.targets.map(target => <option key={target}>{target}</option>)}
     </select>
     <select value={filters.order} aria-label="並び順" onChange={e => filter({ order: e.target.value as Filters["order"] })}>
-      {orders.map(value => <option key={value}>{value}</option>)}
+      {orders.map(value => <option key={value} value={value}>{filters.history && value === "最終活動順" ? "記録順" : value}</option>)}
     </select>
   </div>;
+}
+
+function ListInfo({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
+  const [explain, setExplain] = useState(false);
+  return <>
+    <div className="list-info">
+      <span role="status">{view.rows.length}件を表示　/　全 {view.counts[0]}件</span>
+      <button className="order-help" aria-expanded={explain} aria-controls="order-guide" onClick={() => setExplain(!explain)}>
+        <CircleHelp />優先順位の基準
+      </button>
+      <div className="scope" role="group" aria-label="作業場所の種類">
+        {scopes.map(scope => <button key={scope} aria-pressed={scope === filters.scope}
+          onClick={() => filter({ scope })}>{scope}</button>)}
+      </div>
+    </div>
+    <div id="order-guide" hidden={!explain}>
+      <p>要確認の理由から、各行に当てはまる最も高い順位を自動で付けます。</p>
+      <ol>
+        <li>競合・複数セッションの同時稼働・検証失敗</li>
+        <li>承認やレビューなどの判断待ち・取り込み待ち</li>
+        <li>Git の状態や報告との食い違い</li>
+        <li>報告なし・長期停滞・更新途絶</li>
+      </ol>
+      <p>「要確認を優先」では、同じ順位なら{filters.history ? "記録" : "最終活動"}が新しい順に並び、要確認のない行は最後に並びます。</p>
+    </div>
+  </>;
 }
 
 function Row({ row, project, selected, choose }: {
@@ -123,7 +149,7 @@ function Row({ row, project, selected, choose }: {
 }) {
   const { snapshot: s, id } = row;
   const task = row.progress?.task;
-  const reason = concern(row)[1];
+  const [priority, reason] = concern(row);
   const at = latest(row);
   const main = isMain(s);
   const rowClass = main ? "grid row main-tree" : "grid row";
@@ -155,7 +181,7 @@ function Row({ row, project, selected, choose }: {
       <span className="branch"><ProjectMark project={project} />
         <span>{project.name}{!s.bare && <><span className="slash"> / </span><code>{branchName(s)}</code></>}</span>
       </span>
-      {reason && <small className="warning"><TriangleAlert />{reason}</small>}
+      {reason && <small className="warning"><b className={"priority rank" + priority}>優先{priority}</b>{reason}</small>}
     </span>
     {s.bare ? <span className="bare">作業ファイルなし</span> : <>
       <ActivityCell row={row} />
@@ -171,8 +197,9 @@ function Row({ row, project, selected, choose }: {
         <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
       </span>
     </>}
-    <time dateTime={at} title={(row.endedAt ? "保管 " : at === task?.reportedAt ? "最終報告 " :
-      at === s.gitChangedAt ? "Git 変更 " : row.sessions.length ? "最終活動 " : "Git 観測 ") + stamp(at)}>{clock(at)}</time>
+    {at ? <time className="row-time" dateTime={at} title={activitySource(row, at) + " " + stamp(at)}>
+      <span>{monthDay(at)}</span> {clock(at)}
+    </time> : <span className="row-time" title="活動日時が不明です">—</span>}
   </button>;
 }
 
@@ -293,8 +320,7 @@ function App() {
             {filters.history ? "保存した記録" : filters.scope === "すべて" ? "メインと追加の作業場所" : filters.scope}</p>
         </div>
         <div className="actions">
-          <small role="status" title={board.observedAt ? stamp(board.observedAt) : ""}><Clock3 />
-            {board.scanning ? "Git を走査中…" : board.observedAt ? "最終走査 " + clock(board.observedAt) : "未走査"}</small>
+          <small role="status">{board.scanning ? "Git を走査中…" : !board.observedAt && "未走査"}</small>
           <MemoButton open={() => openMemos(current?.id ?? "")} />
           <button className="primary" disabled={board.scanning || !projects.length} onClick={rescan}>
             <RefreshCw className={board.scanning ? "spin" : ""} />再取得</button>
@@ -305,16 +331,10 @@ function App() {
       <div className={selected ? "content selected" : "content"}>
         <div className="panel list">
           <Controls filters={filters} view={view} filter={filter} />
-          <div className="list-info">
-            <span role="status">{view.rows.length}件を表示　/　全 {view.counts[0]}件</span>
-            <div className="scope" role="group" aria-label="作業場所の種類">
-              {scopes.map(scope => <button key={scope} aria-pressed={scope === filters.scope}
-                onClick={() => filter({ scope })}>{scope}</button>)}
-            </div>
-          </div>
+          <ListInfo filters={filters} view={view} filter={filter} />
           <div className="grid labels">
             <span>機能名 / ブランチ</span><span>担当 / 段階</span>
-            <span>取り込み / 先端</span><span>未コミット</span><span>{filters.history ? "記録" : "最終"}</span>
+            <span>取り込み / 先端</span><span>未コミット</span><span>{filters.history ? "記録" : "最終活動"}</span>
           </div>
           <div className="rows" aria-label="作業場所の一覧">
             {view.rows.map(row => <Row key={row.id} row={row} project={view.projects.get(row.projectId)!} selected={row.id === selected} choose={choose} />)}
@@ -333,7 +353,7 @@ function App() {
       retention={board.retention} inactivityDays={board.inactivityDays} busy={board.scanning}
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
       close={dismiss} save={save} />}
-    {diagnosis && <Diagnostics reception={board.reception} close={() => showDiagnosis(false)} />}
+    {diagnosis && <Diagnostics board={board} close={() => showDiagnosis(false)} />}
     {memoScope !== null && <Memos initial={memoScope} projects={board.projects} close={() => openMemos(null)} />}
   </div>;
 }

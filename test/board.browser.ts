@@ -581,6 +581,52 @@ test("未登録の3項目と編集内容を保存データの往復で失わず�
   assert.equal(service.list(false).projects[0]?.name, "週末の日記");
 });
 
+test("U1 要確認の優先順位・最終活動・処理中のアニメーションと動作軽減を確認する", async t => {
+  const page = await browser(t, samples(t, true));
+  const rows = page.locator(".row");
+  const order = page.getByLabel("並び順", { exact: true });
+  const help = page.getByRole("button", { name: "優先順位の基準" });
+  const guide = page.locator("#order-guide");
+  const running = rows.locator(".state.running").first();
+  const animation = (el: Element) => getComputedStyle(el, "::before").animationName;
+  assert.equal(await order.inputValue(), "要確認を優先");
+  assert.equal(await rows.first().locator(".priority").innerText(), "優先1");
+  assert.match(await rows.first().innerText(), /競合あり/);
+  assert.equal(await rows.first().locator("time").getAttribute("datetime"), "2026-12-29T05:37:48.000Z");
+  assert.match(await rows.first().locator("time").innerText(), /12\/29\s+14:37/);
+  assert.match(await rows.first().locator("time").getAttribute("title") ?? "", /エージェントの活動/);
+  assert.match(await rows.filter({ hasText: "訪問日の地図ラベル" }).locator("time").getAttribute("title") ?? "", /進捗報告/);
+  const unknown = rows.filter({ has: page.getByText("feature/keyboard-2", { exact: true }) });
+  assert.equal(await unknown.locator(".row-time").innerText(), "—");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.equal(await running.evaluate(animation), "pulse");
+  assert.equal(await rows.locator(".state.permission").first().evaluate(animation), "none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await running.evaluate(animation), "none");
+  await page.getByRole("button", { name: "連携診断" }).click();
+  await page.getByText(/Git の最終走査/).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await help.click();
+    await guide.waitFor();
+    assert.equal(await guide.locator("li").count(), 4);
+    await checkWidths(page);
+    await help.click();
+    await guide.waitFor({ state: "hidden" });
+  }
+  for (const [previous, current] of [["観測順", "最終活動順"], ["優先度順", "要確認を優先"]] as const) {
+    await page.evaluate(value => {
+      const old = JSON.parse(localStorage.getItem("board.filters")!);
+      localStorage.setItem("board.filters", JSON.stringify({ ...old, query: "メイン", order: value }));
+    }, previous);
+    await page.reload();
+    assert.equal(await order.inputValue(), current);
+    assert.equal(await page.getByRole("searchbox").inputValue(), "メイン");
+  }
+});
+
 test("U1 メインの目印と先端、種類別の集計、旧設定からの移行と表示条件の復元", async t => {
   const service = samples(t, true);
   const page = await browser(t, service);

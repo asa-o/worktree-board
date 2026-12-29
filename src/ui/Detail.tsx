@@ -9,7 +9,7 @@ import { Override } from "./Settings.tsx";
 import { ActivityHistory, Sessions } from "./Activity.tsx";
 import { Progress, ProgressHistory } from "./Progress.tsx";
 import {
-  attention, branchName, changeText, comparisonLabel, comparisonState, included, isMain, isTargetBranch, stamp, title,
+  activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, included, isMain, isTargetBranch, latest, stamp, title,
 } from "./view.ts";
 
 export function ProjectMark({ project }: { project: Project }) {
@@ -147,6 +147,7 @@ export function Inspector({ detail, project, busy, save, resumed }: {
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;
+  const at = latest(row);
   return <>
     {!s.bare && <small>{row.progress?.task ? "機能名" : "先端の件名"}</small>}
     <h2>{title(row)}</h2>
@@ -169,8 +170,12 @@ export function Inspector({ detail, project, busy, save, resumed }: {
       <dl>
         <dt>パス</dt><dd><CopyValue value={s.path} short={false} /></dd>
         <dt>場所ID</dt><dd>{s.worktreeId ? <CopyValue value={s.worktreeId} /> : "未照合"}</dd>
-        <dt>最終観測</dt><dd>{stamp(s.observedAt)}</dd>
-        {s.lastSeen && s.lastSeen !== s.observedAt && <><dt>最終確認</dt><dd>{stamp(s.lastSeen)}</dd></>}
+        {archived ? <>
+          <dt>最終観測</dt><dd>{stamp(s.observedAt)}</dd>
+          {s.lastSeen && s.lastSeen !== s.observedAt && <><dt>最終確認</dt><dd>{stamp(s.lastSeen)}</dd></>}
+        </> : <>
+          <dt>最終活動</dt><dd>{at ? <>{stamp(at)}<br />{activitySource(row, at)}</> : "不明"}</dd>
+        </>}
       </dl>
     </section>
     <ProgressHistory detail={detail} />
