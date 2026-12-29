@@ -1,3 +1,4 @@
+import { checkRequest, readPage } from "./graphs.ts";
 import { readTimeline } from "./timeline.ts";
 import { grant2, summary2 } from "../../../src/cloud-contract/view.ts";
 import { env } from "./core.ts";
@@ -17,6 +18,7 @@ export function retire(db: Firestore, tx: Transaction, pc: Stored, slotId: strin
     tx.set(db.collection("grants").doc(id), { deviceId: pc.deviceId, active: false });
     tx.delete(db.collection("snapshots").doc(id));
     tx.delete(db.doc("viewGrants/" + id));
+    tx.delete(db.doc("graphRoots/" + id));
     tx.delete(db.doc("viewDetails/" + id));
   }
   if (!Object.keys(pc.slots).length) pc.offlineAt = null;
@@ -57,6 +59,12 @@ async function register(input: unknown, add: boolean, v2: boolean) {
 
 export async function ownerRoute(method: string, path: string, input: unknown, query: unknown, now: number) {
   const db = database();
+  if (path.startsWith("/v2/queries") || path === "/v2/pages") {
+    if (env.BOARD_HISTORY_ENABLED === "false") throw new Refusal(426);
+    if (method === "GET" && path === "/v2/pages") return readPage(db, query, now, false);
+    if (method === "POST" && path === "/v2/queries") return readPage(db, input, now, true);
+    if (method === "GET" && path.startsWith("/v2/queries/")) return checkRequest(db, path.slice("/v2/queries/".length), now);
+  }
   if (method === "GET" && path === "/v2/timeline") return readTimeline(db, query, now);
   if (method === "GET" && path === "/v2/snapshots") return snapshots(query, now, true);
   if (method === "GET" && path === "/v1/snapshots") return snapshots(query, now);

@@ -1,3 +1,5 @@
+import { claim, publish, storePage } from "./graphs.ts";
+import { pageLimit } from "../../../src/cloud-contract/graph.ts";
 import { receiveEvents } from "./timeline.ts";
 import { decodeWire, eventLimit } from "../../../src/cloud-contract/progress.ts";
 import { exchange, manage } from "./management.ts";
@@ -52,6 +54,13 @@ async function request(req: Request, owner: boolean) {
       return { paired: true };
     });
   }
+  if (req.method === "POST" && ["/v2/roots", "/v2/poll", "/v2/pages", "/v2/first"].includes(req.path)) {
+    if (env.BOARD_HISTORY_ENABLED === "false") throw new Refusal(426);
+    if (req.rawBody.length > pageLimit) throw new Refusal(413);
+    if (req.path === "/v2/roots") return publish(db, req.body, bearer, Date.now());
+    if (req.path === "/v2/poll") return claim(db, req.body, bearer, Date.now());
+    return storePage(db, req.body, bearer, Date.now(), req.path === "/v2/first");
+  }
   if (req.method === "POST" && req.path === "/v2/events") {
     if (req.rawBody.length > eventLimit) throw new Refusal(413);
     return receiveEvents(db, req.body, bearer, Date.now());
@@ -80,6 +89,9 @@ export function httpHandler(owner: boolean) {
       }
     } else if (req.headers.origin) { res.sendStatus(403); return; }
     try { res.json(await request(req, owner)); }
-    catch (e) { res.sendStatus(e instanceof Refusal ? e.status : e instanceof z.ZodError ? 400 : 503); }
+    catch (e) {
+      if (e instanceof Refusal && e.status === 429) res.set("Retry-After", "15");
+      res.sendStatus(e instanceof Refusal ? e.status : e instanceof z.ZodError ? 400 : 503);
+    }
   };
 }

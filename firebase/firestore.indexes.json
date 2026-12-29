@@ -59,6 +59,24 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "graphRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "deviceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "active",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "deadline",
+          "order": "ASCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": [
@@ -115,6 +133,21 @@
     {
       "collectionGroup": "progressEvents",
       "fieldPath": "item",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "graphPages",
+      "fieldPath": "page",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "graphRequests",
+      "fieldPath": "target",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "graphRoots",
+      "fieldPath": "places",
       "indexes": []
     }
   ]

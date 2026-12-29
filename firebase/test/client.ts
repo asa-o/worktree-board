@@ -31,7 +31,7 @@ export function code() {
 
 export function rawCall(token: string, path: string, data?: unknown, session?: string) {
   checkHosts();
-  const sender = path === "sync" || !!data && /^v2\/(pair|sync|events|pages|poll)$/.test(path);
+  const sender = path === "sync" || !!data && /^v2\/(pair|sync|events|pages|poll|roots|first)$/.test(path);
   return fetch(api + (sender ? "ingest/" : "owner/") + (path.startsWith("v2/") ? path : "v1/" + path), {
     method: data ? "POST" : "GET", body: data ? JSON.stringify(data) : null,
     headers: { ...(sender ? {} : { origin }), ...(session && { "X-Board-Session": session }),

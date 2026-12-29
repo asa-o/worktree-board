@@ -1,3 +1,4 @@
+import { graphWorker } from "./graphs.ts";
 import { eventBatch } from "./timeline.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { BoardService } from "../board/service.ts";
@@ -120,17 +121,19 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
     } catch { historyAfter = Date.now() + 10000; }
     finally { history = undefined; }
   }
+  const graphs = graphWorker(db, service, file, key);
   const timeline = setInterval(() => void sendEvents(), 3000);
   const tick = setInterval(change, 30000);
   service.changes.on("change", change);
   change();
   return {
     changed(retiring: boolean) {
-      if (retiring) { history?.abort(); controller?.abort(); after = 0; }
+      if (retiring) { graphs.cancel(); history?.abort(); controller?.abort(); after = 0; }
       change();
     },
     close() {
       closed = true;
+      graphs.close();
       controller?.abort();
       history?.abort();
       clearInterval(timeline);

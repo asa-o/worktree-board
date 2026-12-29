@@ -8,7 +8,7 @@ import { liveHead } from "../progress/channel.ts";
 import { applyReport, associate, association, taskAt } from "../progress/store.ts";
 import { activityHistory, attachSessions, setQuestionHandled, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
-import { readGraph } from "../git/graph.ts";
+import { graphVersions, readGraph } from "../git/graph.ts";
 import { canonical, snapshot, targetChanged } from "../git/inspect.ts";
 import { branch, inactivityDays, InspectionError, issueOf, parseConfig, retention, type Repository } from "../git/model.ts";
 import { parseList, parseRefs } from "../git/parse.ts";
@@ -207,6 +207,17 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     const repo = config.repositories.find(r => r.path === project?.path);
     if (!repo) throw new RequestError(404, "登録中のプロジェクトが見つかりません。");
     return repo;
+  }
+
+  async function historyVersions(id: string) {
+    const key = repositoryId.parse(id);
+    const repo = registered(key);
+    const common = db.prepare("SELECT common_dir FROM repositories WHERE id=?").get(key)?.common_dir;
+    if (typeof common !== "string" || running || cleaning) throw new RequestError(409, "走査中です。");
+    const rows = confirmed().rows.filter(r => r.projectId === id && r.snapshot.presence === "registered" && !r.snapshot.bare);
+    const result = await graphVersions(git, repo.path, common, rows.map(r => r.snapshot));
+    if (repo !== registered(key)) throw new RequestError(409, "登録設定が変わりました。");
+    return result;
   }
 
   async function commits(id: string, offset = 0) {
@@ -567,7 +578,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  return { changes, diagnostics, list, confirmed, detail, rescan, configure, recheck, commits, worktreeCommits, correct, changeLink,
+  return { changes, diagnostics, list, confirmed, detail, rescan, configure, recheck, commits, worktreeCommits, historyVersions, correct, changeLink,
     changeQuestion, cleanup, memos: memoStore(db, now),
     pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, setInactivity, removal,
     idle: async () => { await reporting; await running; } };
