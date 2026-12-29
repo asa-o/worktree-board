@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Activity, CheckCircle2, Clock3, GitBranch, GitMerge, History, LayoutGrid, ListFilter,
+  Activity, CheckCircle2, Clock3, GitBranch, GitGraph, GitMerge, History, LayoutGrid, ListFilter,
   Monitor, Plus, Radio, RefreshCw, Search, Settings2, TriangleAlert, X,
 } from "lucide-react";
 import type { Board, BoardRow, Project } from "../board/model.ts";
@@ -9,6 +9,7 @@ import { reasons } from "../git/labels.ts";
 import { useBoard } from "./api.ts";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, ProjectMark, Result } from "./Detail.tsx";
+import { GitHistory } from "./GitHistory.tsx";
 import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
   branchName, categories, changed, changes, changeText, clock, concern, initial, latest, loadFilters, orders,
@@ -25,26 +26,41 @@ function watchWidth(render: () => void) {
   return () => wideScreen.removeEventListener("change", render);
 }
 
-function Navigation({ board, view, filter, filters, register, settings }: {
+function Navigation({ board, view, filter, filters, register, settings, graphId, showGraph }: {
   board: Board; view: View; filter: Filter; filters: Filters; register: () => void; settings: () => void;
+  graphId: string | null; showGraph: (id: string | null) => void;
 }) {
-  const projects = board.projects.filter(p => p.monitoring || filters.history || p.id === filters.project);
+  const graph = graphId !== null;
+  const projects = board.projects.filter(p => p.monitoring || (!graph && (filters.history || p.id === filters.project)));
+  const selected = graphId ?? filters.project;
+  function showList(history: boolean) {
+    showGraph(null);
+    filter({ history, category: graph && history === filters.history ? filters.category : "すべて" });
+  }
+  function choose(id: string) {
+    if (graph) showGraph(id);
+    else filter({ project: id });
+  }
   return <nav aria-label="ボード">
     <div className="brand"><GitBranch />Worktree Board</div>
     <div className="switch">
-      <button aria-pressed={!filters.history} onClick={() => filter({ history: false, category: "すべて" })}><GitBranch />ワークツリー</button>
-      <button aria-pressed={filters.history} onClick={() => filter({ history: true, category: "すべて" })}><History />履歴</button>
+      <button aria-pressed={!graph && !filters.history} onClick={() => showList(false)}><GitBranch />ワークツリー</button>
+      <button aria-pressed={graph} onClick={() => showGraph(
+        projects.find(p => p.monitoring && p.id === selected)?.id ?? projects.find(p => p.monitoring)?.id ?? ""
+      )}><GitGraph />Git 履歴</button>
+      <button aria-pressed={!graph && filters.history} onClick={() => showList(true)}><History />作業履歴</button>
     </div>
     <div className="projects">
       <h2>プロジェクト</h2>
-      <button aria-pressed={!filters.project} onClick={() => filter({ project: "" })}><LayoutGrid />すべて<b>{view.all}</b></button>
-      {projects.map(p => <button key={p.id} onClick={() => filter({ project: p.id })} aria-pressed={filters.project === p.id}
+      {!graph && <button aria-pressed={!selected} onClick={() => choose("")}><LayoutGrid />すべて<b>{view.all}</b></button>}
+      {projects.map(p => <button key={p.id} onClick={() => choose(p.id)} aria-pressed={selected === p.id}
         title={p.name + "　" + p.path}><ProjectMark project={p} /><span>{p.name}{!p.monitoring && "（停止）"}</span>
-        <b>{view.projectCounts.get(p.id) ?? 0}</b></button>)}
+        {!graph && <b>{view.projectCounts.get(p.id) ?? 0}</b>}</button>)}
     </div>
-    <select className="mobile" aria-label="プロジェクト" value={filters.project} onChange={e => filter({ project: e.target.value })}>
-      <option value="">全プロジェクト（{view.all}）</option>
-      {projects.map(p => <option key={p.id} value={p.id}>{p.name}（{view.projectCounts.get(p.id) ?? 0}）</option>)}
+    <select className="mobile" aria-label="プロジェクト" value={selected} onChange={e => choose(e.target.value)}>
+      {!graph && <option value="">全プロジェクト（{view.all}）</option>}
+      {graph && !projects.length && <option value="">プロジェクトなし</option>}
+      {projects.map(p => <option key={p.id} value={p.id}>{p.name}{!graph && "（" + (view.projectCounts.get(p.id) ?? 0) + "）"}</option>)}
     </select>
     <div className="project-actions">
       <button onClick={register} aria-label="プロジェクトを追加" title="プロジェクトを追加">
@@ -172,6 +188,7 @@ function Empty({ board, filters, reset, register }: {
 
 function App() {
   const [filters, setFilters] = useState(loadFilters);
+  const [graphId, showGraph] = useState<string | null>(null);
   const [selected, choose] = useState<string | null>(null);
   const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
   const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
@@ -179,7 +196,7 @@ function App() {
   const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
   const first = useRef(true);
-  const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, selected);
+  const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, graphId === null ? selected : null);
   const view = board && select(board, filters);
   const firstRow = view?.rows[0]?.snapshot.integration.reason === "inspecting" ? undefined : view?.rows[0]?.id;
   const filter: Filter = patch => setFilters(previous => ({ ...previous, ...patch }));
@@ -210,10 +227,12 @@ function App() {
     {error && <button className="secondary" onClick={refresh}>再試行</button>}</main>;
 
   const projects = board.projects.filter(p => p.monitoring);
+  const graph = graphId !== null;
+  const graphProject = projects.find(p => p.id === graphId) ?? projects[0];
   const current = board.projects.find(p => p.id === filters.project);
   const project = detail && view.projects.get(detail.row.projectId);
   const conditions = [
-    filters.history ? "履歴" : "ワークツリー", current?.name, !filters.main && "追加のみ", filters.query,
+    filters.history ? "作業履歴" : "ワークツリー", current?.name, !filters.main && "追加のみ", filters.query,
     filters.source && products[filters.source], filters.stage && stages[filters.stage],
     filters.category !== "すべて" && filters.category, filters.change !== changes[0] && filters.change, filters.target,
   ].filter(Boolean).join("・");
@@ -231,13 +250,14 @@ function App() {
     board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
   return <div className="layout" onKeyDown={event => {
-    if (event.key === "Escape" && wide && selected && !dialog && !diagnosis && event.target !== document.getElementById("search")) close();
+    if (event.key === "Escape" && wide && selected && !graph && !dialog && !diagnosis && event.target !== document.getElementById("search")) close();
   }}>
-    <Navigation board={board} view={view} filters={filters} filter={filter} register={register} settings={() => setDialog("settings")} />
-    <main>
+    <Navigation board={board} view={view} filters={filters} filter={filter} register={register} settings={() => setDialog("settings")}
+      graphId={graph ? graphProject?.id ?? "" : null} showGraph={showGraph} />
+    {graph ? <GitHistory key={graphProject?.id} project={graphProject} wide={wide} obscured={!!dialog} register={register} /> : <main>
       <div className="head">
         <div>
-          <h1>{filters.history ? "履歴" : "ワークツリー"}
+          <h1>{filters.history ? "作業履歴" : "ワークツリー"}
             <button className={receptionIssue ? "tag error" : "tag"} onClick={() => showDiagnosis(true)}>
               <Radio />連携診断{receptionIssue && "・要確認"}</button>
           </h1>
@@ -274,10 +294,10 @@ function App() {
           <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">{inspector}</aside> :
           <Modal drawer close={close} label="作業場所の詳細"><div className="inspector">{inspector}</div></Modal>)}
       </div>
-    </main>
+    </main>}
     {dialog === "register" && <Registration initial={draft} busy={board.scanning} save={save}
       dismiss={value => { setDraft(value); dismiss(); }} />}
-    {dialog === "settings" && <Settings projects={board.projects} current={filters.project} register={register}
+    {dialog === "settings" && <Settings projects={board.projects} current={graph ? graphProject?.id ?? "" : filters.project} register={register}
       retention={board.retention} busy={board.scanning}
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
       close={dismiss} save={save} />}

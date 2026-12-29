@@ -358,12 +358,14 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
   .tile { width: 29px; height: 29px; }
   .tile svg { width: 17px; height: 17px; }
 }
-@media (max-width: 730px) {
+@media (max-width: 875px) {
   nav { grid-template-columns: minmax(0, 1fr) auto; gap: 9px; }
   .switch { grid-row: 2; grid-column: 1; }
   .switch button { width: auto; }
   nav select.mobile { grid-row: 2; grid-column: 2; width: 145px; }
   .project-actions { grid-column: 2; grid-row: 1; }
+}
+@media (max-width: 730px) {
   .head { flex-wrap: wrap; }
   .head h1 { font-size: 22px; }
   .head, .metrics { margin-bottom: 12px; }
@@ -389,8 +391,9 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
   nav { padding: 9px 12px; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 6px; }
   .brand { grid-column: 1; grid-row: 1; }
   .brand svg { height: 29px; width: 29px; }
-  .switch button { font-size: 12px; padding: 8px; }
-  nav select.mobile { width: 100%; padding-left: 4px; font-size: 12px; }
+  .switch { grid-column: 1 / -1; }
+  .switch button { flex: auto; justify-content: center; font-size: 12px; padding: 8px; }
+  nav select.mobile { grid-row: 3; grid-column: 1 / -1; width: 100%; padding-left: 7px; font-size: 12px; }
   main { padding: 14px 10px; }
   .head > div { width: 100%; }
   .actions { justify-content: space-between; }
@@ -412,6 +415,7 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
 @media (max-width: 300px) {
   .project-actions { align-self: stretch; }
   nav, .metrics, .grid { display: flex; flex-direction: column; align-items: stretch; }
+  .switch { flex-wrap: wrap; }
   .metrics button { justify-content: flex-start; padding-inline: 10px; }
   .metrics b { display: inline; margin-left: 6px; font-size: 15px; }
   .controls select { flex-basis: 100%; }

@@ -1,0 +1,59 @@
+.git-history .graph-scroll {
+  background: #f2f2f2;
+  max-height: calc(100dvh - 140px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #c5c7c9 transparent;
+  padding-block: 6px;
+}
+.commit-list { position: relative; isolation: isolate; }
+.commit-list > svg { position: absolute; top: 0; left: 0; pointer-events: none; stroke-width: 2; }
+.commit-list .commit-line {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: nowrap;
+  padding-right: 6px;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: #202124;
+}
+.commit-line:hover { background: #e7e7e8; }
+.commit-line[aria-pressed=true] { background: #dceafe; }
+.commit-line:focus-visible { outline-offset: -2px; }
+.commit-caption { display: flex; flex-wrap: wrap; max-height: 20px; gap: 0 6px; overflow: hidden; }
+.commit-message { display: flex; max-width: 100%; gap: 6px; }
+.commit-subject, .commit-ref {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.commit-refs {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 80%;
+  font-size: 12px;
+}
+.commit-ref { max-width: 160px; padding-inline: 7px; border-radius: 12px; }
+.commit-ref.preferred { font-weight: 600; }
+.commit-author { font-size: 12px; color: #616466; overflow: hidden; text-overflow: ellipsis; }
+.commit-parent { display: flex; gap: 5px 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.commit-parent > button { color: var(--teal); font-size: 13px; width: 100%; justify-content: flex-start; }
+.commit-parent > button:hover { text-decoration: underline; }
+.ref-pair { display: contents; }
+.graph-scroll .more-commits { width: 100%; padding: 12px; color: var(--teal); font-weight: 600; font-size: 13px; }
+.graph-scroll .more-commits:hover { background: white; }
+@media (max-width: 875px) {
+  .git-history .graph-scroll { max-height: max(300px, calc(100dvh - 218px)); }
+}
+@media (max-width: 540px) {
+  .git-history .graph-scroll { max-height: max(300px, calc(100dvh - 230px)); }
+  .git-history .head { display: grid; grid-template-columns: 1fr auto; }
+  .git-history .head p { display: none; }
+  .git-history .actions { display: contents; }
+  .git-history .actions small { grid-row: 2; }
+  .git-history .actions button { grid-column: 2; grid-row: 1 / 3; }
+  .commit-ref { max-width: 132px; }
+}

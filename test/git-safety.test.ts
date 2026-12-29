@@ -3,6 +3,8 @@ import { existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileS
 import { join } from "node:path";
 import { test } from "node:test";
 import { history } from "../src/git/database.ts";
+import { readGraph } from "../src/git/graph.ts";
+import { canonical } from "../src/git/inspect.ts";
 import { InspectionError } from "../src/git/model.ts";
 import { reader, type Git } from "../src/git/read.ts";
 import { scan } from "../src/git/scan.ts";
@@ -30,6 +32,7 @@ test("G5 編集中も対象のファイル・参照・index・設定を変えず
   assert.equal(result.attempts, 1);
   assert.equal(result.linkedRow.changes?.unstaged, 1);
   assert.equal(result.mainRow.changes?.tracked, 0);
+  await readGraph(isolated, main, canonical(join(main, ".git")), 0);
   assert.deepEqual(snapshot(main, linked), before);
   assert.equal(existsSync(join(root, "trace")), false);
 

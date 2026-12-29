@@ -8,8 +8,9 @@ import { liveHead } from "../progress/channel.ts";
 import { applyReport, associate, association, taskAt } from "../progress/store.ts";
 import { activityHistory, attachSessions, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
+import { readGraph } from "../git/graph.ts";
 import { canonical } from "../git/inspect.ts";
-import { branch, issueOf, parseConfig, retention, type Repository } from "../git/model.ts";
+import { branch, InspectionError, issueOf, parseConfig, retention, type Repository } from "../git/model.ts";
 import { parseList, parseRefs } from "../git/parse.ts";
 import { read, reader, type Git } from "../git/read.ts";
 import { scan } from "../git/scan.ts";
@@ -147,6 +148,24 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     const repo = config.repositories.find(r => r.path === project?.path);
     if (!repo) throw new RequestError(404, "登録中のプロジェクトが見つかりません。");
     return repo;
+  }
+
+  async function commits(id: string, offset = 0) {
+    const key = repositoryId.parse(id);
+    const repo = registered(key);
+    const common = db.prepare("SELECT common_dir FROM repositories WHERE id=?").get(key)?.common_dir;
+    if (typeof common !== "string") throw new RequestError(409, "Git の走査が完了してから再取得してください。");
+    try {
+      const page = await readGraph(git, repo.path, common, offset);
+      if (repo !== registered(key)) throw new RequestError(409, "登録設定が変わりました。再取得してください。");
+      return page;
+    } catch (error) {
+      if (error instanceof RequestError) throw error;
+      if (error instanceof InspectionError && error.issue === "unstable") {
+        throw new RequestError(409, "取得中に Git の履歴が変わりました。再取得してください。");
+      }
+      throw new RequestError(503, "Git の履歴を取得できません。登録先とリポジトリの状態を確認してください。");
+    }
   }
 
   async function drain() {
@@ -432,7 +451,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  return { changes, diagnostics, list, detail, rescan, configure, recheck, correct, changeLink, pickFolder: folderPicker(options.pickFolder),
+  return { changes, diagnostics, list, detail, rescan, configure, recheck, commits, correct, changeLink, pickFolder: folderPicker(options.pickFolder),
     watch, tick, close, keep, removal, idle: async () => { await reporting; await running; } };
 }
 export type BoardService = ReturnType<typeof boardService>;

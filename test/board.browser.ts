@@ -11,6 +11,7 @@ import { settings } from "../src/board/settings.ts";
 import { createLab } from "../src/probe/lab.ts";
 import { keyword, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
+import { graphSample } from "./graph-fixture.ts";
 
 async function browser(t: TestContext, service: BoardService, zoom = 1) {
   const lab = createLab();
@@ -44,7 +45,7 @@ async function browser(t: TestContext, service: BoardService, zoom = 1) {
 
 async function checkWidths(page: Page) {
   const failures = await page.evaluate(() => [...document.querySelectorAll(
-    "html, body, nav, main, .metrics, .row, .inspector, .feature, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history"
+    "html, body, nav, main, .metrics, .row, .inspector, .feature, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history, .commit-line, .commit-parent"
   )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName));
   assert.deepEqual(failures, []);
 }
@@ -54,6 +55,117 @@ async function capture(page: Page, label: string) {
   mkdirSync(".local/screens", { recursive: true });
   await page.screenshot({ path: ".local/screens/" + label + ".png" });
 }
+
+test("Git 履歴を広幅・狭幅で開き、分岐、参照、親への移動と元の一覧の絞り込みを確認する", async t => {
+  const service = samples(t, true);
+  const travel = service.list(false).projects.find(p => p.name === "旅の手帳")!;
+  const sample = graphSample();
+  const page = await browser(t, { ...service, commits: async id => {
+    if (id === travel.id) return sample;
+    return { ...sample, commits: [] };
+  } });
+  await page.locator(".projects").getByText(travel.name).click();
+  await page.getByRole("searchbox").fill("地図");
+  const count = await page.locator(".row").count();
+  await page.getByRole("button", { name: "Git 履歴" }).click();
+  const lines = page.locator(".commit-line");
+  const detail = page.getByLabel("コミットの詳細", { exact: true });
+  await lines.first().waitFor();
+  assert.equal(await lines.count(), sample.commits.length);
+  assert.equal(await page.locator(".commit-list svg g").count(), 5);
+  assert.equal(await lines.first().locator(".commit-ref").count(), 2);
+  assert.match(await detail.innerText(), /マージコミット/);
+  assert.match(await detail.innerText(), /origin\/main/);
+  await checkWidths(page);
+  await capture(page, "git-wide");
+  await detail.getByRole("button", { name: sample.commits[1]!.subject! }).click();
+  assert.equal(await lines.nth(1).getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
+  await detail.waitFor({ state: "hidden" });
+  for (const width of [1024, 880, 540, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await checkWidths(page);
+    if (width === 390) {
+      await page.locator("h1").click();
+      await capture(page, "git-narrow");
+    }
+    await lines.first().focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await detail.getByText(sample.commits[1]!.subject!, { exact: true }).waitFor();
+    await checkWidths(page);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".commit-line:focus");
+    assert.ok(await lines.nth(1).evaluate(el => el.matches(":focus")));
+  }
+  const project = page.getByLabel("プロジェクト", { exact: true });
+  await project.selectOption({ label: "本棚" });
+  await page.getByText("コミットはまだありません").waitFor();
+  assert.equal(await lines.count(), 0);
+  await project.selectOption({ label: travel.name });
+  await lines.first().waitFor();
+  await page.getByRole("button", { name: "ワークツリー" }).click();
+  assert.equal(await page.getByRole("searchbox").inputValue(), "地図");
+  assert.equal(await project.inputValue(), travel.id);
+  assert.equal(await page.locator(".row").count(), count);
+});
+
+test("Git 履歴の続きを取得し、参照が変われば混ぜずに再取得する。200%でも件名と参照を読める", async t => {
+  const service = samples(t);
+  const data = graphSample();
+  const title = "既定の表示順と日付の並びを見直す".repeat(12);
+  const branch = "feature/" + "travel-map-".repeat(20);
+  const first = data.commits[0]!;
+  first.subject = title;
+  first.refs[1]!.name = branch;
+  let version = "a";
+  const page = await browser(t, { ...service, commits: async (_, offset = 0) => ({
+    ...data, version, commits: data.commits.slice(offset, offset + 20), more: !offset,
+  }) }, 2);
+  await page.setViewportSize({ width: 390, height: 980 });
+  await page.getByRole("button", { name: "Git 履歴" }).click();
+  const more = page.getByRole("button", { name: "さらに古いコミットを表示" });
+  const rows = page.locator(".commit-line");
+  await more.waitFor();
+  await checkWidths(page);
+  await rows.first().click();
+  const dialog = page.getByRole("dialog");
+  assert.equal(await dialog.locator("h2").innerText(), title);
+  await dialog.getByText(branch, { exact: true }).waitFor();
+  await checkWidths(page);
+  await page.keyboard.press("Escape");
+  version = "b";
+  await more.click();
+  await page.getByRole("alert").filter({ hasText: /履歴が変わりました/ }).waitFor();
+  assert.equal(await rows.count(), 20);
+  await page.getByRole("button", { name: "再取得" }).click();
+  await page.getByRole("alert").waitFor({ state: "hidden" });
+  await more.click();
+  await more.waitFor({ state: "detached" });
+  assert.equal(await rows.count(), 33);
+  await checkWidths(page);
+});
+
+test("実際の一時 Git でマージ後の履歴、再取得、登録解除後の空表示を確認する", async t => {
+  const { main, linked, db, run, git, configs, commit } = gitLab(t);
+  commit(linked, "訪問.txt", "訪問日を追加");
+  git(main, "merge", "--no-ff", "-m", "訪問日を取り込む", "probe");
+  const config = settings();
+  config.save(configs({}));
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  const page = await browser(t, service);
+  await page.getByRole("button", { name: "Git 履歴" }).click();
+  await page.locator(".commit-line").getByText("訪問日を取り込む").waitFor();
+  assert.equal(await page.locator(".commit-parent").count(), 2);
+  commit(main, "予定.txt", "予定を追加");
+  await page.getByRole("button", { name: "再取得" }).click();
+  await page.locator(".commit-line").getByText("試験 予定を追加").waitFor();
+  assert.equal(await page.locator(".commit-line").count(), 4);
+  await service.configure(service.list(false).projects[0]!.id, { monitoring: false });
+  await page.getByText("登録中のプロジェクトはありません").waitFor();
+  assert.equal(await page.locator(".commit-line").count(), 0);
+});
 
 test("プロジェクトの追加は専用の登録画面、設定は選択中のプロジェクトから開く", async t => {
   const page = await browser(t, samples(t, true));
@@ -67,6 +179,7 @@ test("プロジェクトの追加は専用の登録画面、設定は選択中�
     assert.equal(await add.getByRole("combobox", { name: "操作するプロジェクト" }).count(), 0);
     assert.equal(await add.getByText("登録を解除…").count(), 0);
     await checkWidths(page);
+    if (width === 1440 || width === 390) await capture(page, "register-" + width);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "プロジェクト設定" }).click();
     const settings = page.getByRole("dialog", { name: "プロジェクト設定" });
@@ -74,6 +187,7 @@ test("プロジェクトの追加は専用の登録画面、設定は選択中�
     assert.equal(await settings.getByLabel(/既定の比較先/).inputValue(), "develop");
     assert.equal(await settings.getByLabel(/絶対パス/).count(), 0);
     assert.equal(await settings.getByText("登録して走査").count(), 0);
+    if (width === 1440 || width === 390) await capture(page, "settings-" + width);
     await settings.getByLabel("操作するプロジェクト").selectOption({ label: "音声メモ" });
     assert.equal(await settings.getByLabel("表示名").inputValue(), "音声メモ");
     await checkWidths(page);
@@ -235,7 +349,7 @@ test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード�
   }
   await page.setViewportSize({ width: 390, height: 840 });
   await page.getByLabel("プロジェクト", { exact: true }).selectOption("");
-  await page.locator(".switch").getByText("履歴").click();
+  await page.locator(".switch").getByText("作業履歴").click();
   await search.fill("配色を見直す");
   await rows.first().click();
   await detail.getByText(/登録終了　/).waitFor();
@@ -257,7 +371,7 @@ test("履歴画面は登録終了前の記録と、現在の比較先での再�
   await service.rescan({});
   const page = await browser(t, service);
   await page.getByText(/一部取得不可/).waitFor();
-  await page.locator(".switch").getByText("履歴").click();
+  await page.locator(".switch").getByText("作業履歴").click();
   await page.getByRole("searchbox").fill("表示範囲");
   await page.locator(".row").click();
   const detail = page.locator(".inspector");
@@ -388,7 +502,7 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   await page.getByText("登録を解除…").click();
   await page.getByText("登録を解除する").click();
   await page.getByText("プロジェクトを登録しましょう").waitFor();
-  await page.locator(".switch").getByText("履歴").click();
+  await page.locator(".switch").getByText("作業履歴").click();
   await rows.first().waitFor();
   assert.equal(await rows.count(), 1);
   await rows.first().click();
@@ -503,7 +617,7 @@ test("A4〜A6・U2 報告の差分・競合の採用、切断中の変更、訂�
   await detail.getByText("履歴へ移す").click();
   await detail.getByText("既存の作業に関連付ける").waitFor();
   await page.keyboard.press("Escape");
-  await page.locator(".switch").getByText("履歴").click();
+  await page.locator(".switch").getByText("作業履歴").click();
   await search.fill("候補の読み上げ");
   await rows.getByText("保管済み").waitFor();
   assert.equal(await rows.count(), 1);
