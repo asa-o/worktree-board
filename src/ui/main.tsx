@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { createRoot } from "react-dom/client";
 import {
   Activity, CheckCircle2, CircleHelp, GitBranch, GitGraph, GitMerge, History, LayoutGrid, ListFilter,
-  Monitor, Plus, Radio, RefreshCw, Search, Settings2, TriangleAlert, X,
+  FolderMinus, Monitor, Plus, Radio, RefreshCw, Search, Settings2, TriangleAlert, X,
 } from "lucide-react";
 import type { Board, BoardRow, Project } from "../board/model.ts";
 import { reasons } from "../git/labels.ts";
@@ -17,10 +17,11 @@ import {
 } from "./view.ts";
 import "./style.css";
 import { MemoButton, Memos } from "./Memos.tsx";
+import { CandidateBar, Cleanup, type Selection } from "./Cleanup.tsx";
 
 type Filter = (patch: Partial<Filters>) => void;
 type View = ReturnType<typeof select>;
-const icons = [LayoutGrid, TriangleAlert, Activity, GitMerge, CheckCircle2];
+const icons = [LayoutGrid, TriangleAlert, Activity, GitMerge, CheckCircle2, FolderMinus];
 function media(query: string) {
   const condition = matchMedia(query);
   return {
@@ -98,8 +99,9 @@ function Navigation({ board, view, filter, filters, register, settings, graphId,
 }
 
 function Metrics({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
-  return <div className="metrics" role="group" aria-label="分類">
+  return <div className={filters.history ? "metrics" : "metrics current"} role="group" aria-label="分類">
     {categories.map((category, i) => {
+      if (category === "削除候補" && filters.history) return null;
       const Icon = icons[i]!;
       return <button key={category} aria-pressed={category === filters.category} onClick={() => filter({ category })}>
         <span>{category}<b>{view.counts[i]}</b></span>
@@ -188,9 +190,10 @@ function Row({ row, project, selected, choose }: {
   function move(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
-    const current = event.currentTarget;
+    const current = event.currentTarget.closest(".candidate-row") ?? event.currentTarget;
     const next = event.key === "ArrowUp" ? current.previousElementSibling : current.nextElementSibling;
     if (next instanceof HTMLButtonElement) next.focus();
+    else next?.querySelector<HTMLButtonElement>(".row")?.focus();
   }
   return <button id={id} className={rowClass} aria-pressed={selected} onClick={event => {
     choose(id);
@@ -243,6 +246,7 @@ function Empty({ board, filters, reset, register }: {
     <ListFilter /><h2>条件に一致する作業場所はありません</h2>
     {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
     {filters.category === "取り込み待ち" && <p>取り込み待ちの報告があり、まだ履歴内と確認できない場所を表示します。</p>}
+    {filters.category === "削除候補" && <p>完了報告と先端が一致し、取り込み済みで変更がなく、稼働の停止を確認できた追加ワークツリーが対象です。候補外でも詳細から個別に確認できます。</p>}
     <button className="secondary" onClick={reset}><X />絞り込みを解除</button>
   </div>;
 }
@@ -260,6 +264,8 @@ function App() {
   const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
   const [draft, setDraft] = useState(emptyRegistration);
   const [memoScope, openMemos] = useState<string | null>(null);
+  const [cleanup, review] = useState<Selection | null>(null);
+  const [checked, check] = useState<string[]>([]);
   const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -271,9 +277,19 @@ function App() {
     try { localStorage.setItem("board.motion", motion); } catch { /* このタブでは切り替えられる。 */ }
   }, [connected, motion]);
   const view = board && select(board, filters);
+  const candidates = !filters.history && filters.category === "削除候補";
+  const visible = candidates && view ? view.rows.map(r => r.id) : [];
+  const picked = checked.filter(id => visible.includes(id));
+  useLayoutEffect(() => { check([]); }, [graphId]);
+  useLayoutEffect(() => {
+    if (checked.length !== picked.length) check(picked);
+  }, [checked, picked]);
   const firstRow = view?.rows.find(row => row.snapshot.integration.reason !== "inspecting")?.id;
   const inList = view?.rows.some(row => row.id === selected);
-  const filter: Filter = patch => setFilters(previous => ({ ...previous, ...patch }));
+  const filter: Filter = patch => {
+    check([]);
+    setFilters(previous => ({ ...previous, ...patch }));
+  };
   useEffect(() => {
     try { localStorage.setItem("board.filters", JSON.stringify(filters)); } catch { /* 保存は任意。 */ }
   }, [filters]);
@@ -327,6 +343,7 @@ function App() {
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
       <div hidden={inTree}>
         <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+          review={() => review({ mode: "single", ids: [detail.row.id] })}
           resumed={id => { choose(id); filter({ history: false, category: "すべて" }); }} />
       </div>
       {inTree && <WorktreeGraph key={JSON.stringify([selected, snapshot.branch, snapshot.head, snapshot.presence])} snapshot={snapshot} />}
@@ -339,7 +356,7 @@ function App() {
     board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
   return <div className="layout" data-motion={animate && !filters.history ? "on" : "off"} onKeyDown={event => {
-    if (event.key === "Escape" && wide && selected && !graph && !dialog && !diagnosis && memoScope === null &&
+    if (event.key === "Escape" && wide && selected && !graph && !dialog && !diagnosis && !cleanup && memoScope === null &&
         event.target !== document.getElementById("search")) close();
   }}>
     <Navigation board={board} view={view} filters={filters} filter={filter} register={register} settings={() => setDialog("settings")}
@@ -368,12 +385,27 @@ function App() {
         <div className="panel list">
           <Controls filters={filters} view={view} filter={filter} />
           <ListInfo filters={filters} view={view} filter={filter} motion={motion} setMotion={setMotion} reduced={reduced} />
-          <div className="grid labels">
+          {visible.length > 0 && <CandidateBar ids={visible} checked={picked} change={check}
+            review={() => review({ mode: "candidates", ids: picked })} />}
+          <div className={candidates ? "grid labels candidate-labels" : "grid labels"}>
             <span>機能名 / ブランチ</span><span>担当 / 段階</span>
             <span>取り込み / 先端</span><span>未コミット</span><span>{filters.history ? "記録" : "最終活動"}</span>
           </div>
           <div className="rows" aria-label="作業場所の一覧">
-            {view.rows.map(row => <Row key={row.id} row={row} project={view.projects.get(row.projectId)!} selected={row.id === selected} choose={choose} />)}
+            {view.rows.map(row => {
+              const project = view.projects.get(row.projectId)!;
+              const line = <Row key={row.id} row={row} project={project} selected={row.id === selected} choose={choose} />;
+              if (!candidates) return line;
+              const marked = picked.includes(row.id);
+              return <div key={row.id} className="candidate-row">
+                <label className="cleanup-check">
+                  <input type="checkbox" aria-label={project.name + " の " + (row.snapshot.branch ?? row.snapshot.path) + " を選択"}
+                    checked={marked} disabled={!marked && picked.length >= 100}
+                    onChange={() => check(marked ? picked.filter(id => id !== row.id) : [...picked, row.id])} />
+                </label>
+                {line}
+              </div>;
+            })}
           </div>
           {!view.rows.length && <Empty board={board} filters={filters} register={register}
             reset={() => filter({ ...initial, history: filters.history })} />}
@@ -391,6 +423,11 @@ function App() {
       close={dismiss} save={save} />}
     {diagnosis && <Diagnostics board={board} close={() => showDiagnosis(false)} />}
     {memoScope !== null && <Memos initial={memoScope} projects={board.projects} close={() => openMemos(null)} />}
+    {cleanup && <Cleanup selection={cleanup} close={() => review(null)} finished={result => {
+      check([]);
+      if (!result || result.results.some(r => r.id === selected && r.removed)) choose(undefined);
+      refresh();
+    }} />}
   </div>;
 }
 

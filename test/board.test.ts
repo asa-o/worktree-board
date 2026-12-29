@@ -19,7 +19,7 @@ test("U1 メイン4件と追加100件から件名、枝、パス、IDを検索�
   assert.equal(new Set(all.rows.map(row => row.id)).size, 104);
   assert.equal(select(current, { ...initial, scope: "追加のみ" }).rows.length, 100);
   const mains = select(current, { ...initial, scope: "メインのみ" });
-  assert.deepEqual(mains.counts, [4, 0, 0, 0, 0]);
+  assert.deepEqual(mains.counts, [4, 0, 0, 0, 0, 0]);
   assert.equal(mains.all, 4);
   assert.deepEqual([...mains.projectCounts.values()], [1, 1, 1, 1]);
   assert.deepEqual(select(current, { ...initial, query: "メイン 基準ブランチ" }).rows, mains.rows);

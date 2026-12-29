@@ -125,7 +125,7 @@ test("メインでの取り込み待ち報告を、自分自身との先端一�
   await send("codex", { ...create, worktreeId: mainId, turnRef: turn.turnRef, stage: "awaiting_merge" });
   await turn.stop();
   const view = select(service.list(false), { ...initial, scope: "メインのみ", source: "codex", category: "取り込み待ち" });
-  assert.deepEqual(view.counts, [1, 1, 0, 1, 0]);
+  assert.deepEqual(view.counts, [1, 1, 0, 1, 0, 0]);
   assert.equal(view.rows[0]?.id, mainId);
   assert.equal(concern(view.rows[0]!)[1], "取り込み待ち");
   assert.equal(view.rows[0]?.progress?.task?.verification?.status, "partial");

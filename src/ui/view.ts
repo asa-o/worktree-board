@@ -1,9 +1,10 @@
 import { lastActivity, type Activity, type Board, type BoardRow, type Project, type Session, type Snapshot } from "../board/model.ts";
+import { cleanupCandidate } from "../board/cleanup.ts";
 import type { ActivityEvent, BoardReport, Stage } from "../contracts.ts";
 import type { Reporter } from "../progress/model.ts";
 import { labels, reasons } from "../git/labels.ts";
 
-export const categories = ["すべて", "要確認", "稼働中", "取り込み待ち", "履歴内"] as const;
+export const categories = ["すべて", "要確認", "稼働中", "取り込み待ち", "履歴内", "削除候補"] as const;
 export type Category = typeof categories[number];
 export const scopes = ["すべて", "メインのみ", "追加のみ"] as const;
 export const changes = ["すべての変更", "変更あり", "変更なし", "競合", "取得不可"] as const;
@@ -54,7 +55,8 @@ export function loadFilters(): Filters {
       typeof input.history === "boolean") {
       // 旧画面は未操作でも main: false を保存していた。ほかの絞り込みだけを引き継ぐ。
       const { main, scope, ...rest } = input;
-      return { ...initial, ...rest, scope: scopes.includes(scope) ? scope : initial.scope };
+      return { ...initial, ...rest, scope: scopes.includes(scope) ? scope : initial.scope,
+        category: input.history && input.category === "削除候補" ? "すべて" : input.category };
     }
   } catch { /* 保存を許可していないブラウザでも表示できる。 */ }
   return initial;
@@ -175,12 +177,13 @@ export function stamp(at: string) { return date.format(new Date(at)); }
 export function monthDay(at: string) { return day.format(new Date(at)); }
 export function clock(at: string) { return time.format(new Date(at)); }
 
-function matches(item: BoardRow, category: Category) {
+function matches(item: BoardRow, category: Category, project: Project) {
   const { snapshot: row, sessions, archived } = item;
   switch (category) {
     case "すべて": return true;
     case "要確認": return concern(item)[0] < 5;
     case "履歴内": return included(row);
+    case "削除候補": return cleanupCandidate(item, project);
     // Git から稼働・報告を推測しない。
     case "稼働中": return !archived && sessions.some(live);
     case "取り込み待ち": return item.progress?.task?.stage === "awaiting_merge" && !included(row);
@@ -221,8 +224,8 @@ export function select(board: Board, filters: Filters) {
     projectCounts.set(row.projectId, (projectCounts.get(row.projectId) ?? 0) + 1);
     return !filters.project || row.projectId === filters.project;
   });
-  const counts = categories.map(category => pool.filter(row => matches(row, category)).length);
-  const rows = pool.filter(row => matches(row, filters.category)).sort((a, b) => {
+  const counts = categories.map(category => pool.filter(row => matches(row, category, projects.get(row.projectId)!)).length);
+  const rows = pool.filter(row => matches(row, filters.category, projects.get(row.projectId)!)).sort((a, b) => {
     const first = filters.order === "要確認を優先" ? concern(a)[0] - concern(b)[0] :
       filters.order === "件名順" ? title(a).localeCompare(title(b), "ja") : 0;
     return first || (latest(b) ?? "").localeCompare(latest(a) ?? "") ||

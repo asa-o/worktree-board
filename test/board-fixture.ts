@@ -53,7 +53,7 @@ function entry(i: number, path: string): Inspection {
   };
 }
 
-export function samples(t: TestContext, activity = false, source?: ReturnType<typeof openBoard>) {
+export function samples(t: TestContext, activity = false, source?: ReturnType<typeof openBoard>, completed = false) {
   const db = source ?? openBoard(":memory:");
   if (!source) t.after(() => db.close());
   const config = settings();
@@ -98,6 +98,8 @@ export function samples(t: TestContext, activity = false, source?: ReturnType<ty
   add(6, "claude", "turn.question", 65);
   add(12, "codex", "tool.used", 360);
   add(97, "claude", "session.started", 940);
+  const candidates = [10, 15, 16, 20, 21, 25, 26, 31];
+  if (completed) for (const i of candidates) add(i, i % 2 ? "claude" : "codex", "session.ended", i * 120);
   applyEvents(db, events, instant);
   function report(index: number, source: Source, title: string, stage: Stage, next: string, age: number) {
     const record = db.prepare(`SELECT w.id, json_extract(o.payload,'$.head') head FROM worktrees w
@@ -120,5 +122,8 @@ export function samples(t: TestContext, activity = false, source?: ReturnType<ty
   report(14, "claude", "カレンダーのキーボード移動", "awaiting_merge", "次のリリースへ統合", 530);
   report(17, "codex", "再生速度のプリセット", "on_hold", "初期値の決定待ち", 670);
   report(97, "claude", keyword + "の絞り込み" + "長い機能名の表示確認".repeat(6), "designing", "表記ゆれを調べる", 1120);
+  if (completed) for (const i of candidates) {
+    report(i, i % 2 ? "claude" : "codex", subjects[i % subjects.length]!, "done", "取り込み後の確認まで完了", i * 120 + 20);
+  }
   return boardService(db, config, noScan, { now: () => at, root: lab.data });
 }

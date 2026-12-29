@@ -82,14 +82,17 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     const check = /^\/api\/worktrees\/([\w-]+)\/recheck$/.exec(url!);
     const question = /^\/api\/worktrees\/([\w-]+)\/question$/.exec(url!);
     const task = /^\/api\/tasks\/([\w-]+)\/(reports|links)$/.exec(url!);
-    if (method === "POST" && url === "/api/folder") {
-      z.strictObject({}).parse(input);
+    if (method === "POST" && (url === "/api/folder" || url === "/api/cleanup/preview")) {
       const controller = new AbortController();
       const cancel = () => controller.abort();
       response.once("close", cancel);
-      try { return await service.pickFolder(controller.signal); }
-      finally { response.off("close", cancel); }
+      try {
+        if (url === "/api/cleanup/preview") return await service.cleanup("preview", input, controller.signal);
+        z.strictObject({}).parse(input);
+        return await service.pickFolder(controller.signal);
+      } finally { response.off("close", cancel); }
     }
+    if (method === "POST" && url === "/api/cleanup/remove") return service.cleanup("remove", input);
     if (method === "POST" && url === "/api/rescan") await service.rescan(input);
     else if (method === "POST" && url === "/api/retention") service.keep(input);
     else if (method === "POST" && url === "/api/inactivity") service.setInactivity(input);
@@ -139,6 +142,9 @@ export async function serve(service: BoardService, port: number, files = assets(
     } catch (error) {
       if (response.headersSent) return response.end();
       if (error instanceof RequestError) json(error.status, { error: error.message });
+      else if (error instanceof z.ZodError && url?.startsWith("/api/cleanup/")) {
+        json(400, { error: "削除対象と確認内容を見直してください。一度に選べるのは100件までです。" });
+      }
       else if (error instanceof z.ZodError && url?.startsWith("/api/memos")) {
         json(400, { error: "メモの内容（4,000文字以内）と保存先を確認してください。認証情報は保存できません。" });
       }

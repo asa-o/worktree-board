@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, FolderMinus, LoaderCircle, Trash2, TriangleAlert, X } from "lucide-react";
+import type { CleanupPreview, CleanupResult } from "../board/cleanup.ts";
+import { Modal } from "./Settings.tsx";
+import { api } from "./api.ts";
+import { products, stages, states } from "./view.ts";
+import "./cleanup.css";
+
+export interface Selection {
+  mode: "single" | "candidates";
+  ids: string[];
+}
+
+export function CandidateBar({ ids, checked, change, review }: {
+  ids: string[]; checked: string[]; change: (ids: string[]) => void; review: () => void;
+}) {
+  const all = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (all.current) all.current.indeterminate = !!checked.length && checked.length < ids.length;
+  }, [checked.length, ids.length]);
+  return <div className="candidate-bar">
+    <p>完了報告と先端が一致し、取り込み済みで変更がなく、稼働が止まった追加ワークツリーです。</p>
+    <label className="cleanup-check">
+      <input ref={all} type="checkbox" checked={checked.length === ids.length} disabled={ids.length > 100}
+        onChange={event => change(event.target.checked ? ids : [])} />表示中のすべてを選択
+    </label>
+    <span role="status">{checked.length}件選択{ids.length > 100 && "（上限100件）"}</span>
+    <button className="secondary" disabled={!checked.length} onClick={review}><FolderMinus />削除内容を確認</button>
+  </div>;
+}
+
+function size(bytes: number) {
+  const i = Math.min(4, Math.max(0, Math.floor(Math.log2(bytes || 1) / 10)));
+  return (bytes / 1024 ** i).toLocaleString("ja-JP", { maximumFractionDigits: 1 }) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][i];
+}
+
+export function Cleanup({ selection, close, finished }: {
+  selection: Selection; close: () => void; finished: (result?: CleanupResult) => void;
+}) {
+  const [preview, show] = useState<CleanupPreview>();
+  const [error, warn] = useState("");
+  const [result, done] = useState<CleanupResult>();
+  const [branches, setBranches] = useState<string[]>([]);
+  const [includeIgnored, allowIgnored] = useState(false);
+  const [allowNonCandidate, allowManual] = useState(false);
+  const [busy, lock] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<CleanupPreview>("cleanup/preview", selection, "POST", controller.signal)
+      .then(show).catch(e => { if (!controller.signal.aborted) warn(e.message); });
+    return () => controller.abort();
+  }, [selection]);
+  const items = preview?.items ?? [];
+  const eligible = items.filter(item => !item.blocked);
+  const bytes = eligible.reduce((total, item) => total + (item.bytes ?? 0), 0);
+  const ignored = eligible.reduce((sum, item) => sum + item.ignored, 0);
+  const manual = eligible.some(item => !item.candidate);
+  const allowed = !!preview?.confirmation && (!ignored || includeIgnored) && (!manual || allowNonCandidate);
+  const deleted = result?.results.filter(r => r.removed).length ?? 0;
+  const dismiss = () => { if (!busy) close(); };
+
+  async function remove() {
+    if (!allowed || busy) return;
+    lock(true);
+    try {
+      const outcome = await api<CleanupResult>("cleanup/remove", {
+        confirmation: preview!.confirmation, branches, includeIgnored, allowNonCandidate,
+      });
+      done(outcome);
+      finished(outcome);
+    } catch (e) {
+      warn((e as Error).message + " 処理結果は一覧を再取得して確認してください。");
+      finished();
+    } finally {
+      lock(false);
+      content.current?.scrollTo(0, 0);
+    }
+  }
+
+  return <Modal label="ワークツリーの削除" className="cleanup" close={dismiss}>
+    <header>
+      <h2><FolderMinus />{result ? "削除結果" : "ワークツリーの削除"}</h2>
+      <button className="icon" aria-label="閉じる" onClick={dismiss} disabled={busy}><X /></button>
+    </header>
+    <div className="cleanup-body" ref={content}>
+      {error && <p className="warning" role="alert">{error}</p>}
+      {!preview && !error && <p role="status"><LoaderCircle className="spin" /> {selection.ids.length}件の登録とファイルを確認中…</p>}
+      {preview && !error && <>
+        {result ? <>
+          <p className="cleanup-total" role="status">ワークツリー {deleted}件を削除 ・ {items.length - deleted}件を見送り</p>
+          {result.refreshFailed && <p className="warning">履歴を更新できませんでした。一覧で再取得してください。</p>}
+        </> : <>
+          <p className="cleanup-total">削除対象 {eligible.length}件 ・ 約 {size(bytes)}
+            {items.length > eligible.length && "　対象外 " + (items.length - eligible.length) + "件"}</p>
+          {!!eligible.length && <p>下記の作業フォルダと Git の登録を削除します。ごみ箱には入りません。作業履歴とリモートブランチは残ります。</p>}
+        </>}
+        {items.map(item => {
+          const status = result?.results.find(r => r.id === item.id);
+          const reason = item.blocked || status?.error;
+          return <article key={item.id} className="cleanup-item">
+            <h3>{item.project}<span>{item.bytes === null ? "対象外" : size(item.bytes)}</span></h3>
+            <code className="cleanup-path">{item.path}</code>
+            <p><code>{item.branch ?? "ブランチなし"} ・ {item.head?.slice(0, 12)}</code></p>
+            {reason && <p className="warning"><TriangleAlert /> {reason}</p>}
+            {status?.removed && !status.error && <p className="removed"><CheckCircle2 /> {status.branchRemoved ?
+              "作業フォルダとローカルブランチを削除しました。" : "作業フォルダを削除しました。"}</p>}
+            {!result && !item.blocked && <>
+              <p className="muted">{stages[item.stage]} ・ {item.sessions.length ?
+                [...new Set(item.sessions.map(s => products[s.source] + " " + states[s.state]))].join("、") : "稼働通知なし"}</p>
+              <p className={item.integrated ? "muted" : "warning"}>{item.integrated ? "取り込み済み" : "取り込み未確認"}
+                {item.target && <> → <code>{item.target}</code></>} ・ 未コミット変更なし</p>
+              {item.ignored > 0 && <p className="warning">無視ファイル {item.ignored}件
+                <br /><code>{item.examples.join("、")}{item.ignored > item.examples.length && " ほか"}</code></p>}
+              {item.canDeleteBranch ? <label className="cleanup-check">
+                <input type="checkbox" disabled={busy} checked={branches.includes(item.id)}
+                  onChange={event => setBranches(event.target.checked ? [...branches, item.id] : branches.filter(i => i !== item.id))} />
+                <span>ローカルブランチ <code>{item.branch}</code> も削除</span>
+              </label> : item.branch && <p className="muted">このローカルブランチは保護されます。</p>}
+            </>}
+          </article>;
+        })}
+        {!result && !!eligible.length && <div className="cleanup-ack">
+          <p>使用中のエディターやエージェントを閉じてください。確認後に状態が変わった対象は見送ります。</p>
+          {manual && <label className="cleanup-check">
+            <input type="checkbox" checked={allowNonCandidate} disabled={busy} onChange={event => allowManual(event.target.checked)} />
+            <span>候補外の作業です。作業の終了と、このフォルダが不要なことを確認しました</span>
+          </label>}
+          {ignored > 0 && <label className="cleanup-check">
+            <input type="checkbox" checked={includeIgnored} disabled={busy} onChange={event => allowIgnored(event.target.checked)} />
+            <span>Git で無視されているファイル {ignored}件も削除します</span>
+          </label>}
+        </div>}
+      </>}
+    </div>
+    <footer>
+      <button className="secondary" disabled={busy} onClick={dismiss}>{result || error || (preview && !eligible.length) ? "閉じる" : "キャンセル"}</button>
+      {!result && !error && !!eligible.length && <button className="danger" disabled={busy || !allowed} onClick={remove}>
+        {busy ? <><LoaderCircle className="spin" />削除中…</> : <><Trash2 />{eligible.length}件を削除する</>}
+      </button>}
+    </footer>
+  </Modal>;
+}
