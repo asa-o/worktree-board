@@ -1,3 +1,4 @@
+import { eventBatch } from "./timeline.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { BoardService } from "../board/service.ts";
 import { endpoint } from "../cloud-contract/environment.ts";
@@ -64,7 +65,8 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
         if ([401, 403, 400].includes(check.status)) { reject(db, item, check.status); return; }
         if (!check.ok || (await check.json()).paired !== true) throw new Error();
       }
-      const res = await fetch(base + "sync", {
+      const v2 = JSON.parse(item.body).v === 2;
+      const res = await fetch(v2 ? base.replace(/v1\/$/, "v2/sync") : base + "sync", {
         method: "POST", redirect: "error", signal, headers, body: item.body,
       });
       if (closed) return;
@@ -72,7 +74,8 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
         const result = await res.json();
         if (closed) return;
         acknowledge(db, source, item, result, Date.now());
-      } else if ([400, 401, 403, 404, 409, 413, 415, 426].includes(res.status)) reject(db, item, res.status);
+      } else if (v2 && [404, 426].includes(res.status)) postpone(db, item, Date.now());
+      else if ([400, 401, 403, 404, 409, 413, 415, 426].includes(res.status)) reject(db, item, res.status);
       else {
         if (res.status === 429) retry = res.headers.get("Retry-After");
         throw new Error();
@@ -90,17 +93,47 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
       setTimeout(() => plan(0), Math.min(2147483647, Math.ceil(delay) + 10)).unref();
     } finally { sending = false; controller = undefined; }
   }
+  let history: AbortController | undefined;
+  let historyAfter = 0;
+  async function sendEvents() {
+    if (closed || history || Date.now() < historyAfter) return;
+    try {
+      if (identity(file) !== key.fileId || db.prepare("SELECT 1 FROM binding WHERE status='retiring'").get()) return;
+      const body = eventBatch(db, key.deviceId);
+      if (!body) return;
+      history = new AbortController();
+      const response = await fetch(endpoint(key.target, "ingest").replace(/v1\/$/, "v2/events"), {
+        method: "POST", redirect: "error", signal: AbortSignal.any([history.signal, AbortSignal.timeout(10000)]),
+        headers: { Authorization: "Bearer " + key.secret, "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        historyAfter = Date.now() + retryDelay(2, response.headers.get("Retry-After"), Date.now());
+        return;
+      }
+      const result = await response.json();
+      if (closed || history.signal.aborted || !Array.isArray(result.accepted)) return;
+      transaction(db, () => {
+        for (const item of body.items) if (result.accepted.includes(item.id)) {
+          db.prepare("DELETE FROM milestones WHERE slot=? AND id=?").run(body.slotId, item.id);
+        }
+      });
+    } catch { historyAfter = Date.now() + 10000; }
+    finally { history = undefined; }
+  }
+  const timeline = setInterval(() => void sendEvents(), 3000);
   const tick = setInterval(change, 30000);
   service.changes.on("change", change);
   change();
   return {
     changed(retiring: boolean) {
-      if (retiring) { controller?.abort(); after = 0; }
+      if (retiring) { history?.abort(); controller?.abort(); after = 0; }
       change();
     },
     close() {
       closed = true;
       controller?.abort();
+      history?.abort();
+      clearInterval(timeline);
       clearInterval(tick);
       clearTimeout(timer);
       clearTimeout(dueTimer);

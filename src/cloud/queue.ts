@@ -1,13 +1,16 @@
+import { details } from "./details.ts";
+import { collectTimeline } from "./timeline.ts";
+import { decodeWire as decode, wire as packet, type Wire as Packet } from "../cloud-contract/progress.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { Board } from "../board/model.ts";
-import { checkSignal, decode, limit, packet, receipt, type Health, type Packet, type Signal } from "../cloud-contract/sync.ts";
+import { checkSignal, limit, receipt, type Health, type Signal } from "../cloud-contract/sync.ts";
 import { hash } from "./credentials.ts";
 import { extract } from "./extract.ts";
 import { collect } from "./signals.ts";
 import { aliases, bindings, stop, transaction, type Binding } from "./state.ts";
 
 export type Pending = { seq: number; body: string; fingerprint: string; slot: string };
-function fingerprint(rows: ReturnType<typeof extract>["rows"]) {
+function fingerprint(rows: unknown) {
   return hash(JSON.stringify(rows, (k, value) => k === "observedAt" || k === "at" ? undefined : value));
 }
 
@@ -76,13 +79,25 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
     for (const b of active.sort((a, b) => a.last - b.last)) {
       const slotId = b.slot;
       collect(db, source, board, b, now);
-      const value = extract(board, b.project, b.allow, aliases(db, slotId));
+      const identify = aliases(db, slotId);
+      const value = extract(board, b.project, b.allow, identify);
       const signals = db.prepare("SELECT payload FROM signal WHERE slot=? AND expires>? ORDER BY rowid LIMIT 20")
         .all(slotId, now).map(r => checkSignal(JSON.parse(String(r.payload)) as Signal, value.rows));
-      const key = fingerprint(value.rows);
-      const p: Packet = { ...common, kind: "replace", slotId, rows: value.rows, signals,
+      let p: Packet = { ...common, kind: "replace", slotId, rows: value.rows, signals,
         quality: value.partial ? "partial" : "complete" };
+      if (b.permission) {
+        const extended = b.permission.options.includes("detail") && !value.partial ?
+          details(board, b.project, value.rows, identify) : null;
+        p = { ...p, v: 2, details: extended };
+        if (Buffer.byteLength(JSON.stringify(p)) > limit) p.details = null;
+      }
+      const key = fingerprint([value.rows, p.v === 2 ? p.details : null]);
       const oversized = value.rows.length > 200 || Buffer.byteLength(JSON.stringify(p)) > limit;
+      if (!value.partial && !oversized && p.v === 2 && b.permission?.options.includes("timeline")) {
+        const heads = new Map(board.rows.filter(r => r.projectId === b.project && !r.archived && r.snapshot.worktreeId)
+          .map(r => [identify(r.snapshot.worktreeId!), r.snapshot.head]));
+        collectTimeline(db, source, b, value.rows, p.details, now, heads);
+      }
       const warning = oversized ? "上限超過" : value.partial ? "一部取得失敗" : "";
       const recovered = b.warning && !warning;
       db.prepare("UPDATE binding SET warning=?, omitted=? WHERE slot=?").run(warning, value.omitted, slotId);
@@ -90,7 +105,7 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
       health[slotId] = status(b);
       if (oversized || value.partial) {
         // 部分観測では確定した最後の全件を保持。既知の行の削除や未確定行の追加はしない。
-        if (signals.length) jobs.push({ p: { ...p, rows: [], quality: "partial" }, key: "", priority: 0 });
+        if (signals.length) jobs.push({ p: { ...p, rows: [], quality: "partial", ...(p.v === 2 && { details: null }) }, key: "", priority: 0 });
       } else if (signals.length || recovered || !b.last || now - b.last >= 300000 ||
           key !== b.fingerprint && now - b.last >= 10000) {
         jobs.push({ p, key, priority: signals.length ? 0 : 1 });

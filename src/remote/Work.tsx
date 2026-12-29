@@ -1,3 +1,4 @@
+import { Timeline } from "./Timeline.tsx";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, GitBranch } from "lucide-react";
 import { reasons } from "../git/labels.ts";
@@ -27,10 +28,11 @@ function Detail({ entry, close }: { entry: Entry; close: () => void }) {
     <h3>稼働と報告</h3>
     {!v.activity.length && <p>稼働の記録なし</p>}
     {v.activity.map((a, i) => <div key={i}>
-      {products[a.source]} · {a.child ? "子" : "親"} · {states[a.state]}{a.awaitingReply && "・回答待ち"} × {a.count}
+      {products[a.source]} · {a.child ? "子" : "親"} · {states[a.state]}{a.state === "awaiting_action" && "（推定）"}{a.awaitingReply && "・回答待ち"} × {a.count}
       <small>{format(a.at)}</small>
     </div>)}
-    <small>回答・操作待ちの区別と Git ツリーは旧版で取得不可</small>
+    {!entry.detail && <small>稼働の詳細は{!entry.grant ? "旧版で取得不可" : entry.grant.options.includes("detail") ?
+      "容量超過または未取得" : "共有対象外"}</small>}
     {r.missingReport && <b>今回の報告なし</b>}
     {r.stalled && <b>長期停滞</b>}
     {t ? <div><b>{stages[t.stage]}</b> · 検証 {results[t.verification]}
@@ -40,8 +42,11 @@ function Detail({ entry, close }: { entry: Entry; close: () => void }) {
       <dd>{r.text?.[k] ?? (slot.fields.includes(k) ? "記録なし・除外" : "共有対象外")}</dd></div>)}</dl>
     <h3>Git と所在</h3>
     <p><GitResult status={v.git} /> · {reasons[r.git.reason]}<br />{head[r.git.headCheck]} · {presence[r.presence]}</p>
+    {entry.detail && <p>{entry.detail.detached && "detached HEAD · "}独自 {entry.detail.ahead ?? "不明"} · 遅れ {entry.detail.behind ?? "不明"}
+      <br />比較先と手元の追跡参照　{{ same: "一致", different: "異なる", unknown: "未照合" }[entry.detail.tracking]}</p>}
     {c ? <Changes value={c} /> : <p>変更件数は取得不可</p>}
     <small>Git 観測　{format(r.observedAt)}</small>
+    <Timeline entry={entry} />
   </article>;
 }
 

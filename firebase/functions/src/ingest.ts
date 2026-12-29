@@ -1,6 +1,8 @@
+import type { Wire as Packet } from "../../../src/cloud-contract/progress.ts";
+import { permission } from "../../../src/cloud-contract/view.ts";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { snapshot, type Snapshot } from "../../../src/cloud-contract/owner.ts";
-import { receipt, type Packet, type Receipt, type Signal } from "../../../src/cloud-contract/sync.ts";
+import { receipt, type Receipt, type Signal } from "../../../src/cloud-contract/sync.ts";
 import { authenticate, authorize, hash, iso, Refusal, type Stored } from "./core.ts";
 import { retire } from "./owner.ts";
 import { recipients, targets } from "./subscriptions.ts";
@@ -49,6 +51,10 @@ export async function ingestPacket(db: Firestore, p: Packet, secret: string, byt
       }
     } else {
       const slot = pc.slots[p.slotId]!;
+      const grant = (await tx.get(db.doc("viewGrants/" + p.slotId))).data();
+      if (p.v === 2) {
+        if (!grant || p.details && !permission.parse(grant).options.includes("detail")) throw new Refusal();
+      } else if (grant) throw new Refusal();
       const place = db.collection("snapshots").doc(p.slotId);
       const incomplete = p.quality === "partial";
       let rows = p.rows;
@@ -69,6 +75,11 @@ export async function ingestPacket(db: Firestore, p: Packet, secret: string, byt
         // 配列・マップの管理分も見込み、Firestore の上限より余裕を残す。
         if (Buffer.byteLength(JSON.stringify(item)) > 600 * 1024) throw new Refusal(413);
         tx.set(place, item);
+        if (p.v === 2) {
+          const ref = db.doc("viewDetails/" + p.slotId);
+          if (p.details && !incomplete) tx.set(ref, { deviceId: pc.deviceId, version: p.seq, details: p.details });
+          else tx.delete(ref);
+        }
         slot.version = p.seq;
         if (!incomplete) slot.receivedAt = receivedAt;
       }

@@ -1,3 +1,6 @@
+import { decodeWire } from "../src/cloud-contract/progress.ts";
+import { eventBatch } from "../src/cloud/timeline.ts";
+import { postpone } from "../src/cloud/queue.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { openBoard } from "../src/git/database.ts";
@@ -107,4 +110,36 @@ test("C6 対応表喪失時は再送を中止。拒否された解除を繰り�
   assert.equal(JSON.parse(item.body).kind, "retire");
   reject(f.current(), item, 403);
   assert.equal(f.send(), undefined);
+});
+
+test("C21・C22・C32 v2 の詳細と送信位置を別 DB に保存し、未対応のときは保留", t => {
+  const f = setup(t);
+  f.current().prepare("INSERT INTO view_grant VALUES(?,?)").run(f.slot, JSON.stringify({
+    slotId: f.slot, fields: [], options: ["detail", "timeline"], rows: 26, omitted: 0,
+  }));
+  const item = f.send()!;
+  const p = decodeWire(Buffer.from(item.body));
+  assert.ok(p && p.v === 2 && p.details && p.details.length === p.rows.length);
+  assert.equal(p.signals.length, 0);
+  f.ack(item);
+  const batch = eventBatch(f.current(), p.deviceId)!;
+  assert.ok(batch.items.every(m => m.kind === "initial"));
+  f.restart();
+  assert.deepEqual(eventBatch(f.current(), p.deviceId), batch);
+  f.current().exec("DELETE FROM milestones");
+  const r = f.board.rows.find(r => r.projectId === f.project)!;
+  r.sessions = [{ source: "codex", parent: null, state: "running", awaitingReply: true,
+    at: new Date().toISOString(), key: "架空の非公開キー", missingReport: false }];
+  const next = f.send(11000)!;
+  const changed = eventBatch(f.current(), p.deviceId)!;
+  assert.equal(changed.items.length, 1);
+  assert.equal(changed.items[0]?.kind, "activity");
+  assert.equal(changed.items[0]?.detail?.wait, "codex");
+  assert.doesNotMatch(next.body + JSON.stringify(changed), /非公開|session_|wt_|repo_|task_|path|subject/);
+  postpone(f.current(), next, Date.now() + 11000);
+  assert.equal(f.send(5000), undefined);
+  assert.equal(f.source.prepare("PRAGMA user_version").get()!.user_version, 4);
+  f.board.projects[0]!.monitoring = false;
+  assert.equal(JSON.parse(f.send()!.body).kind, "retire");
+  assert.equal(f.current().prepare("SELECT count(*) AS n FROM milestones").get()!.n, 0);
 });

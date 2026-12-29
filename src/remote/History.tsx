@@ -48,7 +48,8 @@ export function History({ id, rows, version, open, jump, read }: {
       <small>受理　{format(item.createdAt)}{item.historyOnly && " · 履歴のみ"}</small>
       {read && !item.readAt && <button onClick={() => read(item.id).catch(() => warn("既読にできませんでした。"))}>既読にする</button>}
       {entry ? <><h3>現在　{entry.group} / {entry.pc.name}</h3>
-        <p>{stages[entry.r.task?.stage ?? "unreported"]} · 検証 {results[entry.r.task?.verification ?? "unreported"]}</p>
+        {item.signal?.taskId && item.signal.taskId !== entry.r.task?.taskId && <p>この場所の現在の作業は発生時と異なります。</p>}
+        <p>{entry.r.task && "版 " + entry.r.task.revision + " · "}{stages[entry.r.task?.stage ?? "unreported"]} · 検証 {results[entry.r.task?.verification ?? "unreported"]}</p>
         <button className="primary" onClick={() => jump(key)}>現在の作業を見る</button></> :
         item.slotId && <p>現在の一覧にこの作業場所はありません。</p>}
     </article>}

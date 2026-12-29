@@ -1,3 +1,5 @@
+import { receiveEvents } from "./timeline.ts";
+import { decodeWire, eventLimit } from "../../../src/cloud-contract/progress.ts";
 import { exchange, manage } from "./management.ts";
 import { pairing } from "../../../src/cloud-contract/view.ts";
 import { authenticate, type Stored } from "./core.ts";
@@ -49,6 +51,15 @@ async function request(req: Request, owner: boolean) {
       if (!pc.slots[data.slot.slotId] || !isDeepStrictEqual(data.slot, grant)) throw new Refusal();
       return { paired: true };
     });
+  }
+  if (req.method === "POST" && req.path === "/v2/events") {
+    if (req.rawBody.length > eventLimit) throw new Refusal(413);
+    return receiveEvents(db, req.body, bearer, Date.now());
+  }
+  if (req.method === "POST" && req.path === "/v2/sync") {
+    const p = decodeWire(req.rawBody);
+    if (!p || p.v !== 2) throw new Refusal(400);
+    return ingestPacket(db, p, bearer, req.rawBody);
   }
   if (req.method !== "POST" || req.path !== "/v1/sync") throw new Refusal(404);
   const packet = decode(req.rawBody);

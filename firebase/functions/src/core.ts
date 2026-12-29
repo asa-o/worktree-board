@@ -3,7 +3,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { demo } from "../../../src/cloud-contract/environment.ts";
 import type { Device } from "../../../src/cloud-contract/owner.ts";
-import type { Packet } from "../../../src/cloud-contract/sync.ts";
+import type { Wire as Packet } from "../../../src/cloud-contract/progress.ts";
 
 export class Refusal extends Error {
   status: number;

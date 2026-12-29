@@ -1,3 +1,4 @@
+import type { Extra } from "../cloud-contract/progress.ts";
 import type { Activity, BoardRow } from "../board/model.ts";
 import type { Row } from "../cloud-contract/sync.ts";
 import { activitySource, branchName, comparisonState, concern, isMain, latest, title } from "./local.ts";
@@ -46,14 +47,20 @@ const reasons = {
 };
 
 // v1 には Git の変化時刻も質問の区別もない。受信・走査日時で活動を補わない。
-export function fromShared(device: string, slot: string, r: Row): Reading {
+export function fromShared(device: string, slot: string, r: Row, detail?: Extra): Reading {
+  const reason = r.attention ? reasons[r.attention] : "";
+  const wait = detail?.wait && !["multiple", "conflicts", "pending", "permission", "verification_failed"].includes(r.attention ?? "") ?
+    { action: "Codex で必要な操作を確認", codex: "Codex の質問を確認", claude: "Claude の質問を確認" }[detail.wait] : "";
   const at = [...r.activity.map(a => a.at), r.task?.reportedAt ?? ""].sort().at(-1) || undefined;
   return {
     key: placeKey(device, slot, r.placeId), title: r.text?.title ?? "作業場所 " + r.placeId.slice(0, 8),
     branch: r.text?.branch, main: r.main, git: r.git.state, changes: r.git.changes,
     stage: r.task?.stage ?? "unreported", verification: r.task?.verification ?? "unreported",
-    activity: r.activity, priority: r.attention ? priorityByReason[r.attention] : 5,
-    reason: r.attention ? reasons[r.attention] : "", at, basis: "報告と稼働のみ（旧版）",
+    activity: detail?.activity ?? r.activity, priority: wait ? 2 : r.attention ? priorityByReason[r.attention] : 5,
+    reason: wait || ((r.attention === "on_hold" || r.attention === "awaiting_review") && r.text?.next) || reason,
+    at: detail ? detail.last ?? undefined : at, basis: detail ?
+      { report: "進捗報告", activity: "エージェントの活動", git: "Git の変化を検出", commit: "先端のコミット", unknown: "不明" }[detail.basis] :
+      "報告と稼働のみ",
   };
 }
 

@@ -1,3 +1,4 @@
+import { readTimeline } from "./timeline.ts";
 import { grant2, summary2 } from "../../../src/cloud-contract/view.ts";
 import { env } from "./core.ts";
 import { randomUUID } from "node:crypto";
@@ -56,6 +57,8 @@ async function register(input: unknown, add: boolean, v2: boolean) {
 
 export async function ownerRoute(method: string, path: string, input: unknown, query: unknown, now: number) {
   const db = database();
+  if (method === "GET" && path === "/v2/timeline") return readTimeline(db, query, now);
+  if (method === "GET" && path === "/v2/snapshots") return snapshots(query, now, true);
   if (method === "GET" && path === "/v1/snapshots") return snapshots(query, now);
   if (path === "/v1/subscriptions" || path === "/v1/subscriptions/test") {
     return subscriptions(db, method, input, now, path.endsWith("/test"));
