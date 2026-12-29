@@ -20,6 +20,8 @@ import { localPath, RequestError, type Settings } from "./settings.ts";
 import { day, erasure, expire, finishErasure } from "./maintenance.ts";
 import { folderPicker } from "./folder.ts";
 import { memoStore } from "./memos.ts";
+import type { CleanupPreview, CleanupResult } from "./cleanup.ts";
+import { removalStore } from "./removal.ts";
 
 const name = z.string().trim().min(1).max(100);
 const registration = z.strictObject({
@@ -54,6 +56,12 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   let lastActive = now(), lastList = now(), lastFull = now(), lastExpiry = now();
   let listing: Promise<void> | undefined;
   let reporting: Promise<void> | undefined;
+  let cleaning: Promise<CleanupPreview | CleanupResult> | undefined;
+  const removals = removalStore(db, git, now, () => {
+    // 確認中に届いた開始通知も、削除の判断に使う。
+    tick();
+    return confirmed();
+  }, registered);
 
   function notify(ids?: string[]) {
     if (!ids || ids.length) sequence++;
@@ -120,6 +128,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   function changeQuestion(place: string, input: unknown) {
+    if (cleaning) throw new RequestError(409, "削除対象を確認中です。");
     const { questionId, handled } = z.strictObject({
       questionId: z.string().regex(/^[0-9a-f]{64}$/), handled: z.boolean(),
     }).parse(input);
@@ -161,9 +170,11 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   async function correct(id: string, input: unknown) {
+    if (cleaning) throw new RequestError(409, "削除対象を確認中です。");
     const report = boardReport.parse(input);
     if (report.taskId !== taskId.parse(id) || report.turnRef || report.defer) throw new RequestError(400, "訂正の対象を確認してください。");
     const head = await verifyHead(report.worktreeId, report.head, report);
+    if (cleaning) throw new RequestError(409, "削除対象を確認中です。");
     if (!head) throw new RequestError(409, "現在の先端を確認できません。再取得してください。");
     const result = applyReport(db, "user", report, new Date(now()).toISOString(), head);
     if (result.status === "invalid") throw new RequestError(400, "作業と場所を確認してください。");
@@ -175,6 +186,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   async function changeLink(id: string, input: unknown) {
+    if (cleaning) throw new RequestError(409, "削除対象を確認中です。");
     const command = association.parse(input);
     const place = command.worktreeId;
     if (findRow(place).archived) throw new RequestError(409, "登録中の場所を指定してください。");
@@ -183,6 +195,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     const head = command.action === "keep" || command.action === "archive" ? null :
       await verifyHead(place, candidate?.head, candidate && { stage: candidate.stage,
         taskId: command.action === "attach" ? command.primary?.taskId : candidate.taskId ?? undefined });
+    if (cleaning) throw new RequestError(409, "削除対象を確認中です。");
     if (!associate(db, id === "new" ? null : taskId.parse(id), command, new Date(now()).toISOString(), head)) {
       throw new RequestError(409, "作業ID、現在の版と先端を確認して選び直してください。");
     }
@@ -226,7 +239,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  async function drain() {
+  async function drain(removed?: ReadonlySet<string>) {
     while (queued.size) {
       const repos = Array.from(queued.keys());
       const focus = new Map<Repository, Set<string>>();
@@ -242,7 +255,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
         previous.set(repo, new Map(state.rows.filter(r => r.projectId === project?.id && !r.archived)
           .map(r => [r.snapshot.path, r.snapshot])));
       }
-      const result = await scan(db, repos, { git, focus, previous, now: () => new Date(now()) });
+      const result = await scan(db, repos, { git, focus, previous, now: () => new Date(now()), ...(removed && { removed }) });
       initial = [];
       const before = state;
       reload(result.repositories.flatMap((r, i) => r.repositoryId && !r.issues.length && !focus.has(repos[i]!) ?
@@ -260,13 +273,13 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  function schedule(repositories: Repository[], paths?: Set<string>) {
+  function schedule(repositories: Repository[], paths?: Set<string>, removed?: ReadonlySet<string>) {
     for (const repo of repositories) {
       if (!queued.has(repo) || !paths) queued.set(repo, paths && new Set(paths));
       else for (const path of paths) queued.get(repo)?.add(path);
     }
     if (!running && queued.size) {
-      running = drain().catch(() => {
+      running = drain(removed).catch(() => {
         queued.clear();
         failed = true;
         if (initial.length) {
@@ -285,6 +298,26 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
 
   function background(repos: Repository[], paths?: Set<string>) {
     void schedule(repos, paths)?.catch(() => { /* 失敗は診断に反映済み。 */ });
+  }
+
+  function cleanup(action: "preview", input: unknown, signal?: AbortSignal): Promise<CleanupPreview>;
+  function cleanup(action: "remove", input: unknown): Promise<CleanupResult>;
+  async function cleanup(action: "preview" | "remove", input: unknown, signal?: AbortSignal) {
+    if (editing || reporting) throw new RequestError(409, "別の操作中です。終了後にもう一度お試しください。");
+    editing = true;
+    try {
+      cleaning = Promise.resolve(running).then(async () => {
+        if (action === "preview") return removals.preview(input, signal);
+        return removals.execute(input, async (repos, removed) => {
+          await schedule(repos, undefined, removed);
+          if (Array.from(removed).some(id => findRow(id).archived !== "ended")) throw new Error();
+        });
+      });
+      return await cleaning;
+    } finally {
+      cleaning = undefined;
+      editing = false;
+    }
   }
 
   async function checkRegistrations() {
@@ -374,7 +407,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     if (at >= nextMaintenance && !reporting) maintain(at);
     const status = JSON.stringify(receiver.status);
     const { changed, rescan, discover, reports } = receiver.collect(state.projects, at);
-    if (reports.length && !reporting) {
+    if (reports.length && !reporting && !cleaning) {
       reporting = receiver.collectReports(reports, at, verifyHead, id => {
         progressChanged(id);
         if (!priority.has(id)) priority.set(id, now() + 500);
@@ -386,7 +419,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
     if (changed.size || status !== JSON.stringify(receiver.status)) notify([...changed]);
     for (const id of rescan) if (!priority.has(id)) priority.set(id, at + 500);
-    for (const id of discover) background([registered(id)]);
+    if (!cleaning) for (const id of discover) background([registered(id)]);
     if (editing) return;
     if (at - lastFull >= 300_000) {
       lastFull = lastList = lastActive = at;
@@ -432,6 +465,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     timer = undefined;
     await listing;
     await reporting;
+    await cleaning?.catch(() => {});
     await running?.catch(() => {});
   }
 
@@ -534,7 +568,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   return { changes, diagnostics, list, confirmed, detail, rescan, configure, recheck, commits, worktreeCommits, correct, changeLink,
-    changeQuestion, memos: memoStore(db, now),
+    changeQuestion, cleanup, memos: memoStore(db, now),
     pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, setInactivity, removal,
     idle: async () => { await reporting; await running; } };
 }

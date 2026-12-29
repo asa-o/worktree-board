@@ -14,6 +14,7 @@ export async function scan(db: DatabaseSync, repositories: Repository[], options
   now?: () => Date;
   focus?: Map<Repository, Set<string>>;
   previous?: Map<Repository, Map<string, Comparison>>;
+  removed?: ReadonlySet<string>;
 } = {}): Promise<Scan> {
   const scanId = scanKey.parse(options.scanId ?? randomUUID());
   const key = createHash("sha256").update(JSON.stringify(repositories));
@@ -31,5 +32,5 @@ export async function scan(db: DatabaseSync, repositories: Repository[], options
       seen, options.focus?.get(config), options.previous?.get(config)));
   }
   const at = (options.now?.() ?? new Date()).toISOString();
-  return saveScan(db, before, scanId, configKey, at, data);
+  return saveScan(db, before, scanId, configKey, at, data, options.removed);
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
@@ -13,6 +13,7 @@ import { createLab } from "../src/probe/lab.ts";
 import { keyword, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 import { graphSample } from "./graph-fixture.ts";
+import { cleanupLab } from "./cleanup-fixture.ts";
 
 async function browser(t: TestContext, service: BoardService, zoom = 1, animate = false) {
   const lab = createLab();
@@ -47,7 +48,7 @@ async function browser(t: TestContext, service: BoardService, zoom = 1, animate 
 
 async function checkWidths(page: Page) {
   const failures = await page.evaluate(() => [...document.querySelectorAll(
-    "html, body, nav, main, .metrics, .row, .inspector, .feature, .caption, .scope, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history, .commit-line, .commit-parent, .memos, .memo-item, .memo-search, .memo-tools, .memo-markdown, .memo-scope"
+    "html, body, nav, main, .metrics, .row, .inspector, .feature, .caption, .scope, .grid, .controls, .copy, .settings, .branch, .comparison, .session, .diagnosis, .activity, .progress, .commands, .report-form, .report-history, .commit-line, .commit-parent, .memos, .memo-item, .memo-search, .memo-tools, .memo-markdown, .memo-scope, .cleanup, .cleanup-item, .candidate-row, .candidate-bar"
   )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName));
   assert.deepEqual(failures, []);
 }
@@ -58,6 +59,118 @@ async function capture(page: Page, label: string) {
   mkdirSync(folder, { recursive: true });
   await page.screenshot({ path: join(folder, label + ".png") });
 }
+
+test("削除候補の絞り込み、選択の解除、無視ファイルの確認とキャンセルを狭幅と広幅で確認する", async t => {
+  const service = samples(t, true, undefined, true);
+  const page = await browser(t, service);
+  const candidates = page.locator(".metrics").getByText("削除候補");
+  const all = page.getByLabel("表示中のすべてを選択");
+  const choices = page.locator(".candidate-row input");
+  const dialog = page.locator(".cleanup");
+  const open = page.getByText("削除内容を確認");
+  await candidates.click();
+  await page.locator(".inspector").getByText("判定根拠").waitFor();
+  assert.equal(await choices.count(), 8);
+  await all.check();
+  assert.equal(await page.locator(".candidate-row input:checked").count(), 8);
+  await page.getByRole("searchbox").fill("繰り返し予定");
+  assert.equal(await choices.count(), 1);
+  assert.ok(await open.isDisabled());
+  await page.getByRole("searchbox").clear();
+  await choices.first().check();
+  await choices.nth(1).check();
+  await page.locator(".candidate-row .row").first().focus();
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await page.locator(".candidate-row .row").nth(1).evaluate(el => el.matches(":focus")));
+  await page.locator(".inspector").getByText("判定根拠").waitFor();
+  await checkWidths(page);
+  await capture(page, "cleanup-list");
+  // 画面例は架空の場所と容量を使う。Git を通す削除は別の試験で一時領域に限定する。
+  await page.route("**/api/cleanup/preview", route => {
+    const items = route.request().postDataJSON().ids.map((id: string, i: number) => {
+      const { row } = service.detail(id);
+      return { id, project: service.list(false).projects.find(p => p.id === row.projectId)!.name,
+        path: row.snapshot.path, head: row.snapshot.head, branch: row.snapshot.branch, target: row.snapshot.target,
+        integrated: true, canDeleteBranch: true, candidate: true, blocked: null, stage: "done", sessions: row.sessions,
+        bytes: i ? 6054381 : 20659294, ignored: i ? 0 : 2, examples: i ? [] : ["build/app.js", "build/app.css"] };
+    });
+    return route.fulfill({ json: { items, confirmation: "sample" } });
+  });
+  await open.click();
+  const submit = dialog.getByText("2件を削除する");
+  await submit.waitFor();
+  assert.ok(await submit.isDisabled());
+  await checkWidths(page);
+  await capture(page, "cleanup-confirm");
+  await dialog.getByText(/Git で無視/).click();
+  assert.ok(await submit.isEnabled());
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("aside.inspector").count(), 1);
+  await page.getByLabel("詳細を閉じる").click();
+  for (const width of [1024, 760, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await checkWidths(page);
+    if (width === 390) await capture(page, "cleanup-narrow");
+    await open.click();
+    await submit.waitFor();
+    assert.ok(await submit.isDisabled());
+    await checkWidths(page);
+    await dialog.getByText("キャンセル").click();
+  }
+  await page.locator(".switch").getByText("作業履歴").click();
+  await candidates.waitFor({ state: "hidden" });
+  assert.equal(await choices.count(), 0);
+});
+
+test("削除候補の一括実行で一時 Git の作業場所を片付け、指定したブランチだけを削除する", async t => {
+  const { service, linked, extra, main, git } = await cleanupLab(t, true);
+  const page = await browser(t, service);
+  await page.locator(".metrics").getByText("削除候補").click();
+  await page.getByLabel("表示中のすべてを選択").check();
+  await page.getByText("削除内容を確認").click();
+  const dialog = page.locator(".cleanup");
+  await dialog.getByText("2件を削除する").waitFor({ timeout: 30000 });
+  assert.equal(await dialog.locator("input:checked").count(), 0);
+  await dialog.getByLabel(/ローカルブランチ probe/).check();
+  await dialog.getByText("2件を削除する").click();
+  await dialog.getByText("ワークツリー 2件を削除", { exact: false }).waitFor({ timeout: 30000 });
+  assert.equal(existsSync(linked) || existsSync(extra), false);
+  assert.equal(git(main, "branch", "--list", "probe"), "");
+  assert.match(git(main, "branch", "--list", "feature/extra"), /feature\/extra/);
+  await dialog.getByText("閉じる", { exact: true }).click();
+  await page.getByText("条件に一致する作業場所はありません").waitFor();
+  await page.locator(".switch").getByText("作業履歴").click();
+  await page.locator(".row").nth(1).waitFor();
+  assert.equal(await page.locator(".row").count(), 2);
+  assert.equal(await page.getByText("ワークツリーを削除").count(), 0);
+});
+
+test("削除候補外は狭幅の詳細から確認し、作業終了を明示して個別に削除する", async t => {
+  const { service, linked, main, git } = await cleanupLab(t);
+  const page = await browser(t, service);
+  await page.getByLabel("詳細を閉じる").click();
+  await page.setViewportSize({ width: 390, height: 840 });
+  const drawer = page.locator(".drawer");
+  await page.locator(".row.main-tree").click();
+  await drawer.getByRole("heading", { name: "ブランチの先端" }).waitFor();
+  assert.equal(await drawer.getByText("ワークツリーを削除").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.locator(".row").filter({ hasText: "probe" }).click();
+  await drawer.getByText("ワークツリーを削除").click();
+  const dialog = page.locator(".cleanup");
+  const submit = dialog.getByText("1件を削除する");
+  await submit.waitFor({ timeout: 20000 });
+  assert.ok(await submit.isDisabled());
+  await dialog.getByLabel(/候補外の作業/).check();
+  await submit.click();
+  await dialog.getByText("作業フォルダを削除しました。").waitFor({ timeout: 20000 });
+  await checkWidths(page);
+  assert.ok(!existsSync(linked));
+  assert.match(git(main, "branch", "--list", "probe"), /probe/);
+  await page.keyboard.press("Escape");
+  await page.locator(".row").filter({ hasText: "probe" }).waitFor({ state: "hidden" });
+});
 
 test("メモの追加、検索、編集、移動、ピン留め、原文コピーと削除を確認する", async t => {
   const service = samples(t, true);
@@ -717,7 +830,7 @@ test("U1 メインの目印と先端、種類別の集計、旧設定からの�
   await scope.getByText("メインのみ").click();
   assert.equal(await rows.count(), 4);
   assert.equal(await main.getAttribute("aria-pressed"), "true");
-  assert.deepEqual(await page.locator(".metrics b").allTextContents(), ["4", "1", "1", "0", "0"]);
+  assert.deepEqual(await page.locator(".metrics b").allTextContents(), ["4", "1", "1", "0", "0", "0"]);
   await page.reload();
   await scope.getByText("メインのみ").waitFor();
   assert.equal(await scope.getByText("メインのみ").getAttribute("aria-pressed"), "true");
@@ -762,7 +875,7 @@ test("メインしかないプロジェクトでも初回から選択でき、�
   const detail = page.locator(".inspector");
   await detail.getByText("ブランチの先端").waitFor();
   assert.equal(await row.count(), 1);
-  assert.equal(await page.locator(".metrics b").last().innerText(), "0");
+  assert.equal(await page.locator(".metrics b").nth(4).innerText(), "0");
   await page.getByRole("button", { name: "追加のみ" }).click();
   await page.getByRole("button", { name: "絞り込みを解除" }).click();
   const id = await row.getAttribute("id");
@@ -845,7 +958,7 @@ test("初回走査中、初回コミット前、取得失敗と bare の管理�
   await page.getByText(/作業場所を確認できません/).waitFor();
   assert.equal(await page.locator(".commit-line").count(), 0);
   assert.doesNotMatch(await row.innerText(), /基準ブランチ|変更なし/);
-  assert.equal(await page.locator(".metrics b").last().innerText(), "0");
+  assert.equal(await page.locator(".metrics b").nth(4).innerText(), "0");
 });
 
 test("U2 手動の再取得が失敗しても走査表示を止め、失敗理由を残す", async t => {
@@ -1008,6 +1121,7 @@ test("U2 Codex の操作待ちを一覧と詳細で示し、対応済みと取�
   await search.fill("操作待ち");
   await row.click();
   await detail.getByText(/操作待ちと推定/).waitFor();
+  assert.ok(await detail.getByRole("button", { name: "ワークツリーを削除" }).isDisabled());
   await detail.locator(".session .waiting").waitFor();
   assert.deepEqual(await row.locator(".state").allTextContents(), ["操作待ち"]);
   assert.equal(await row.locator(".waiting").evaluate(el => getComputedStyle(el, "::before").animationName), "breathe");

@@ -215,7 +215,7 @@ function adminGone(old: Active) {
   }
 }
 
-function reconcile(db: DatabaseSync, repo: RepositoryId, data: Discovery, at: string): Observation[] {
+function reconcile(db: DatabaseSync, repo: RepositoryId, data: Discovery, at: string, removed?: ReadonlySet<string>): Observation[] {
   if (data.issues.includes("duplicate")) return [];
   const active = db.prepare("SELECT * FROM worktrees WHERE repo_id=? AND ended_at IS NULL").all(repo) as unknown as Active[];
   const remaining = new Set(active);
@@ -249,7 +249,9 @@ function reconcile(db: DatabaseSync, repo: RepositoryId, data: Discovery, at: st
     const previous = db.prepare("SELECT payload FROM observations WHERE worktree_id=? ORDER BY id DESC LIMIT 1").get(old.id)!;
     const last: Observation = JSON.parse(String(previous.payload));
     const since = old.missing_since ?? (complete || replaced ? at : null);
-    const endedAt = complete && since && Date.parse(at) - Date.parse(since) >= 30000 ? at : null;
+    // 明示削除が成功し、全件走査でも管理先が消えたと確認した場所だけ待機を省く。
+    const confirmed = removed?.has(old.id) && adminGone(old);
+    const endedAt = complete && since && (confirmed || Date.parse(at) - Date.parse(since) >= 30000) ? at : null;
     db.prepare("UPDATE worktrees SET missing_since=?, ended_at=? WHERE id=?").run(since, endedAt, old.id);
     absent.push({
       ...last, presence: endedAt ? "ended" : since ? "missing" : "unavailable",
@@ -266,7 +268,8 @@ export function sequence(db: DatabaseSync) {
   return Number(db.prepare("SELECT coalesce(max(seq),0) AS n FROM scans").get()!.n);
 }
 
-export function saveScan(db: DatabaseSync, before: number, scanId: string, key: string, at: string, data: Discovery[]): Scan {
+export function saveScan(db: DatabaseSync, before: number, scanId: string, key: string, at: string, data: Discovery[],
+  removed?: ReadonlySet<string>): Scan {
   db.exec("BEGIN IMMEDIATE");
   try {
     const replay = readScan(db, scanId, key);
@@ -288,7 +291,7 @@ export function saveScan(db: DatabaseSync, before: number, scanId: string, key: 
       saveRepo.run(scanId, position, repositoryId, JSON.stringify(summary));
       if (!repositoryId || savedRepos.has(repositoryId)) return;
       savedRepos.add(repositoryId);
-      for (const row of reconcile(db, repositoryId, discovery, at)) {
+      for (const row of reconcile(db, repositoryId, discovery, at, removed)) {
         saveRow.run(scanId, position, row.worktreeId, JSON.stringify(row));
       }
     });

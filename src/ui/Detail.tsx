@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { CheckCircle2, CircleDashed, FileText, GitBranch, GitCommitHorizontal, GitGraph, House, RefreshCw, X } from "lucide-react";
 import { CopyValue } from "./CopyValue.tsx";
+import { cleanupBlocker } from "../board/cleanup.ts";
 import type { BoardRow, Detail, Project, Recheck, Snapshot } from "../board/model.ts";
 import type { Integration } from "../git/model.ts";
 import { labels, reasons } from "../git/labels.ts";
@@ -142,12 +143,13 @@ function GitStatus({ row, project, busy, save }: {
   </>;
 }
 
-export function Inspector({ detail, project, busy, save, resumed }: {
-  detail: Detail; project: Project; busy: boolean; save: Save; resumed: (id: string) => void;
+export function Inspector({ detail, project, busy, save, resumed, review }: {
+  detail: Detail; project: Project; busy: boolean; save: Save; resumed: (id: string) => void; review: () => void;
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;
   const at = latest(row);
+  const blocked = cleanupBlocker(row, project);
   return <>
     {!s.bare && <small>{row.progress?.task ? "機能名" : "先端の件名"}</small>}
     <h2>{title(row)}</h2>
@@ -177,6 +179,10 @@ export function Inspector({ detail, project, busy, save, resumed }: {
           <dt>最終活動</dt><dd>{at ? <>{stamp(at)}<br />{activitySource(row, at)}</> : "不明"}</dd>
         </>}
       </dl>
+      {!archived && !s.main && !s.bare && project.monitoring && <>
+        <button className="cleanup-open" disabled={!!blocked} onClick={review}>ワークツリーを削除</button>
+        <p className="muted">{blocked ?? "次の画面で対象フォルダと容量を確認できます。"}</p>
+      </>}
     </section>
     <ProgressHistory detail={detail} />
     <ActivityHistory records={detail.activity} />

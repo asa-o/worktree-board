@@ -27,6 +27,8 @@ function indexVersion(admin: string) {
   return info ? [info.ino, info.size, info.mtimeNs].join(":") : null;
 }
 
+export const disableLfs = ["-c", "filter.lfs.process=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=true"];
+
 async function changes(git: Git, row: Registration, admin: string) {
   const before = indexVersion(admin);
   if (!before && (row.head || row.locked)) throw new InspectionError("index_missing");
@@ -39,7 +41,7 @@ async function changes(git: Git, row: Registration, admin: string) {
   const index = await read(git, row.path, "ls-files", "--stage", "-z");
   if (/(^|\0)160000 /.test(index)) throw new InspectionError("submodule");
   const status = parseStatus(await read(git, row.path,
-    "-c", "filter.lfs.process=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=true",
+    ...disableLfs,
     "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal", "--no-ahead-behind", "--ignore-submodules=none"));
   if (status.head !== row.head || status.branch !== row.branch || indexVersion(admin) !== before) {
     throw new InspectionError("unstable");
