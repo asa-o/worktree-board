@@ -165,7 +165,7 @@ test("D1 解除後の保留・履歴・キャッシュは件数と対象を再�
   assert.equal(service.list(true).rows.length, 2);
   const plan = service.removal(id)!;
   assert.deepEqual({ ...plan, confirmation: "" }, { worktrees: 2, observations: 2, events: 1, tasks: 1,
-    reports: 1, pending: 2, cursors: 2, confirmation: "" });
+    reports: 1, memos: 0, pending: 2, cursors: 2, confirmation: "" });
   publish(join(inbox, "遅れて届いた通知.ready"), late);
   assert.throws(() => service.removal(id, { confirmation: plan.confirmation }), /変わりました/);
   assert.equal(service.list(true).rows.length, 2);

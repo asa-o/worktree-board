@@ -33,7 +33,7 @@ test("CLI は相対パスの明示設定を読み、DB の再オープン後も�
   assert.deepEqual(JSON.parse(historic.stdout), [saved]);
   const reopened = openBoard(file, true);
   try {
-    assert.equal(reopened.prepare("PRAGMA user_version").get()!.user_version, 3);
+    assert.equal(reopened.prepare("PRAGMA user_version").get()!.user_version, 4);
     assert.equal(reopened.prepare("PRAGMA journal_mode").get()!.journal_mode, "wal");
     assert.equal(reopened.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
     assert.equal(sequence(reopened), 2);
@@ -86,13 +86,14 @@ test("初期化時に別用途や将来版の DB を更新しない", t => {
   }
 });
 
-for (const version of [1, 2]) test("版" + version + "の WAL を含む整合した控えを残し、作業場所IDと履歴を維持したまま版3に移行する", async t => {
+for (const version of [1, 2, 3]) test("版" + version + "の WAL を含む整合した控えを残し、作業場所IDと履歴を維持したまま版4に移行する", async t => {
   const { data, run, configs } = gitLab(t);
   const path = join(data, "旧版.sqlite");
   const old = openBoard(path);
   try {
     const expected = await scan(old, configs({}), { git: run });
-    old.exec("DROP TRIGGER finish_link; DROP INDEX turn_origin; DROP TABLE reports; DROP TABLE task_worktrees; DROP TABLE tasks");
+    old.exec("DROP TABLE memos");
+    if (version < 3) old.exec("DROP TRIGGER finish_link; DROP INDEX turn_origin; DROP TABLE reports; DROP TABLE task_worktrees; DROP TABLE tasks");
     if (version === 1) old.exec("DROP TABLE bindings; DROP TABLE events; DROP TABLE hook_namespace");
     else old.prepare(`INSERT INTO events(event_id,source,session_key,ordinal,worktree_id,kind,observed_at,received_at)
       VALUES('evt_1','claude','session_1',1,?,'session.started',?,?)`)
@@ -105,9 +106,10 @@ for (const version of [1, 2]) test("版" + version + "の WAL を含む整合し
     assert.ok(!readdirSync(data).some(file => file.includes(marker)));
     const current = openBoard(path);
     try {
-      assert.equal(current.prepare("PRAGMA user_version").get()!.user_version, 3);
+      assert.equal(current.prepare("PRAGMA user_version").get()!.user_version, 4);
+      assert.equal(current.prepare("SELECT count(*) n FROM memos").get()!.n, 0);
       assert.deepEqual(history(current), [expected]);
-      assert.equal(current.prepare("SELECT count(*) n FROM events").get()!.n, version - 1);
+      assert.equal(current.prepare("SELECT count(*) n FROM events").get()!.n, version === 1 ? 0 : 1);
       assert.equal(current.prepare("SELECT count(*) n FROM reports").get()!.n, 0);
     } finally { current.close(); }
     const backups = readdirSync(data).filter(file => file.includes(marker));

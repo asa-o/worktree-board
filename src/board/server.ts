@@ -54,6 +54,9 @@ function stream(service: BoardService, res: ServerResponse) {
 
 async function route(service: BoardService, request: IncomingMessage, response: ServerResponse) {
   const { method, url } = request;
+  const memos = /^\/api\/memos(?:\/([\w-]+))?$/.exec(url!);
+  if (memos && method === "GET") return service.memos.list(memos[1] ?? null);
+  if (memos && method === "POST") return service.memos.change(memos[1] ?? null, await body(request));
   if (method === "GET") {
     if (url === "/api/overview" || url === "/api/history") return service.list(url === "/api/history");
     if (url === "/api/diagnostics") return service.diagnostics();
@@ -129,6 +132,9 @@ export async function serve(service: BoardService, port: number, files = assets(
     } catch (error) {
       if (response.headersSent) return response.end();
       if (error instanceof RequestError) json(error.status, { error: error.message });
+      else if (error instanceof z.ZodError && url?.startsWith("/api/memos")) {
+        json(400, { error: "メモの内容（4,000文字以内）と保存先を確認してください。認証情報は保存できません。" });
+      }
       else if (error instanceof z.ZodError) json(400, { error: url?.startsWith("/api/tasks/") ?
         "作業ID、機能名（80文字以内）、各項目（400文字以内）と秘密情報の有無を確認してください。" :
         "入力を確認してください。比較先にはローカルブランチ名を指定します。" });

@@ -180,7 +180,7 @@ function Storage({ projects, retention, save, busy, erased }: Options) {
       {project && preview && <>
         <code>{project.path}</code>
         <p>作業場所 {preview.worktrees}件 ・ Git 観測 {preview.observations}件 ・ 稼働通知 {preview.events}件<br />
-          作業 {preview.tasks}件 ・ 報告 {preview.reports}件 ・ 未処理 {preview.pending}件 ・ 受信キャッシュ {preview.cursors}件</p>
+          作業 {preview.tasks}件 ・ 報告 {preview.reports}件 ・ メモ {preview.memos}件 ・ 未処理 {preview.pending}件 ・ 受信キャッシュ {preview.cursors}件</p>
         <p className="warning">「{project.name}」の記録は元に戻せません。実際の Git、作業ファイル、別に作った控えは残ります。</p>
         <footer>
           <button type="button" className="link" disabled={working} onClick={() => { select(""); show(undefined); }}>キャンセル</button>

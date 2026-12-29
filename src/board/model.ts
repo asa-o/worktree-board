@@ -68,7 +68,16 @@ export interface Retention {
   diagnostics: number;
 }
 
+export interface Memo {
+  id: string;
+  body: string;
+  pinned: boolean;
+  updatedAt: string;
+  revision: number;
+}
+
 export interface Erasure {
+  memos: number;
   worktrees: number;
   observations: number;
   events: number;

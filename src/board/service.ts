@@ -19,6 +19,7 @@ import { progressHistory, readState, registrations, timeline } from "./queries.t
 import { localPath, RequestError, type Settings } from "./settings.ts";
 import { day, erasure, expire } from "./maintenance.ts";
 import { folderPicker } from "./folder.ts";
+import { memoStore } from "./memos.ts";
 
 const name = z.string().trim().min(1).max(100);
 const registration = z.strictObject({
@@ -464,6 +465,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   return { changes, diagnostics, list, detail, rescan, configure, recheck, commits, worktreeCommits, correct, changeLink,
+    memos: memoStore(db, now),
     pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, removal, idle: async () => { await reporting; await running; } };
 }
 export type BoardService = ReturnType<typeof boardService>;

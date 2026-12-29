@@ -42,6 +42,15 @@ CREATE TABLE observations (
 CREATE INDEX by_worktree ON observations(worktree_id, id);
 `;
 
+const memoSchema = `
+CREATE TABLE memos (
+  id TEXT PRIMARY KEY, repo_id TEXT REFERENCES repositories(id),
+  body TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
+) STRICT;
+CREATE INDEX by_memo_scope ON memos(repo_id, pinned DESC, updated_at DESC);
+`;
+
 export { StorageError };
 
 // ポートが違っても同じ保存先の集約は一つ。専用の空ファイルをロックし、異常終了時は OS に解放を任せる。
@@ -68,16 +77,18 @@ export function openBoard(path: string, readOnly = false) {
       db.exec(schema);
       db.exec(activitySchema);
       db.exec(progressSchema);
-      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=3; COMMIT");
-    } else if (app !== application || (version !== 1 && version !== 2 && version !== 3)) {
+      db.exec(memoSchema);
+      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=4; COMMIT");
+    } else if (app !== application || (version !== 1 && version !== 2 && version !== 3 && version !== 4)) {
       throw new StorageError("未対応のデータベースです");
-    } else if (version < 3 && !readOnly) {
+    } else if (version < 4 && !readOnly) {
       // WAL を含む整合した控えができてから移行する。読み取り専用の履歴表示では移行しない。
       db.prepare("VACUUM INTO ?").run(path + ".v" + version + "-" + randomUUID() + ".sqlite");
       db.exec("BEGIN IMMEDIATE");
       if (version === 1) db.exec(activitySchema);
-      db.exec(progressSchema);
-      db.exec("PRAGMA user_version=3; COMMIT");
+      if (version < 3) db.exec(progressSchema);
+      db.exec(memoSchema);
+      db.exec("PRAGMA user_version=4; COMMIT");
     }
     if (!readOnly) db.exec("PRAGMA journal_mode=WAL");
     return db;

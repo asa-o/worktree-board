@@ -74,7 +74,9 @@ export function erasure(db: DatabaseSync, root: string | undefined, project: Pro
   const count = (sql: string, ...args: string[]) =>
     Number(db.prepare("SELECT count(*) n FROM " + sql).get(...args)!.n);
   const files = root ? ownedFiles(db, root, id) : { pending: [], cursors: [] };
+  const memos = db.prepare("SELECT id, revision FROM memos WHERE repo_id=? ORDER BY id").all(id);
   const counts = {
+    memos: memos.length,
     worktrees: count("worktrees WHERE repo_id=?", id),
     observations: count("observations WHERE (scan_id,position) IN (" + summaries + ")", id, path),
     events: count("events WHERE worktree_id IN (" + places + ")", id),
@@ -82,7 +84,7 @@ export function erasure(db: DatabaseSync, root: string | undefined, project: Pro
     reports: count("reports WHERE worktree_id IN (" + places + ")", id),
     pending: files.pending.length, cursors: files.cursors.length,
   };
-  const confirmation = createHash("sha256").update(JSON.stringify([project, counts, files])).digest("hex");
+  const confirmation = createHash("sha256").update(JSON.stringify([project, counts, files, memos])).digest("hex");
   const preview: Erasure = { ...counts, confirmation };
   return {
     preview,
@@ -97,7 +99,7 @@ export function erasure(db: DatabaseSync, root: string | undefined, project: Pro
         db.prepare("DELETE FROM observations WHERE (scan_id,position) IN (" + summaries + ")").run(id, path);
         db.prepare("DELETE FROM scan_repositories WHERE (scan_id,position) IN (" + summaries + ")").run(id, path);
         db.exec("DELETE FROM scans WHERE NOT EXISTS (SELECT 1 FROM scan_repositories r WHERE r.scan_id=scans.scan_id)");
-        for (const table of ["tasks", "worktrees", "commit_mappings"]) {
+        for (const table of ["memos", "tasks", "worktrees", "commit_mappings"]) {
           db.prepare("DELETE FROM " + table + " WHERE repo_id=?").run(id);
         }
         db.prepare("DELETE FROM repositories WHERE id=?").run(id);
