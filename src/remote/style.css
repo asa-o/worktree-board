@@ -21,6 +21,10 @@ button.primary, button[aria-pressed=true] { background: #0b7063; border-color: #
 button.danger, [role=alert] { color: #9a3722; }
 :focus-visible { outline: 3px solid #d58324; outline-offset: 2px; }
 textarea { resize: vertical; }
+fieldset { border: 1px solid #d6e2df; border-radius: 9px; }
+fieldset label { display: flex; align-items: center; min-height: 36px; font-weight: 400; }
+summary { cursor: pointer; padding: 10px 0; }
+details form { border: 0; padding: 0; }
 svg { width: 17px; height: 17px; vertical-align: -.18em; flex-shrink: 0; }
 .top { margin-bottom: 18px; }
 nav { display: flex; gap: 4px; flex-wrap: wrap; }

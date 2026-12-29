@@ -14,7 +14,7 @@ export function useData() {
     let enabled = true, busy = false, again = false, version = 0;
     let previous: View | undefined;
     async function load() {
-      if (!enabled || document.hidden) return;
+      if (!enabled || (document.hidden && previous)) return;
       if (busy) { again = true; return; }
       busy = true;
       const current = ++version;

@@ -18,6 +18,8 @@ Windows 上で複数の Git リポジトリを横断し、Worktree を基準と�
 
 [スマホ幅での表示例](docs/remote-narrow.png) ｜ [共有の設定・試験・解除](docs/firebase-results.md) ｜ [同期の仕様](docs/firebase-sync.md) ｜ [通知の条件](docs/firebase-notifications.md)
 
+通知先を登録した後は、[端末ごとの通知設定](docs/notifications.png)で種類、対象 PC、プロジェクト、休止時間を選べます。通知を有効にしていない場合も、本人用画面で履歴を確認できます。
+
 ## ローカル画面を開く
 
 Windows の PowerShell で Node.js 24.12 以上の 24 系と Git を使います。

@@ -24,7 +24,7 @@ try {
   }
   cpSync("firebase/hosting/dist", join(cwd, "hosting/dist"), { recursive: true });
   writeFileSync(join(cwd, "functions/.env." + demo), [
-    "BOARD_REGION=asia-northeast1", "BOARD_OWNER_UID=" + uid, "BOARD_PUSH_ENABLED=false", "BOARD_WEB_ORIGIN=" + origin,
+    "BOARD_REGION=asia-northeast1", "BOARD_OWNER_UID=" + uid, "BOARD_PUSH_ENABLED=true", "BOARD_WEB_ORIGIN=" + origin,
     ...["INGEST", "OWNER", "DELIVERY", "MAINTENANCE"].map(k =>
       "BOARD_" + k + "_SERVICE_ACCOUNT=board-" + k.toLowerCase() + "@" + demo + ".iam.gserviceaccount.com"),
   ].join("\n"));

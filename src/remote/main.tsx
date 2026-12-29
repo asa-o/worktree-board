@@ -8,11 +8,15 @@ import { Connections } from "./Connections.tsx";
 import { combine, format, refresh, useData } from "./data.ts";
 import { Work } from "./Work.tsx";
 import { History } from "./History.tsx";
+import { Push, usePush } from "./Push.tsx";
+import { current, disable, message, serviceWorker } from "./messaging.ts";
+import { payload } from "../cloud-contract/push.ts";
 import "./style.css";
 
 const route = () => /^#\/notifications\/([a-f0-9]{64})$/.exec(location.hash)?.[1] ?? "";
 function Board() {
   const { view, error, now } = useData();
+  const { banner, clear } = usePush(!!view);
   const [tab, show] = useState(route() ? "通知" : "作業");
   const [notice, focus] = useState(route);
   const [selected, select] = useState("");
@@ -55,6 +59,7 @@ function Board() {
       <button className="plain" onClick={refresh}><RefreshCw />再取得</button>
     </div>
     {error && <p role="alert">{error}　最終取得 {format(view.last)}</p>}
+    {banner && <button className="primary" onClick={() => { open(banner); clear(); }}>確認が必要な作業があります</button>}
     <div hidden={tab !== "作業"}>
       <div className="stats">{stats.map(({ name, Icon, n }) => <button key={name}
         className={scope === name ? "marked" : ""} onClick={() => {
@@ -66,22 +71,38 @@ function Board() {
     </div>
     {tab === "通知" && <History id={notice} rows={rows} version={data.now} open={open}
       jump={key => { change("作業"); filter("すべて"); choose(key); }} />}
-    {tab === "接続と設定" && <Connections data={data} refresh={refresh} />}
+    {tab === "接続と設定" && <div className="stack"><Connections data={data} refresh={refresh} /><Push data={data} /></div>}
   </main>;
 }
 
 function App() {
   const [user, setUser] = useState<User | null>();
   const [failed, error] = useState(false);
+  const [exiting, hide] = useState(false);
+  async function leave() {
+    hide(true);
+    const own = current();
+    if (own) await disable(own.id).catch(() => {});
+    try { await logout(); }
+    finally { hide(false); }
+  }
   useEffect(() => onAuthStateChanged(auth, setUser), []);
   return <>
-    <header><h1>Worktree Board</h1>{user && <button onClick={() => logout()}>ログアウト</button>}</header>
-    {user ? <Board key={user.uid} /> : <main><article className="stack">
+    <header><h1>Worktree Board</h1>{user && <button disabled={exiting} onClick={leave}>ログアウト</button>}</header>
+    {user && !exiting ? <Board key={user.uid} /> : <main><article className="stack">
       <h2>本人用ボード</h2>
       <p>共有を許可した PC の作業状況と通知を確認できます。</p>
       {user === null && <button className="primary" onClick={() => login().catch(() => error(true))}>Google でログイン</button>}
       {failed && <p>ログインを完了できませんでした。</p>}
+      {message() && <p role="alert">{message()}</p>}
     </article></main>}
   </>;
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", event => {
+    const value = payload.safeParse(event.data);
+    if (value.success) location.hash = "/notifications/" + value.data.id;
+  });
+  void serviceWorker().catch(() => {});
 }
 createRoot(document.querySelector("#root")!).render(<App />);

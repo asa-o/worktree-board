@@ -8,6 +8,7 @@ import { call, fixture, login } from "./client.ts";
 import { example } from "./identity.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { first as firstNotice } from "../../src/remote/seen.ts";
 
 test("本人用画面は架空のログインを使用。狭幅・広幅で登録画面を開ける", async t => {
   const home = userInfo().homedir;
@@ -26,7 +27,12 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   await page.getByText("Google でログイン").click();
   const picker = await popup;
   await picker.getByText("demo-owner-only@example.invalid").first().click();
+  await page.bringToFront();
   await page.getByRole("button", { name: "接続と設定" }).click();
+  await page.getByText("この環境では Web Push を利用できません。").waitFor();
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === "activated");
+  const duplicates = await Promise.all([page.evaluate(firstNotice, "a".repeat(64)), page.evaluate(firstNotice, "a".repeat(64))]);
+  assert.equal(duplicates.filter(Boolean).length, 1);
   for (const width of [390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 820 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -97,10 +103,36 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   const auth = second.waitForEvent("popup");
   await second.getByText("Google でログイン").click();
   await (await auth).getByText("demo-owner-only@example.invalid").first().click();
-  await second.getByText("現在の作業を見る").click();
+  await second.bringToFront();
+  await second.getByText("現在の作業を見る").click({ timeout: 15000 }).catch(async e => {
+    console.log("再認証後の表示", await second.evaluate(() => ({
+      hidden: document.hidden, target: location.hash.startsWith("#/notifications/"),
+      headers: Array.from(document.querySelectorAll("h2, [role=alert]"), e => e.textContent),
+    })));
+    throw e;
+  });
   await second.locator(".detail").waitFor();
   assert.ok(await second.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const browserId = randomUUID();
+  const device = { action: "enable", id: browserId, name: "持ち歩き用", fid: "e" + "a".repeat(21) };
+  assert.equal((await call(token, "subscriptions", device)).status, 200);
+  await page.bringToFront();
+  await page.getByRole("button", { name: "接続と設定" }).click();
+  await page.getByText("再取得").click();
+  await page.getByText("通知する種類・対象と休止時間").click();
+  for (const width of [1024, 390]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.getByText("持ち歩き用", { exact: true }).evaluate(node => node.scrollIntoView({ block: "start" }));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 390) await page.screenshot({ path: join(out, "notifications.png") });
+  }
+  page.once("dialog", d => d.accept());
+  await page.getByText("通知先を解除").click();
+  await page.getByText("通知先を解除").waitFor({ state: "detached" });
   await call(token, "revoke", { deviceId: pc.deviceId });
   assert.equal((await (await call(token, "notices?id=" + id)).json()).items.length, 0);
+  await page.getByText("ログアウト").click();
+  await page.getByText("Google でログイン").waitFor();
+  assert.equal(await page.locator(".work-row").count(), 0);
   assert.deepEqual(errors, []);
 });

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { snapshots } from "./snapshots.ts";
 import { history, markRead, unread } from "./notices.ts";
+import { subscriptions } from "./subscriptions.ts";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { deviceInfo, editGroup, grant, revoke, summary, type Slot } from "../../../src/cloud-contract/owner.ts";
 import { database, iso, Refusal, type Stored } from "./core.ts";
@@ -48,6 +49,9 @@ async function register(input: unknown, add: boolean) {
 export async function ownerRoute(method: string, path: string, input: unknown, query: unknown, now: number) {
   const db = database();
   if (method === "GET" && path === "/v1/snapshots") return snapshots(query, now);
+  if (path === "/v1/subscriptions" || path === "/v1/subscriptions/test") {
+    return subscriptions(db, method, input, now, path.endsWith("/test"));
+  }
   if (method === "GET" && path === "/v1/notices") return history(db, query, now);
   if (method === "POST" && path === "/v1/notices/read") return markRead(db, input, now);
   if (method === "GET" && path === "/v1/summary") {

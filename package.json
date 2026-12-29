@@ -24,7 +24,7 @@
     "probe": "node src/probe/run.ts",
     "scan": "node --disable-warning=ExperimentalWarning src/git/cli.ts",
     "report": "node src/probe/report.ts",
-    "build:functions": "tsc -p firebase/functions",
+    "build:functions": "tsc -p firebase && tsc -p firebase/functions",
     "test:firebase": "npm run build:functions && npm run build:remote && node --test firebase/test/options.ts && node firebase/emulate.ts",
     "build:remote": "node firebase/web.ts"
   },

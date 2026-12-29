@@ -12,6 +12,8 @@ test("全関数を第2世代・初期割り当て・専用実行権限に固定"
     assert.equal(e.minInstances, 0);
     assert.equal(e.maxInstances, 1);
     assert.match(JSON.stringify(e.region), /BOARD_REGION/);
-    assert.ok(JSON.stringify(e.serviceAccountEmail).includes("BOARD_" + key.toUpperCase() + "_SERVICE_ACCOUNT"));
+    const role = key === "retryDelivery" ? "DELIVERY" : key.toUpperCase();
+    assert.ok(JSON.stringify(e.serviceAccountEmail).includes("BOARD_" + role + "_SERVICE_ACCOUNT"));
+    if ("eventTrigger" in e) assert.equal(e.eventTrigger?.retry, false);
   }
 });

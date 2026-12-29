@@ -1,6 +1,7 @@
 import { FieldPath, type DocumentData, type Firestore } from "firebase-admin/firestore";
 import { notice, noticeQuery, page, read, type Notice } from "../../../src/cloud-contract/notices.ts";
 import { hash, iso, Refusal, type Stored } from "./core.ts";
+import { recipients, targets } from "./subscriptions.ts";
 
 export const expiry = (now: number) => iso(now + 14 * 86400000);
 function available(data: DocumentData, devices: Stored[], now: number) {
@@ -80,9 +81,11 @@ export async function offline(db: Firestore, now: number) {
     const pc = (await tx.get(d.ref)).data() as Stored;
     if (!pc?.active || !pc.lastSeen || !pc.offlineAt || pc.seq !== d.get("seq") || pc.offlineAt > iso(now)) return;
     const key = hash([d.id, pc.seq, pc.lastSeen].join("/"));
+    const historyOnly = now - Date.parse(pc.offlineAt) >= 600000;
+    const items = await recipients(db, tx);
     tx.create(db.collection("notices").doc(key), { deviceId: d.id, slotId: null, kind: "offline", signal: null,
       createdAt: iso(now), readAt: null, occurredAt: pc.offlineAt, expiresAt: expiry(now),
-      historyOnly: now - Date.parse(pc.offlineAt) >= 600000 });
+      historyOnly, ...targets(items, "offline", d.id, null, now, historyOnly) });
     tx.update(d.ref, { offlineAt: null });
   });
 }

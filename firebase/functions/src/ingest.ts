@@ -3,20 +3,23 @@ import { snapshot, type Snapshot } from "../../../src/cloud-contract/owner.ts";
 import { receipt, type Packet, type Receipt, type Signal } from "../../../src/cloud-contract/sync.ts";
 import { authenticate, authorize, hash, iso, Refusal, type Stored } from "./core.ts";
 import { retire } from "./owner.ts";
+import { recipients, targets } from "./subscriptions.ts";
 
 export const day = 86400000;
 export const retention = 30 * day;
 
 async function recordSignals(db: Firestore, tx: Transaction, deviceId: string, slotId: string,
-  signals: Signal[], now: number, historyOnly: boolean) {
+  signals: Signal[], now: number, suppress: boolean, groupId: string) {
   if (!signals.length) return;
   const refs = signals.map(s => db.collection("notices").doc(hash([deviceId, slotId, s.id].join("/"))));
   const previous = await tx.getAll(...refs);
+  const items = await recipients(db, tx);
   signals.forEach((signal, i) => {
     if (previous[i]!.exists || Date.parse(signal.occurredAt) < now - day) return;
     const age = now - Date.parse(signal.occurredAt);
+    const historyOnly = suppress || !!signal.historyOnly || age >= 600000 || age < -120000;
     tx.create(refs[i]!, { deviceId, slotId, signal, createdAt: iso(now), readAt: null,
-      expiresAt: iso(now + 14 * day), historyOnly: historyOnly || !!signal.historyOnly || age >= 600000 || age < -120000 });
+      expiresAt: iso(now + 14 * day), historyOnly, ...targets(items, signal.kind, deviceId, groupId, now, historyOnly) });
   });
 }
 
@@ -56,7 +59,7 @@ export async function ingestPacket(db: Firestore, p: Packet, secret: string, byt
         rows = [...known.values()];
       }
       // 最初の一覧には過去の事象を含めない。通知の参照は必ずこの枠に限定する。
-      if (slot.version) await recordSignals(db, tx, p.deviceId, p.slotId, p.signals, now, skew || incomplete);
+      if (slot.version) await recordSignals(db, tx, p.deviceId, p.slotId, p.signals, now, skew || incomplete, slot.groupId);
       slot.health = incomplete ? "partial" : "ok";
       slot.skew = skew;
       if (!incomplete || rows.length) {

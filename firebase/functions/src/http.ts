@@ -24,7 +24,8 @@ async function request(req: Request, owner: boolean) {
   if (owner) {
     const token = await getAuth().verifyIdToken(bearer, true).catch(() => { throw new Refusal(401); });
     const now = Date.now();
-    checkOwner(env.BOARD_OWNER_UID, token, req.method !== "GET" && req.path !== "/v1/notices/read", now);
+    const background = req.path === "/v1/subscriptions" && ["refresh", "disable"].includes(req.body?.action);
+    checkOwner(env.BOARD_OWNER_UID, token, req.method !== "GET" && req.path !== "/v1/notices/read" && !background, now);
     return ownerRoute(req.method, req.path, req.body, req.query, now);
   }
   if (req.method !== "POST" || req.path !== "/v1/sync") throw new Refusal(404);

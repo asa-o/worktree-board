@@ -16,7 +16,8 @@ export const simulated = () => env.FUNCTIONS_EMULATOR === "true" || env.GCLOUD_P
 export function database() {
   if (simulated() && (env.GCLOUD_PROJECT !== demo || env.FIRESTORE_EMULATOR_HOST !== "127.0.0.1:18080" ||
     env.FIREBASE_AUTH_EMULATOR_HOST !== "127.0.0.1:19099")) throw new Refusal();
-  if (!getApps().length) initializeApp();
+  // Firestore トリガーが内部用の名前付きアプリを先に初期化する場合がある。
+  if (!getApps().some(app => app.name === "[DEFAULT]")) initializeApp();
   return getFirestore();
 }
 
