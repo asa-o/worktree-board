@@ -6,7 +6,7 @@ import { inbox } from "../activity/inbox.ts";
 import { catalogFor } from "../activity/files.ts";
 import { liveHead } from "../progress/channel.ts";
 import { applyReport, associate, association, taskAt } from "../progress/store.ts";
-import { activityHistory, attachSessions, silence } from "../activity/store.ts";
+import { activityHistory, attachSessions, setQuestionHandled, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
 import { readGraph } from "../git/graph.ts";
 import { canonical, snapshot, targetChanged } from "../git/inspect.ts";
@@ -117,6 +117,17 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       (!place.progress?.task || place.progress.task.taskId === task.taskId) &&
       taskAt(db, task.taskId)?.revision === task.revision ? place.snapshot.head : null;
     return { sequence, row, resumeHead, events: timeline(db, row), activity: activityHistory(db, id), ...progressHistory(db, row) };
+  }
+
+  function changeQuestion(place: string, input: unknown) {
+    const { questionId, handled } = z.strictObject({
+      questionId: z.string().regex(/^[0-9a-f]{64}$/), handled: z.boolean(),
+    }).parse(input);
+    if (findRow(place).archived || !setQuestionHandled(db, place, questionId, handled)) {
+      throw new RequestError(409, "質問の状態が変わりました。最新の「担当と稼働」を確認してください。");
+    }
+    const changed = refreshActivity(now());
+    if (changed.size) notify([...changed]);
   }
 
   function progressChanged(place: string) {
@@ -523,7 +534,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   return { changes, diagnostics, list, confirmed, detail, rescan, configure, recheck, commits, worktreeCommits, correct, changeLink,
-    memos: memoStore(db, now),
+    changeQuestion, memos: memoStore(db, now),
     pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, setInactivity, removal,
     idle: async () => { await reporting; await running; } };
 }

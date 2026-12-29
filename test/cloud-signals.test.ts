@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { applyEvents, attachSessions } from "../src/activity/store.ts";
+import { applyEvents, attachSessions, setQuestionHandled } from "../src/activity/store.ts";
 import type { ActivityEvent } from "../src/contracts.ts";
 import { openBoard } from "../src/git/database.ts";
 import { applyReport } from "../src/progress/store.ts";
@@ -48,7 +48,7 @@ function timeline(t: TestContext) {
   }
   event("turn.started", -1);
   tick(0);
-  return { event, tick, report };
+  return { event, tick, report, handle: () => setQuestionHandled(source, worktreeId, item.sessions[0]!.questionId!, true) };
 }
 
 test("C10 子の終了・単体の失敗・逆順は通知せず、10秒の承認待ちだけを残す", t => {
@@ -81,6 +81,7 @@ test("C10 回答待ちでも60秒の猶予と報告の有無を従来どおり�
   const missing = timeline(t);
   missing.event("turn.question", 0);
   assert.deepEqual(missing.tick(59), []);
+  assert.ok(missing.handle());
   assert.deepEqual(missing.tick(60).map(s => s.kind), ["missing"]);
   const reported = timeline(t);
   reported.event("turn.question", 0);

@@ -1,4 +1,4 @@
-import type { Board, BoardRow } from "../board/model.ts";
+import { isQuestion, type Board, type BoardRow } from "../board/model.ts";
 import { row, textFields, type Field, type Row } from "../cloud-contract/sync.ts";
 import { attention, comparisonState, isMain, live } from "../ui/view.ts";
 
@@ -33,7 +33,7 @@ export function extract(board: Board, project: string, allow: Field[], identify:
     for (const session of sessions) {
       const child = !!session.parent;
       // 質問の推定はローカル表示に限り、共有先には従来の応答終了として集計する。
-      const state = session.state === "awaiting_answer" ? "stopped" : session.state;
+      const state = isQuestion(session.state) ? "stopped" : session.state;
       const found = activity.find(a => a.source === session.source && a.child === child && a.state === state);
       if (found) {
         found.count++;

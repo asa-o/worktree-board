@@ -67,6 +67,7 @@ Git の登録一覧から消失した場所はまず「所在要確認」。30�
 | `POST /api/repositories` | `path` と任意の `name`、`target` で登録 |
 | `PATCH /api/repositories/{id}` | `target` と任意の `name` で既定値を変更。`worktreeId` と `target` で個別指定。`target` に `null` で解除。`monitoring` に `false` で監視停止 |
 | `POST /api/worktrees/{id}/recheck` | `{}` で登録終了後の再照合。結果はその場で表示 |
+| `POST /api/worktrees/{id}/question` | 詳細のセッションにある `questionId` と `handled` を指定。真で対応済み、偽で回答待ちに戻す。別の質問に切り替わっていれば409 |
 
 ## 2026年12月29日の確認結果
 

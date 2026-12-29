@@ -239,6 +239,7 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .state { color: var(--ink); font-weight: 600; font-size: 12px; }
 .state:has(.signal) { min-width: min(88px, 100%); }
 .state.failed, .state.stale { color: var(--warning); }
+.state.question_handled { color: var(--teal); }
 .signal {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   position: relative; isolation: isolate; overflow: hidden; vertical-align: middle;
@@ -294,6 +295,8 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .session { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; margin-top: 9px; }
 .session small { grid-column: 1 / -1; }
 .session code { color: var(--muted); font-size: 11px; }
+.question-action { grid-column: 1 / -1; display: grid; gap: 8px; margin: 4px 0 6px; }
+.question-action button { justify-self: start; min-height: 34px; padding: 6px 12px; gap: 5px; }
 .diagnosis { border-top: 1px solid var(--line); margin-block: 16px; padding-top: 14px; }
 .result { font-size: 13px; font-weight: 600; }
 .same, .included, .mapped { color: var(--teal); }

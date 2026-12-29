@@ -18,7 +18,8 @@ export const results: Record<NonNullable<BoardReport["verification"]>["status"],
   unreported: "未報告", not_run: "未実施", running: "実行中", passed: "成功", failed: "失敗", partial: "一部のみ",
 };
 export const states: Record<Activity, string> = {
-  idle: "待機", running: "処理中", permission: "承認要求", awaiting_answer: "回答待ち", stopped: "応答終了", interrupted: "中断",
+  idle: "待機", running: "処理中", permission: "承認要求", awaiting_answer: "回答待ち", question_handled: "対応済み",
+  stopped: "応答終了", interrupted: "中断",
   failed: "応答エラー", ended: "セッション終了", moved: "移動済み", stale: "更新途絶",
 };
 export const notifications: Record<ActivityEvent["kind"], string> = {

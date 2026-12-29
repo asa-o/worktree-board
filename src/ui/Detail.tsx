@@ -161,7 +161,7 @@ export function Inspector({ detail, project, busy, save, resumed }: {
     {s.presence !== "registered" && <p className="warning">現在値は取得できません。場所・先端・比較先は登録記録です。</p>}
     {s.bare ? <p>作業ファイルを持たない Git リポジトリです。</p> : <>
       <Progress detail={detail} save={save} resumed={resumed} />
-      {archived !== "task" && <Sessions row={row} />}
+      {archived !== "task" && <Sessions row={row} save={save} />}
       <GitStatus row={row} project={project} save={save} busy={busy} />
     </>}
     {s.issues.length > 0 && <p className="warning">{s.issues.map(i => reasons[i]).join("、")}</p>}

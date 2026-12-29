@@ -1000,6 +1000,55 @@ test("U1 ブラウザの表示倍率200%で長い日本語と詳細を表示し�
   }
 });
 
+test("U2 回答不要の質問を詳細で対応済みにし、再表示と取り消しを狭幅でも確認する", async t => {
+  const service = samples(t, true);
+  const page = await browser(t, service);
+  const row = page.locator(".row").filter({ hasText: "カレンダーの祝日表示" });
+  const detail = page.locator(".inspector");
+  const close = detail.getByRole("button", { name: "詳細を閉じる" });
+  const handle = detail.getByRole("button", { name: "対応済みにする" });
+  const undo = detail.getByRole("button", { name: "回答待ちに戻す" });
+  const count = page.locator(".metrics b").nth(1);
+  const before = Number(await count.innerText());
+  const at = await row.locator("time").getAttribute("datetime");
+  await row.click();
+  await handle.waitFor();
+  await handle.scrollIntoViewIfNeeded();
+  await checkWidths(page);
+  await capture(page, "question");
+  await page.route("**/api/worktrees/*/question", route => route.fulfill({
+    status: 409, json: { error: "質問の状態が変わりました。" },
+  }), { times: 1 });
+  await handle.click();
+  await detail.getByRole("alert").filter({ hasText: "質問の状態" }).waitFor();
+  assert.ok(await handle.isEnabled());
+  await handle.click();
+  await undo.waitFor();
+  await row.getByText("対応済み", { exact: true }).waitFor();
+  assert.equal(await row.locator(".signal").count(), 0);
+  assert.equal(await row.locator("time").getAttribute("datetime"), at);
+  assert.equal(Number(await count.innerText()), before - 1);
+  assert.match(await row.innerText(), /設計中/);
+  assert.doesNotMatch(await row.innerText(), /Claude の質問を確認/);
+  assert.equal(await detail.getByRole("alert").count(), 0);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.reload();
+  await page.getByRole("searchbox").fill("対応済み");
+  await row.click();
+  await undo.waitFor();
+  await checkWidths(page);
+  await undo.click();
+  await handle.waitFor();
+  await detail.locator(".state.awaiting_answer .waiting").waitFor();
+  await row.waitFor({ state: "detached" });
+  assert.equal(Number(await count.innerText()), 0);
+  await checkWidths(page);
+  await close.click();
+  await page.getByRole("searchbox").clear();
+  await row.locator(".state.awaiting_answer .waiting").waitFor();
+  assert.equal(Number(await count.innerText()), before);
+});
+
 test("U2 Claude の設計中の質問を要確認に出し、次の依頼で回答待ちから処理中に戻す", async t => {
   const { data, db, configs, run, head, linked } = gitLab(t);
   const config = settings();

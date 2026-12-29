@@ -233,6 +233,89 @@ test("A1 Claude の質問は回答待ちとし、本文を残さず、報告漏�
   await service.close();
 });
 
+test("A2 回答待ちの対応と取り消しはその質問だけに効き、古い画面から次の質問を消せない", async t => {
+  const { service, id, send, advance, detail } = await prepare(t);
+  async function ask(session_id: string) {
+    await send("claude", "UserPromptSubmit", { session_id });
+    const question = await send("claude", "Stop", { session_id, last_assistant_message: "アーカイブしますか？" });
+    advance();
+    const questionId = detail().row.sessions[0]!.questionId!;
+    assert.match(questionId, /^[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(detail()).includes(question!.turnRef!));
+    return questionId;
+  }
+  const a = await ask("first"), b = await ask("second");
+  const before = detail();
+  const at = latest(before.row);
+  const other = service.list(false).rows.find(r => r.id !== id)!.id;
+  const handle = { questionId: b, handled: true };
+  const undo = { questionId: b, handled: false };
+  assert.throws(() => service.changeQuestion(other, handle), { status: 409 });
+  assert.throws(() => service.changeQuestion(id, { ...handle, handled: "yes" }));
+  service.changeQuestion(id, handle);
+  assert.deepEqual(detail().row.sessions.map(s => s.state), ["question_handled", "awaiting_answer"]);
+  assert.equal(primary(detail().row.sessions)?.questionId, a);
+  const sequence = detail().sequence;
+  service.changeQuestion(id, handle);
+  assert.equal(detail().sequence, sequence);
+  service.changeQuestion(id, { questionId: a, handled: true });
+  assert.equal(select(service.list(false), { ...initial, query: "回答待ち" }).rows.length, 0);
+  assert.equal(latest(detail().row), at);
+  assert.deepEqual(detail().activity, before.activity);
+  assert.equal(detail().row.sessions[0]!.missingReport, true);
+  assert.equal(service.diagnostics().reception.sources.claude.missingReports, 2);
+  service.changeQuestion(id, undo);
+  assert.equal(primary(detail().row.sessions)?.state, "awaiting_answer");
+  service.changeQuestion(id, handle);
+  await send("claude", "PostToolUse", { session_id: "second" });
+  advance();
+  assert.equal(detail().activity[0]?.held, "closed");
+  assert.equal(detail().row.sessions[0]!.state, "question_handled");
+  const next = await ask("second");
+  assert.notEqual(next, b);
+  assert.throws(() => service.changeQuestion(id, handle), { status: 409 });
+  assert.throws(() => service.changeQuestion(id, undo), { status: 409 });
+  assert.equal(primary(detail().row.sessions)?.state, "awaiting_answer");
+  await service.configure(detail().row.projectId, { monitoring: false });
+  assert.throws(() => service.changeQuestion(id, { questionId: next, handled: true }), { status: 409 });
+  await service.close();
+});
+
+test("A3 対応済みを再走査と再起動の後も保持し、通知履歴の整理後も取り消せる", async t => {
+  const { data, run, configs, linked } = gitLab(t);
+  const file = join(data, "board.sqlite"), root = file + ".hooks";
+  const config = settings();
+  config.save(configs({}));
+  let db = openBoard(file);
+  let service = boardService(db, config, run, { root });
+  try {
+    await service.rescan({});
+    const input = { session_id: "example", cwd: linked };
+    await receive(root, "claude", { ...input, hook_event_name: "UserPromptSubmit" });
+    const event = await receive(root, "claude", { ...input, hook_event_name: "Stop", last_assistant_message: "終了しますか？" });
+    service.tick();
+    const id = event!.worktreeId;
+    const current = () => service.detail(id).row.sessions[0]!;
+    const questionId = current().questionId!;
+    service.changeQuestion(id, { questionId, handled: true });
+    await service.rescan({});
+    assert.equal(current().state, "question_handled");
+    await service.close();
+    db.close();
+    db = openBoard(file);
+    db.exec("DELETE FROM events");
+    service = boardService(db, config, run, { root });
+    assert.equal(current().state, "question_handled");
+    service.changeQuestion(id, { questionId, handled: false });
+    assert.equal(current().state, "awaiting_answer");
+    await receive(root, "claude", { ...input, hook_event_name: "SessionEnd" });
+    service.tick();
+    assert.equal(current().state, "ended");
+    assert.equal(current().questionId, undefined);
+    assert.throws(() => service.changeQuestion(id, { questionId, handled: true }), { status: 409 });
+  } finally { await service.close(); db.close(); }
+});
+
 test("A2 末尾の質問と選択肢を識別し、途中の問いや引用、別製品、子、古い終了では回答待ちにしない", async t => {
   const { send, advance, detail, service } = await prepare(t);
   for (const [text, expected] of [

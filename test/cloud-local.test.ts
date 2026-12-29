@@ -40,6 +40,10 @@ test("C1 回答待ちはローカルに残し、共有時は応答終了とま�
     { source: "claude", child: false, state: "stopped", at: waiting.at, count: 2 },
   ]);
   assert.equal(waiting.state, "awaiting_answer");
+  waiting.state = "question_handled";
+  const handled = extract(board, item.projectId, [], () => randomUUID()).rows;
+  assert.deepEqual(handled.map(r => r.activity), rows.map(r => r.activity));
+  assert.doesNotMatch(JSON.stringify(handled), /questionId|question_handled/);
 });
 
 test("C3 Windows の現在のユーザーだけで復号する DPAPI 往復", { skip: process.platform !== "win32" }, () => {

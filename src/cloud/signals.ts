@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { Board } from "../board/model.ts";
+import { isQuestion, type Board } from "../board/model.ts";
 import { signal, type Signal } from "../cloud-contract/sync.ts";
 import { content, taskAt, type StoredReport } from "../progress/store.ts";
 import { aliases, type Binding } from "./state.ts";
@@ -36,7 +36,7 @@ function delayed(source: DatabaseSync, e: Event): Signal["kind"] | undefined {
   if (e.kind === "permission.requested") return binding.state === "permission" ? "permission" : undefined;
   const latest = source.prepare(`SELECT seq FROM events WHERE worktree_id=? AND held IS NULL AND parent_key IS NULL
     AND kind LIKE 'turn.%' ORDER BY observed_at DESC,seq DESC LIMIT 1`).get(e.worktree_id);
-  if (latest?.seq !== e.seq || binding.state !== (e.kind === "turn.question" ? "awaiting_answer" : "stopped")) return;
+  if (latest?.seq !== e.seq || (e.kind === "turn.question" ? !isQuestion(binding.state) : binding.state !== "stopped")) return;
   const reports = source.prepare("SELECT * FROM reports WHERE source=? AND session_key=? AND turn_ref=?")
     .all(product, key, turn) as unknown as StoredReport[];
   if (!reports.length) return "missing";

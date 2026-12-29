@@ -1,6 +1,8 @@
-import { Activity, CircleAlert, LoaderCircle, Radio, X } from "lucide-react";
+import { useState } from "react";
+import { Activity, Check, CircleAlert, LoaderCircle, Radio, Undo2, X } from "lucide-react";
 import type { Board, BoardRow, Detail, Reception, Session } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
+import type { Save } from "./api.ts";
 import { Modal } from "./Settings.tsx";
 import { included, live, notifications, primary, products, stages, stamp, states } from "./view.ts";
 
@@ -93,22 +95,44 @@ export function ActivityCell({ row }: { row: BoardRow }) {
   </span>;
 }
 
-export function Sessions({ row }: { row: BoardRow }) {
+function QuestionAction({ place, questionId, handled, save }: {
+  place: string; questionId: string; handled: boolean; save: Save;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function change() {
+    setSaving(true);
+    setError("");
+    try { await save("worktrees/" + place + "/question", { questionId, handled: !handled }); }
+    catch (e) { setError((e as Error).message); }
+    finally { setSaving(false); }
+  }
+  return <div className="question-action">
+    <small role="status">{handled ? "ボード上で対応済みにしました。" :
+      "Claude の返答から回答待ちと推定しました。返信が不要な場合も、ここで対応済みにできます。"}</small>
+    <button className={handled ? "secondary" : "primary"} disabled={saving} onClick={change}>
+      {handled ? <Undo2 /> : <Check />}{saving ? "保存中…" : handled ? "回答待ちに戻す" : "対応済みにする"}
+    </button>
+    {error && <small className="warning" role="alert">{error}</small>}
+  </div>;
+}
+
+export function Sessions({ row, save }: { row: BoardRow; save: Save }) {
   const { sessions } = row;
   return <section className={row.archived ? "sessions archived" : "sessions"}>
     <h3>担当と稼働<span>{sessions.length ? sessions.length + " セッション" : "未接続"}</span></h3>
-    {sessions.map(s => <div className="session" key={s.source + s.key}>
+    {sessions.map(s => <div className="session" key={s.questionId ?? s.source + s.key}>
       <span>{products[s.source]} <code>{s.key}</code>{s.parent && "（子）"}</span>
       <SessionState state={s.state} archived={!!row.archived} />
       <small>{stamp(s.at)}{s.parent && " ・ 親 " + s.parent}
         {s.missingReport && <span className="warning"> ・ 今回の報告なし</span>}</small>
+      {!row.archived && s.questionId && <QuestionAction place={row.id} questionId={s.questionId}
+        handled={s.state === "question_handled"} save={save} />}
     </div>)}
     {!row.archived && sessions.filter(s => !s.parent && live(s)).length > 1 &&
       <p className="warning">複数セッションが稼働中です。編集するファイルの重複に注意してください。</p>}
     {!row.archived && sessions.some(s => s.state === "permission") &&
       <p className="warning">承認の判断は要求元の製品で行ってください。</p>}
-    {!row.archived && sessions.some(s => s.state === "awaiting_answer") &&
-      <p className="warning">Claude の返答の末尾から回答待ちと推定しました。質問は Claude で確認してください。</p>}
     {sessions.some(s => s.state === "stale") && <p>10分以上通知がありません。長い処理が続いている可能性があります。</p>}
     {!row.progress?.task && <p className="muted">作業段階・次の作業・検証結果は未報告です。</p>}
   </section>;

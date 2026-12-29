@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ActivityEvent, Source } from "../contracts.ts";
-import type { Activity, ActivityRecord, BoardRow, Session } from "../board/model.ts";
+import { isQuestion, type Activity, type ActivityRecord, type BoardRow, type Session } from "../board/model.ts";
+import { digest } from "./files.ts";
 
 export const silence = 600_000;
 const states = {
@@ -31,7 +32,7 @@ function hold(event: ActivityEvent, prior: Binding | undefined): ActivityRecord[
   if (prior.ended_at) return "closed";
   if (prior.worktree_id !== event.worktreeId) return "place";
   if (event.turnRef && prior.turn_ref && prior.turn_ref !== event.turnRef) return "turn";
-  if (["stopped", "awaiting_answer", "interrupted", "failed"].includes(prior.state) && event.kind !== "session.ended" &&
+  if ((isQuestion(prior.state) || ["stopped", "interrupted", "failed"].includes(prior.state)) && event.kind !== "session.ended" &&
       event.kind !== "child.stopped") return "closed";
   return null;
 }
@@ -88,6 +89,26 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
 
 function short(key: string) { return key.slice(8, 16); }
 
+// 短縮表示が同じ会話も区別する。保持期限で通知履歴が消えた後も現在の質問を操作できる。
+function questionId(b: Record<string, unknown>) {
+  if (!isQuestion(b.state) || b.source !== "claude" || b.parent_key || b.ended_at || !b.turn_ref) return;
+  return digest(String(b.session_key), "question", String(b.worktree_id), String(b.id), String(b.turn_ref),
+    String(b.last_at), String(b.ordinal));
+}
+
+export function setQuestionHandled(db: DatabaseSync, place: string, id: string, handled: boolean) {
+  const binding = db.prepare(`SELECT * FROM bindings WHERE worktree_id=? AND ended_at IS NULL
+    AND source='claude' AND parent_key IS NULL AND state IN ('awaiting_answer','question_handled')`)
+    .all(place).find(b => questionId(b) === id);
+  if (!binding) return false;
+  const state = handled ? "question_handled" : "awaiting_answer";
+  if (binding.state === state) return true;
+  // フックの日時・順序と報告は維持し、画面を開いた後の別の質問には適用しない。
+  return db.prepare(`UPDATE bindings SET state=? WHERE id=? AND worktree_id=? AND turn_ref=?
+    AND last_at=? AND ordinal=? AND state=? AND ended_at IS NULL`).run(state, binding.id!, place,
+      binding.turn_ref!, binding.last_at!, binding.ordinal!, binding.state!).changes === 1;
+}
+
 export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) {
   const sessions = new Map<string, Session[]>();
   for (const record of db.prepare(`SELECT b.*, EXISTS (
@@ -105,10 +126,12 @@ export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) 
     const values = sessions.get(id) ?? [];
     const state = record.state as Activity;
     const at = String(record.last_at);
+    const question = questionId(record);
     values.push({
       source: record.source as Source, key: short(String(record.session_key)),
       parent: record.parent_key ? short(String(record.parent_key)) : null, at,
       missingReport: Boolean(record.missing_report),
+      ...(question && { questionId: question }),
       state: ["idle", "running", "permission"].includes(state) && now - Date.parse(at) >= silence ? "stale" : state,
     });
     sessions.set(id, values);
