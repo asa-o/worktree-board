@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { demo, deploySettings, production } from "../src/cloud-contract/environment.ts";
+
+test("実配備は demo・不一致・仮値・未知キーを拒否。ブラウザへサーバー設定を渡さない", () => {
+  assert.ok(!production.safeParse({ projectId: demo, region: "asia-northeast1" }).success);
+  const projectId = "fictional-board";
+  const t = { projectId, region: "asia-northeast1" };
+  const w = { projectId, authDomain: projectId + ".firebaseapp.com", apiKey: "AIza" + "x".repeat(35),
+    messagingSenderId: "123456", appId: "1:123456:web:abcd", vapidPublicKey: "" };
+  const s = { ownerUid: "only-for-server", pushEnabled: false, serviceAccounts: Object.fromEntries(
+    ["ingest", "owner", "delivery", "maintenance"].map(k => [k, "fiction-" + k + "@" + projectId + ".iam.gserviceaccount.com"])) };
+  const { env, client } = deploySettings(projectId, t, w, s);
+  assert.equal(env.BOARD_REGION, t.region);
+  assert.deepEqual(client, { ...w, region: t.region });
+  assert.throws(() => deploySettings("different", t, w, s));
+  for (const extra of [{ projectId: "different" }, { ownerUid: "" }, { authDomain: "example.invalid" }, { apiKey: "demo-only" }]) {
+    assert.throws(() => deploySettings(projectId, t, { ...w, ...extra }, s));
+  }
+  for (const extra of [{ ownerUid: "foo\nbar" }, { serviceAccounts: {} }, { secret: true }, { pushEnabled: true }]) {
+    assert.throws(() => deploySettings(projectId, t, w, { ...s, ...extra }));
+  }
+});

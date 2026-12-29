@@ -1,0 +1,38 @@
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { demo } from "../src/cloud-contract/environment.ts";
+import { origin, uid } from "./test/demo.ts";
+
+// 専用の空ディレクトリに公開用コードと架空値だけを配置。CLI のログイン情報・.env は引き継がない。
+const cli = join(dirname(process.execPath), "node_modules/firebase-tools/lib/bin/firebase.js");
+const base = resolve("firebase/functions/.local");
+mkdirSync(base, { recursive: true });
+const cwd = mkdtempSync(join(base, "emulator-"));
+const home = join(cwd, "user");
+const env: NodeJS.ProcessEnv = {};
+for (const k of ["SystemRoot", "ComSpec", "PATHEXT", "Path", "JAVA_HOME", "TEMP", "TMP"]) env[k] = process.env[k];
+if (env.JAVA_HOME) env.Path = join(env.JAVA_HOME, "bin") + delimiter + env.Path;
+Object.assign(env, { HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, XDG_CONFIG_HOME: home,
+  CI: "true", FIREBASE_CLI_DISABLE_UPDATE_CHECK: "1", GCLOUD_PROJECT: demo,
+  FIREBASE_EMULATORS_PATH: join(homedir(), ".cache/firebase/emulators") });
+try {
+  mkdirSync(home);
+  for (const item of ["firebase.json", "firestore.rules", "firestore.indexes.json", "functions/package.json", "functions/lib"]) {
+    cpSync(join("firebase", item), join(cwd, item), { recursive: true });
+  }
+  mkdirSync(join(cwd, "hosting/dist"), { recursive: true });
+  writeFileSync(join(cwd, "hosting/dist/index.html"), "<title>Worktree Board</title>");
+  writeFileSync(join(cwd, "functions/.env." + demo), [
+    "BOARD_REGION=asia-northeast1", "BOARD_OWNER_UID=" + uid, "BOARD_PUSH_ENABLED=false", "BOARD_WEB_ORIGIN=" + origin,
+    ...["INGEST", "OWNER", "DELIVERY", "MAINTENANCE"].map(k =>
+      "BOARD_" + k + "_SERVICE_ACCOUNT=board-" + k.toLowerCase() + "@" + demo + ".iam.gserviceaccount.com"),
+  ].join("\n"));
+  const params = ["--project", demo, "--only", "auth,firestore,functions,hosting"];
+  const command = 'node --test "' + resolve("firebase/test/suite.ts") + '"';
+  execFileSync(process.execPath, [cli, "emulators:exec", ...params, command], { cwd, env, stdio: "inherit", windowsHide: true });
+} catch { process.exitCode = 1; }
+finally {
+  if (dirname(cwd) === base) rmSync(cwd, { recursive: true, force: true, maxRetries: 4 });
+}

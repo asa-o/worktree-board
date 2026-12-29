@@ -1,0 +1,93 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "notices",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "readAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "notices",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "slotId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "notices",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "deviceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "snapshots",
+      "fieldPath": "rows",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "devices",
+      "fieldPath": "slots",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "devices",
+      "fieldPath": "digest",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "devices",
+      "fieldPath": "lastDigest",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "subscriptions",
+      "fieldPath": "fid",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "subscriptions",
+      "fieldPath": "settings",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "subscriptions",
+      "fieldPath": "recent",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "notices",
+      "fieldPath": "delivery",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "notices",
+      "fieldPath": "signal",
+      "indexes": []
+    }
+  ]
+}
