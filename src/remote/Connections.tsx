@@ -3,6 +3,7 @@ import { registration } from "../cloud-contract/sync.ts";
 import { fieldLabels } from "../cloud-contract/labels.ts";
 import { type Summary } from "../cloud-contract/owner.ts";
 import { renew, request, ApiError } from "./client.ts";
+import { healthLabels } from "./data.ts";
 
 export function Connections({ data, refresh }: { data: Summary; refresh: () => void }) {
   const [text, edit] = useState("");
@@ -27,7 +28,7 @@ export function Connections({ data, refresh }: { data: Summary; refresh: () => v
       <h3>{d.name}</h3><p>最終通信　{d.lastSeen ? new Date(d.lastSeen).toLocaleString() : "接続待ち"}</p>
       {Object.entries(d.slots).map(([slotId, s]) => <div className="line" key={slotId}>
         <span>{data.groups.find(g => g.groupId === s.groupId)?.name} · {slotId.slice(0, 8)}
-          <small>{s.receivedAt ? new Date(s.receivedAt).toLocaleString() : "同期待ち"}</small></span>
+          <small>{healthLabels[s.health]}　{s.receivedAt && new Date(s.receivedAt).toLocaleString()}</small></span>
         <button disabled={busy} onClick={() => confirm("この共有枠の状態と通知を削除しますか？") &&
           run(() => request("revoke", { deviceId: d.deviceId, slotId }))}>枠を解除</button>
       </div>)}

@@ -9,7 +9,12 @@ export async function buildWeb(outDir: string, config: ReturnType<typeof web.par
   target.parse({ region, projectId: client.projectId });
   await build({
     configFile: false, envDir: false, root: resolve("src/remote"),
-    build: { outDir, emptyOutDir: true, sourcemap: false },
+    build: { outDir, emptyOutDir: true, sourcemap: false, rolldownOptions: {
+      onLog(level, log, forward) {
+        if (log.code === "MODULE_LEVEL_DIRECTIVE" && log.message.includes("lucide-react")) return;
+        forward(level, log);
+      },
+    } },
   });
   writeFileSync(join(outDir, "board-config.json"), JSON.stringify({ ...client, region }));
 }

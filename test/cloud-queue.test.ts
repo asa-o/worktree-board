@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import { openBoard } from "../src/git/database.ts";
 import { randomUUID } from "node:crypto";
 import { createLab } from "../src/probe/lab.ts";
 import { samples } from "./board-fixture.ts";
@@ -11,8 +11,8 @@ import { retryDelay } from "../src/cloud/sender.ts";
 function setup(t: TestContext) {
   const lab = createLab(), device = randomUUID(), slot = randomUUID();
   const board = samples(t).confirmed();
-  const source = new DatabaseSync(":memory:");
-  source.exec("CREATE TABLE scans(seq INTEGER,scan_id TEXT); INSERT INTO scans VALUES (42,'first')");
+  const source = openBoard(":memory:");
+  source.exec("INSERT INTO scans VALUES (42,'first','now','test',0)");
   let db = openState(lab.data, device, true);
   const project = board.projects[0]!.id;
   db.prepare("INSERT INTO binding(slot,project,allow,status) VALUES(?,?,'[]','active')").run(slot, project);

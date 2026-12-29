@@ -1,27 +1,72 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { onAuthStateChanged, type User } from "firebase/auth";
-import { summary, type Summary } from "../cloud-contract/owner.ts";
-import { ApiError, auth, login, logout, request } from "./client.ts";
+import { Bell, CircleAlert, Monitor, Radio, RefreshCw } from "lucide-react";
+import { connection } from "../cloud-contract/notices.ts";
+import { auth, login, logout } from "./client.ts";
 import { Connections } from "./Connections.tsx";
+import { combine, format, refresh, useData } from "./data.ts";
+import { Work } from "./Work.tsx";
+import { History } from "./History.tsx";
 import "./style.css";
 
+const route = () => /^#\/notifications\/([a-f0-9]{64})$/.exec(location.hash)?.[1] ?? "";
 function Board() {
-  const [data, set] = useState<Summary>();
-  const [error, fail] = useState("");
-  const [version, refresh] = useState(0);
+  const { view, error, now } = useData();
+  const [tab, show] = useState(route() ? "通知" : "作業");
+  const [notice, focus] = useState(route);
+  const [selected, select] = useState("");
+  const [scope, filter] = useState("すべて");
+  const position = useRef(0);
   useEffect(() => {
-    let active = true;
-    request("summary").then(raw => {
-      if (active) { set(summary.parse(raw)); fail(""); }
-    }).catch(e => {
-      if (active) { set(undefined); fail(e instanceof ApiError ? e.message : "接続できません。"); }
-    });
-    return () => { active = false; };
-  }, [version]);
+    function navigate() { focus(route()); show("通知"); refresh(); }
+    window.addEventListener("hashchange", navigate);
+    return () => window.removeEventListener("hashchange", navigate);
+  }, []);
+  function open(id: string) {
+    history.replaceState(null, "", id ? "/#/notifications/" + id : "/");
+    focus(id); show("通知");
+  }
+  function change(name: string) {
+    if (notice) open("");
+    show(name);
+  }
+  function choose(key: string) {
+    if (!selected && key) position.current = scrollY;
+    select(key);
+    if (!key || matchMedia("(max-width: 800px)").matches) {
+      requestAnimationFrame(() => window.scrollTo(0, key ? 0 : position.current));
+    }
+  }
+  if (!view) return <main><article>{error || "作業状況を確認中…"}{error && <button onClick={refresh}>再取得</button>}</article></main>;
+  const data = view.summary;
+  const rows = combine(view, now, !!error);
+  const disconnected = data.devices.filter(d => connection(d.lastSeen, now) === "offline").length;
+  const stats = [
+    { name: "要確認", n: rows.filter(r => r.review).length, Icon: CircleAlert },
+    { name: "稼働中", n: rows.filter(r => r.running).length, Icon: Radio },
+    { name: "通信途絶", n: disconnected, Icon: Monitor },
+    { name: "未読", n: data.unread, Icon: Bell },
+  ];
   return <main>
-    {error && <p role="alert">{error}</p>}
-    {data && <Connections data={data} refresh={() => refresh(v => v + 1)} />}
+    <div className="line top">
+      <nav>{["作業", "通知", "接続と設定"].map(s => <button key={s} aria-pressed={tab === s}
+        onClick={() => change(s)}>{s}{s === "通知" && !!data.unread && " " + data.unread}</button>)}</nav>
+      <button className="plain" onClick={refresh}><RefreshCw />再取得</button>
+    </div>
+    {error && <p role="alert">{error}　最終取得 {format(view.last)}</p>}
+    <div hidden={tab !== "作業"}>
+      <div className="stats">{stats.map(({ name, Icon, n }) => <button key={name}
+        className={scope === name ? "marked" : ""} onClick={() => {
+          if (name === "未読") open("");
+          else { filter(scope === name ? "すべて" : name); choose(""); }
+        }}><span><Icon />{name}</span><b>{error && name !== "未読" ? "—" : n}</b></button>)}</div>
+      <small>全 PC の集計 · 通信途絶は PC 数、未読は通知数です。絞り込みは一覧に適用します。</small>
+      <Work data={data} rows={rows} scope={scope} filter={filter} selected={selected} choose={choose} now={now} />
+    </div>
+    {tab === "通知" && <History id={notice} rows={rows} version={data.now} open={open}
+      jump={key => { change("作業"); filter("すべて"); choose(key); }} />}
+    {tab === "接続と設定" && <Connections data={data} refresh={refresh} />}
   </main>;
 }
 

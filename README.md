@@ -10,6 +10,14 @@ Windows 上で複数の Git リポジトリを横断し、Worktree を基準と�
 
 ![架空の4プロジェクトでメイン4件と追加100件を表示。「旅の手帳」のメインに家のマークが付き、右側には選択中の「本棚の並び順を記憶」の詳細を表示](docs/board.png)
 
+## 複数 PC の状況を確認する
+
+本人用の画面では、共有を許可したプロジェクトだけを PC ごとに表示します。稼働、報告、検証、Git、所在はそれぞれ個別に確認できます。上部の集計を押して一覧を絞り込み、通知からは発生時と現在の状態を見比べられます。
+
+![架空の PC を表示した本人用画面。レビュー待ちの作業と Git の詳細](docs/remote.png)
+
+[スマホ幅での表示例](docs/remote-narrow.png) ｜ [共有の設定・試験・解除](docs/firebase-results.md) ｜ [同期の仕様](docs/firebase-sync.md) ｜ [通知の条件](docs/firebase-notifications.md)
+
 ## ローカル画面を開く
 
 Windows の PowerShell で Node.js 24.12 以上の 24 系と Git を使います。

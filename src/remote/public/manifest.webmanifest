@@ -1,0 +1,17 @@
+{
+  "name": "Worktree Board",
+  "short_name": "Board",
+  "lang": "ja",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f3f6f5",
+  "theme_color": "#104c47",
+  "icons": [
+    {
+      "src": "/board.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any maskable"
+    }
+  ]
+}

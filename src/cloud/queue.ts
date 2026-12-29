@@ -3,6 +3,7 @@ import type { Board } from "../board/model.ts";
 import { decode, limit, packet, receipt, type Health, type Packet, type Signal } from "../cloud-contract/sync.ts";
 import { hash } from "./credentials.ts";
 import { extract } from "./extract.ts";
+import { checkSignal, collect } from "./signals.ts";
 import { aliases, bindings, stop, transaction, type Binding } from "./state.ts";
 
 export type Pending = { seq: number; body: string; fingerprint: string; slot: string };
@@ -37,6 +38,7 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
     reconcile(db, source, board);
     const sender = db.prepare("SELECT * FROM sender").get()!;
     const all = bindings(db);
+    for (const b of all) if (b.status === "active") collect(db, source, board, b, now);
     const retiring = all.find(b => b.status === "retiring");
     const old = db.prepare("SELECT * FROM packet").get() as Pending | undefined;
     const previous = old && decode(Buffer.from(old.body));
@@ -61,9 +63,9 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
     const jobs: { p: Packet; key: string; priority: number }[] = [];
     for (const b of active.sort((a, b) => a.last - b.last)) {
       const slotId = b.slot;
-      const signals = db.prepare("SELECT payload FROM signal WHERE slot=? AND expires>? ORDER BY rowid LIMIT 20")
-        .all(slotId, now).map(r => JSON.parse(String(r.payload)) as Signal);
       const value = extract(board, b.project, b.allow, aliases(db, slotId));
+      const signals = db.prepare("SELECT payload FROM signal WHERE slot=? AND expires>? ORDER BY rowid LIMIT 20")
+        .all(slotId, now).map(r => checkSignal(JSON.parse(String(r.payload)) as Signal, value.rows));
       const key = fingerprint(value.rows);
       const p: Packet = { ...common, kind: "replace", slotId, rows: value.rows, signals,
         quality: value.partial ? "partial" : "complete" };

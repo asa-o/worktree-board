@@ -17,6 +17,7 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
   let closed = false, sending = false, attempt = 0, after = 0;
   let timer: NodeJS.Timeout | undefined;
   let controller: AbortController | undefined;
+  let dueTimer: NodeJS.Timeout | undefined;
   const diagnose = (message: string) => {
     try { db.prepare("UPDATE sender SET warning=?").run(message); }
     catch { /* 同期 DB の障害は元の DB に書き込まない。 */ }
@@ -45,6 +46,9 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
     try {
       if (identity(file) !== key.fileId) { diagnose("元の DB が変わりました。再登録してください"); return; }
       const item = prepare(db, source, service.confirmed(), Date.now());
+      const due = db.prepare("SELECT min(due) AS n FROM delayed WHERE done=0").get()?.n;
+      clearTimeout(dueTimer);
+      if (due) dueTimer = setTimeout(() => plan(0), Math.max(1, Number(due) - Date.now()));
       if (!item) return;
       controller = new AbortController();
       const res = await fetch(endpoint(key.target, "ingest") + "sync", {
@@ -87,6 +91,7 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
       controller?.abort();
       clearInterval(tick);
       clearTimeout(timer);
+      clearTimeout(dueTimer);
       service.changes.off("change", change);
     },
   };

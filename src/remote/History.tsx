@@ -1,0 +1,65 @@
+import { useEffect, useState } from "react";
+import { page, titles, type Notice, type Page } from "../cloud-contract/notices.ts";
+import { products, results, stages } from "../ui/view.ts";
+import { request } from "./client.ts";
+import { format, refresh, type Entry } from "./data.ts";
+
+export function History({ id, rows, version, open, jump }: {
+  id: string; rows: Entry[]; version: string; open: (id: string) => void; jump: (key: string) => void;
+}) {
+  const [unread, toggle] = useState(false);
+  const [items, set] = useState<Notice[]>([]);
+  const [next, more] = useState<Page["next"]>(null);
+  const [count, extend] = useState(1);
+  const [error, warn] = useState("");
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      const list: Notice[] = [];
+      let cursor: Page["next"] = null;
+      for (let i = 0; i < count; i++) {
+        const query = new URLSearchParams(id ? { id } : { ...(unread && { unread: "1" }), ...(cursor ?? {}) });
+        const data: Page = page.parse(await request("notices?" + query));
+        if (!active) return;
+        list.push(...data.items);
+        cursor = data.next;
+        if (!cursor) break;
+      }
+      set(list); more(cursor); warn("");
+      const detail = list[0];
+      if (id && !detail) { warn("この通知は期限切れか解除済みです。"); return; }
+    }
+    void load().catch(() => { if (active) warn("通知を読み込めませんでした。"); });
+    return () => { active = false; };
+  }, [id, unread, version, count]);
+  const item = items.find(n => n.id === id);
+  const key = item?.slotId + "/" + item?.signal?.placeId;
+  const entry = rows.find(e => e.key === key);
+  useEffect(() => {
+    if (!item || item.readAt) return;
+    const frame = requestAnimationFrame(() => {
+      void request("notices/read", { id: item.id }).then(refresh).catch(() => warn("既読にできませんでした。"));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [item]);
+  return <section className="stack">
+    <div className="line"><h2>通知履歴</h2>
+      {id ? <button onClick={() => open("")}>通知一覧へ</button> :
+        <button aria-pressed={unread} onClick={() => { toggle(!unread); extend(1); }}>未読のみ</button>}</div>
+    {error && <p role="alert">{error}</p>}
+    {item && <article><small>発生時　{format(item.occurredAt)}</small>
+      <h2>{titles[item.kind]}</h2>
+      {item.signal && <p>{products[item.signal.source]} {item.signal.stage && " · 版 " + item.signal.revision +
+        " · " + stages[item.signal.stage] + " · 検証 " + results[item.signal.verification!]}</p>}
+      <small>受理　{format(item.createdAt)}{item.historyOnly && " · 履歴のみ"}</small>
+      {entry ? <><h3>現在　{entry.group} / {entry.pc.name}</h3>
+        <p>{stages[entry.r.task?.stage ?? "unreported"]} · 検証 {results[entry.r.task?.verification ?? "unreported"]}</p>
+        <button className="primary" onClick={() => jump(key)}>現在の作業を見る</button></> :
+        item.slotId && <p>現在の一覧にこの作業場所はありません。</p>}
+    </article>}
+    {!id && !items.length && <p>表示する通知はありません。</p>}
+    {!id && items.map(n => <button className="line notice" onClick={() => open(n.id)} key={n.id}>
+      <span>{!n.readAt && <b>未読　</b>}{titles[n.kind]}</span><small>{format(n.createdAt)}</small></button>)}
+    {!id && next && <button onClick={() => extend(n => n + 1)}>さらに読み込む</button>}
+  </section>;
+}

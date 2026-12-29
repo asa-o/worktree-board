@@ -71,7 +71,9 @@ export function localShare(file: string, board: () => Board,
     const list = db ? bindings(db) : [];
     const slots = list.filter(b => b.status === "waiting").map(b => ({ slotId: b.slot, fields: b.allow }));
     const pending = key && slots.length ? { v: 1 as const, deviceId: key.deviceId, digest: hash(key.secret), slots } : undefined;
-    const message = String(db?.prepare("SELECT warning FROM sender").get()?.warning ?? "");
+    const state = db?.prepare("SELECT warning,gap,dropped FROM sender").get();
+    const message = [state?.warning, state?.gap ? "履歴の空白を検出" : "",
+      state?.dropped ? "期限・上限による通知除外 " + state.dropped + " 件" : ""].filter(Boolean).join(" · ");
     return { enabled: true, message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
   };
   return { api, close() { worker?.close(); db?.close(); } };

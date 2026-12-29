@@ -5,6 +5,7 @@ import { call, fixture, login } from "./client.ts";
 import { example } from "./identity.ts";
 import { database } from "../functions/src/core.ts";
 import { cleanup } from "../functions/src/maintenance.ts";
+import { offline } from "../functions/src/notices.ts";
 
 test("C4〜C7 同じグループの2台、通番逆転・重複・部分更新と削除の再開", async () => {
   const token = await login();
@@ -37,6 +38,13 @@ test("C4〜C7 同じグループの2台、通番逆転・重複・部分更新�
   assert.equal((await send({ seq: 46, rows: [] })).status, 200);
   assert.equal((await snapshots())[0].rows.length, 0);
   const db = database();
+  const last = Date.parse((await db.collection("devices").doc(a.deviceId).get()).get("lastSeen"));
+  const outages = db.collection("notices").where("deviceId", "==", a.deviceId).where("slotId", "==", null);
+  await offline(db, last + 599999);
+  assert.equal((await outages.get()).size, 0);
+  await offline(db, last + 600000);
+  await offline(db, last + 600001);
+  assert.equal((await outages.get()).size, 1);
   const notices = db.collection("notices").where("slotId", "==", a.slotId);
   assert.equal((await notices.get()).size, 1);
   const retire = { ...a.base, kind: "retire", seq: 47 };
@@ -44,6 +52,8 @@ test("C4〜C7 同じグループの2台、通番逆転・重複・部分更新�
   assert.ok((await (await call(a.secret, "sync", retire)).json()).duplicate);
   assert.equal((await send({ seq: 48 })).status, 403);
   assert.equal((await snapshots()).length, 1);
+  await offline(db, Date.now() + 601000);
+  assert.equal((await outages.get()).size, 2);
   await cleanup(db, Date.now(), Date.now() + 5000);
   assert.equal((await notices.get()).size, 0);
   await cleanup(db, Date.now(), Date.now() + 5000);

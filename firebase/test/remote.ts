@@ -4,6 +4,10 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { origin } from "./demo.ts";
+import { call, fixture, login } from "./client.ts";
+import { example } from "./identity.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 
 test("本人用画面は架空のログインを使用。狭幅・広幅で登録画面を開ける", async t => {
   const home = userInfo().homedir;
@@ -22,12 +26,81 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   await page.getByText("Google でログイン").click();
   const picker = await popup;
   await picker.getByText("demo-owner-only@example.invalid").first().click();
-  await page.getByText("接続と設定", { exact: true }).first().waitFor();
+  await page.getByRole("button", { name: "接続と設定" }).click();
   for (const width of [390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 820 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.getByLabel("PC の登録情報").fill("不正な入力");
     await page.getByText("登録情報の形式を確認してください。").waitFor();
   }
+  assert.deepEqual(errors, []);
+  const token = await login();
+  const { groupId } = await (await call(token, "groups", { name: "週末の旅" })).json();
+  const pc = fixture(groupId);
+  pc.body.name = "書斎";
+  pc.body.registration.slots[0]!.fields = ["title", "branch", "next"];
+  assert.equal((await call(token, "devices", pc.body)).status, 200);
+  const start = new Date().toISOString();
+  const rows = ["地図のラベルを読みやすくする", "週末の行き先を保存", "音声メモを検索する", "旅程表の余白を調整", "長い見出しの表示".repeat(9)]
+    .map((title, i) => ({ ...example.rows[0], placeId: i ? randomUUID() : example.rows[0].placeId,
+      main: i === 2, attention: i === 0 ? "awaiting_review" : null, observedAt: start,
+      text: { title, branch: i === 2 ? "main" : "feature/map-" + (i + 1), ...(i === 0 && { next: "狭い画面で文字の重なりを確認" }) },
+      task: { ...example.rows[0].task, taskId: i ? randomUUID() : example.rows[0].task.taskId, reportedAt: start,
+        stage: i ? "implementing" : "awaiting_review" },
+      activity: [{ ...example.rows[0].activity[0], state: i === 1 ? "running" : "stopped", at: start }] }));
+  const packet = { ...example, ...pc.base, rows, signals: [{ ...example.signals[0], occurredAt: start }] };
+  for (const seq of [1, 2]) assert.equal((await call(pc.secret, "sync", { ...packet, seq })).status, 200);
+  await page.getByRole("button", { name: "作業", exact: true }).click();
+  await page.getByText("再取得").click();
+  const first = page.locator(".work-row").first();
+  await first.waitFor();
+  const out = join(import.meta.dirname, "../../.local/remote");
+  mkdirSync(out, { recursive: true });
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 840 : 960 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 390) await page.screenshot({ path: join(out, "remote-narrow.png") });
+    await first.click();
+    await page.locator(".detail").waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 1440) await page.screenshot({ path: join(out, "remote.png") });
+    await page.getByText("再取得").click();
+    await page.locator(".detail").getByText("地図のラベルを読みやすくする").waitFor();
+    await page.getByText("一覧へ戻る").click();
+  }
+  const notices = await (await call(token, "notices")).json();
+  assert.equal(notices.items.length, 1);
+  const id = notices.items[0].id;
+  await page.goto(origin + "/#/notifications/" + id);
+  await page.getByText("現在の作業を見る").click();
+  await page.locator(".detail").waitFor();
+  await page.getByText("一覧へ戻る").click();
+  assert.equal((await (await call(token, "summary")).json()).unread, 0);
+  await browser.setOffline(true);
+  await page.getByText(/閲覧端末がオフライン/).waitFor();
+  await browser.setOffline(false);
+  const profile = join(process.cwd(), "zoom");
+  mkdirSync(join(profile, "Default"), { recursive: true });
+  writeFileSync(join(profile, "Default/Preferences"), JSON.stringify({
+    partition: { default_zoom_level: { x: Math.log(2) / Math.log(1.2) } },
+  }));
+  const large = await chromium.launchPersistentContext(profile, {
+    channel: "chrome", headless: true, timeout: 12000, viewport: { width: 1440, height: 980 },
+    env: { ...process.env, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData/Local"), APPDATA: join(home, "AppData/Roaming") },
+  });
+  t.after(() => large.close());
+  const second = await large.newPage();
+  second.setDefaultTimeout(8000);
+  await second.goto(origin + "/#/notifications/" + id);
+  assert.equal(await second.evaluate(() => devicePixelRatio), 2);
+  const auth = second.waitForEvent("popup");
+  await second.getByText("Google でログイン").click();
+  await (await auth).getByText("demo-owner-only@example.invalid").first().click();
+  await second.getByText("現在の作業を見る").click();
+  await second.locator(".detail").waitFor();
+  assert.ok(await second.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await call(token, "revoke", { deviceId: pc.deviceId });
+  assert.equal((await (await call(token, "notices?id=" + id)).json()).items.length, 0);
   assert.deepEqual(errors, []);
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { snapshots } from "./snapshots.ts";
+import { history, markRead, unread } from "./notices.ts";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { deviceInfo, editGroup, grant, revoke, summary, type Slot } from "../../../src/cloud-contract/owner.ts";
 import { database, iso, Refusal, type Stored } from "./core.ts";
@@ -47,6 +48,8 @@ async function register(input: unknown, add: boolean) {
 export async function ownerRoute(method: string, path: string, input: unknown, query: unknown, now: number) {
   const db = database();
   if (method === "GET" && path === "/v1/snapshots") return snapshots(query, now);
+  if (method === "GET" && path === "/v1/notices") return history(db, query, now);
+  if (method === "POST" && path === "/v1/notices/read") return markRead(db, input, now);
   if (method === "GET" && path === "/v1/summary") {
     const [groups, devices, cleanup] = await Promise.all([
       db.collection("groups").get(), db.collection("devices").where("active", "==", true).get(), db.collection("cleanup").get(),
@@ -55,7 +58,7 @@ export async function ownerRoute(method: string, path: string, input: unknown, q
       devices: devices.docs.map(d => {
         const { deviceId, name, lastSeen, slots } = d.data();
         return deviceInfo.parse({ deviceId, name, lastSeen, slots });
-      }), unread: 0, deleting: cleanup.docs.map(d => d.id) });
+      }), unread: await unread(db, devices.docs.map(d => d.data() as Stored), now, !cleanup.empty), deleting: cleanup.docs.map(d => d.id) });
   }
   if (method === "POST") {
     if (path === "/v1/groups") {
