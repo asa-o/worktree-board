@@ -25,14 +25,14 @@ const action = z.union([
 ]);
 
 export function localShare(file: string, board: () => Board,
-  connect: (db: DatabaseSync, value: Credentials) => ReturnType<typeof sender>) {
+  connect: (db: DatabaseSync, value: Credentials) => ReturnType<typeof sender>, local?: string) {
   let db: DatabaseSync | undefined;
   let key: Credentials | undefined;
   let worker: ReturnType<typeof sender> | undefined;
   let error = "";
   function init(create: boolean) {
     if (db) return;
-    const { state, target, fileId } = paths(file);
+    const { state, target, fileId } = paths(file, local);
     const value = credentials(state, target, fileId, create);
     if (value) {
       db = openState(state, value.deviceId, value.created);

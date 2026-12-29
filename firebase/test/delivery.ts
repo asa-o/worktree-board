@@ -10,6 +10,7 @@ import { recorder } from "../functions/src/transport.ts";
 import { checkHosts } from "./demo.ts";
 import { login, call } from "./client.ts";
 import { setTimeout } from "node:timers/promises";
+import { example } from "./identity.ts";
 
 test("C11・C12 通知の処理権・再送・期限・失効・端末設定", async () => {
   checkHosts();
@@ -67,6 +68,24 @@ test("C11・C12 通知の処理権・再送・期限・失効・端末設定", a
   now += 125000;
   await attempt(retry);
   assert.ok(sent.includes(retry.id));
+  // 送信待ちの間に成功の報告が届いたら、失敗の履歴だけを残す。
+  const resolved = await create();
+  const deviceId = randomUUID(), slotId = randomUUID(), groupId = randomUUID();
+  const pc = db.collection("devices").doc(deviceId), snapshot = db.collection("snapshots").doc(slotId);
+  const row = example.rows[0];
+  await pc.set({ active: true, slots: { [slotId]: { groupId, health: "ok", version: 9, skew: false } } });
+  await snapshot.set({ deviceId, version: 9, rows: [{ ...row, task: { ...row.task, verification: "passed", revision: 4 } }] });
+  await resolved.update({ kind: "verification_failed", deviceId, slotId,
+    signal: { ...example.signals[0], occurredAt: iso(now), kind: "verification_failed", verification: "failed" } });
+  await attempt(resolved);
+  assert.equal((await resolved.get()).get("delivery")[id].status, "skipped");
+  assert.ok(!sent.includes(resolved.id));
+  await Promise.all([pc.delete(), snapshot.delete(), resolved.delete()]);
+  const paused = await create();
+  await deliver(db, paused.id, send, clock, () => false);
+  await attempt(paused);
+  assert.equal((await paused.get()).get("delivery")[id].status, "skipped");
+  assert.ok(!sent.includes(paused.id));
   const expired = await create();
   now += 600000;
   await attempt(expired);

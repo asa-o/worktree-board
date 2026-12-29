@@ -45,7 +45,7 @@ function Board() {
   if (!view) return <main><article>{error || "作業状況を確認中…"}{error && <button onClick={refresh}>再取得</button>}</article></main>;
   const data = view.summary;
   const rows = combine(view, now, !!error);
-  const disconnected = data.devices.filter(d => connection(d.lastSeen, now) === "offline").length;
+  const disconnected = data.devices.filter(d => Object.keys(d.slots).length && connection(d.lastSeen, now) === "offline").length;
   const stats = [
     { name: "要確認", n: rows.filter(r => r.review).length, Icon: CircleAlert },
     { name: "稼働中", n: rows.filter(r => r.running).length, Icon: Radio },

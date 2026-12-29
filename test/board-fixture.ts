@@ -53,9 +53,9 @@ function entry(i: number, path: string): Inspection {
   };
 }
 
-export function samples(t: TestContext, activity = false) {
-  const db = openBoard(":memory:");
-  t.after(() => db.close());
+export function samples(t: TestContext, activity = false, source?: ReturnType<typeof openBoard>) {
+  const db = source ?? openBoard(":memory:");
+  if (!source) t.after(() => db.close());
   const config = settings();
   const repositories = parseConfig({ repositories: names.map((name, index) => ({
     name, path: resolve("D:/架空", name), target: index === 3 ? "develop" : "main",

@@ -26,7 +26,8 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   const popup = page.waitForEvent("popup");
   await page.getByText("Google でログイン").click();
   const picker = await popup;
-  await picker.getByText("demo-owner-only@example.invalid").first().click();
+  await Promise.all([picker.waitForEvent("close", { timeout: 15000 }),
+    picker.getByText("demo-owner-only@example.invalid").first().click()]);
   await page.bringToFront();
   await page.getByRole("button", { name: "接続と設定" }).click();
   await page.getByText("この環境では Web Push を利用できません。").waitFor();
@@ -39,7 +40,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
     await page.getByLabel("PC の登録情報").fill("不正な入力");
     await page.getByText("登録情報の形式を確認してください。").waitFor();
   }
-  assert.deepEqual(errors, []);
+  assert.equal(errors.length, 0);
   const token = await login();
   const { groupId } = await (await call(token, "groups", { name: "週末の旅" })).json();
   const pc = fixture(groupId);
@@ -100,17 +101,29 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   second.setDefaultTimeout(8000);
   await second.goto(origin + "/#/notifications/" + id);
   assert.equal(await second.evaluate(() => devicePixelRatio), 2);
+  const results: number[] = [];
+  second.on("response", response => {
+    if (response.url().includes("/owner/v1/")) results.push(response.status());
+  });
+  second.on("pageerror", e => errors.push(e.name));
   const auth = second.waitForEvent("popup");
   await second.getByText("Google でログイン").click();
-  await (await auth).getByText("demo-owner-only@example.invalid").first().click();
-  await second.bringToFront();
-  await second.getByText("現在の作業を見る").click({ timeout: 15000 }).catch(async e => {
-    console.log("再認証後の表示", await second.evaluate(() => ({
+  const choice = await auth;
+  try {
+    // 認証の転送が完了する前にポップアップを背面に追いやらない。
+    await Promise.all([choice.waitForEvent("close", { timeout: 15000 }),
+      choice.getByText("demo-owner-only@example.invalid").first().click()]);
+    await second.bringToFront();
+    await second.getByText("ログアウト").waitFor();
+    await second.getByText("通知履歴").waitFor();
+    await second.getByText("現在の作業を見る").click();
+  } catch (error) {
+    console.log("再認証後の表示", results, errors, await second.evaluate(() => ({
       hidden: document.hidden, target: location.hash.startsWith("#/notifications/"),
       headers: Array.from(document.querySelectorAll("h2, [role=alert]"), e => e.textContent),
     })));
-    throw e;
-  });
+    throw error;
+  }
   await second.locator(".detail").waitFor();
   assert.ok(await second.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const browserId = randomUUID();

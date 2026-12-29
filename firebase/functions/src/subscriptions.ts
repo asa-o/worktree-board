@@ -6,7 +6,7 @@ import { env, hash, iso, Refusal } from "./core.ts";
 
 export type Subscription = Registered & { active: boolean; fid: string; recent?: Record<string, number[]> };
 export type Attempt = {
-  generation: number; count: number; next: string | null; lease?: string;
+  generation: number; count: number; next: string | null; lease?: string; finishedAt?: string;
   status: "pending" | "leased" | "accepted" | "retry" | "expired" | "invalid" | "skipped" | "failed";
 };
 export type Delivery = Record<string, Attempt>;

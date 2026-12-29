@@ -15,7 +15,7 @@ function setup(t: TestContext) {
   source.exec("INSERT INTO scans VALUES (42,'first','now','test',0)");
   let db = openState(lab.data, device, true);
   const project = board.projects[0]!.id;
-  db.prepare("INSERT INTO binding(slot,project,allow,status) VALUES(?,?,'[]','active')").run(slot, project);
+  db.prepare("INSERT INTO binding(slot,project,allow,status,paired) VALUES(?,?,'[]','active',1)").run(slot, project);
   let now = Date.now();
   t.after(() => { db.close(); source.close(); lab.close(); });
   return {
@@ -27,6 +27,15 @@ function setup(t: TestContext) {
     },
   };
 }
+test("C1・C3 初回は共有枠の許可を死活だけで確認し、受領後に一覧を送る", t => {
+  const f = setup(t);
+  f.current().exec("UPDATE binding SET paired=0");
+  const verify = f.send()!;
+  assert.equal(JSON.parse(verify.body).kind, "pulse");
+  assert.doesNotMatch(verify.body, /rows|git|activity|task/);
+  f.ack(verify);
+  assert.equal(JSON.parse(f.send()!.body).kind, "replace");
+});
 test("C5・C6 応答紛失、再起動、時刻だけの更新、5分再送と DB 巻き戻り", t => {
   const f = setup(t);
   const first = f.send()!;
@@ -82,7 +91,20 @@ test("C7 通信途絶中に監視停止すると未送信本文を消し解除�
 test("C6 不正な枠を保留して別枠を続ける", t => {
   const f = setup(t);
   const next = randomUUID();
-  f.current().prepare("INSERT INTO binding(slot,project,allow,status) VALUES(?,?,'[]','active')").run(next, f.board.projects[1]!.id);
+  f.current().prepare("INSERT INTO binding(slot,project,allow,status,paired) VALUES(?,?,'[]','active',1)").run(next, f.board.projects[1]!.id);
   reject(f.current(), f.send()!, 400);
   assert.equal(f.send()!.slot, next);
+});
+
+test("C6 対応表喪失時は再送を中止。拒否された解除を繰り返さない", t => {
+  const f = setup(t);
+  assert.ok(f.send());
+  f.current().exec("DELETE FROM aliases");
+  assert.equal(f.send(), undefined);
+  assert.equal(bindings(f.current())[0]!.status, "blocked");
+  f.board.projects[0]!.monitoring = false;
+  const item = f.send()!;
+  assert.equal(JSON.parse(item.body).kind, "retire");
+  reject(f.current(), item, 403);
+  assert.equal(f.send(), undefined);
 });

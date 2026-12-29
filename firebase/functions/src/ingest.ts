@@ -73,6 +73,7 @@ export async function ingestPacket(db: Firestore, p: Packet, secret: string, byt
         if (!incomplete) slot.receivedAt = receivedAt;
       }
     }
+    if (!Object.keys(pc.slots).length) pc.offlineAt = null;
     tx.set(ref, pc);
     return { acceptedSeq: p.seq, receivedAt, duplicate: false };
   });

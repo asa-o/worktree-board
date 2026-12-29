@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { DocumentData, Firestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { allowed } from "../../../src/cloud-contract/push.ts";
-import { digest } from "../../../src/cloud-contract/sync.ts";
+import { checkSignal, digest, type Signal } from "../../../src/cloud-contract/sync.ts";
+import type { Snapshot } from "../../../src/cloud-contract/owner.ts";
 import { iso, simulated, type Stored } from "./core.ts";
 import { enabled, lifetime, type Delivery, type Subscription } from "./subscriptions.ts";
 import { recorder, type Send } from "./transport.ts";
@@ -53,10 +54,18 @@ export async function deliver(db: Firestore, id: string, send: Send, clock = Dat
       const ttl = Math.floor((deadline(data) - now) / 1000);
       const key = data.slotId ?? data.deviceId ?? "test";
       const recent = (dest?.recent?.[key] ?? []).filter(t => t > now - 60000);
-      const type = data.signal?.kind ?? data.kind;
+      const signal = data.signal as Signal | null;
+      const type = signal?.kind ?? data.kind;
+      let resolved = type === "offline" && (!pc || !!pc.offlineAt || !Object.keys(pc.slots).length ||
+        !!pc.lastSeen && pc.lastSeen >= data.occurredAt);
+      if (slot && signal && (signal.taskId || ["permission", "missing", "decision", "stalled"].includes(type))) {
+        const current = (await tx.get(db.collection("snapshots").doc(data.slotId))).data() as Snapshot | undefined;
+        resolved = !current || current.version !== slot.version || current.deviceId !== data.deviceId ||
+          slot.health !== "ok" || slot.skew || !!checkSignal(signal, current.rows).historyOnly;
+      }
       if (ttl <= 0 || !active() || data.readAt || data.historyOnly || !dest?.active ||
         dest.generation !== attempt.generation || Date.parse(dest.updatedAt) <= now - lifetime ||
-        (data.deviceId && !pc?.active) || (data.slotId && !slot) || (type === "offline" && pc?.offlineAt) ||
+        (data.deviceId && !pc?.active) || (data.slotId && !slot) || resolved ||
         !allowed(dest.settings, type, data.deviceId, slot?.groupId, now) || recent.length >= 3) {
         attempt.status = ttl <= 0 ? "expired" : "skipped";
         attempt.next = null;
@@ -90,6 +99,7 @@ export async function deliver(db: Firestore, id: string, send: Send, clock = Dat
       delete attempt.lease;
       attempt.count++;
       attempt.status = outcome;
+      attempt.finishedAt = iso(now);
       attempt.next = null;
       if (same && outcome === "invalid") tx.set(sub, { active: false, disabledAt: iso(now) });
       if (same && outcome === "retry") {

@@ -16,8 +16,12 @@ export function openState(state: string, device: string, create: boolean) {
       db.exec(`CREATE TABLE sender(device TEXT PRIMARY KEY, seq INTEGER DEFAULT 0, seen INTEGER DEFAULT 0, pulse INTEGER DEFAULT 0,
           scan INTEGER DEFAULT 0, scan_id TEXT, warning TEXT DEFAULT '', dropped INTEGER DEFAULT 0, gap INTEGER DEFAULT 0);
         CREATE TABLE binding(slot TEXT PRIMARY KEY, project TEXT, allow TEXT, status TEXT, warning TEXT DEFAULT '',
-          last INTEGER DEFAULT 0, fingerprint TEXT DEFAULT '', omitted INTEGER DEFAULT 0);
+          last INTEGER DEFAULT 0, fingerprint TEXT DEFAULT '', omitted INTEGER DEFAULT 0, mapped INTEGER DEFAULT 0,
+          paired INTEGER DEFAULT 0);
         CREATE TABLE aliases(slot TEXT, raw TEXT, external TEXT UNIQUE, PRIMARY KEY(slot,raw));
+        CREATE TRIGGER count_alias AFTER INSERT ON aliases BEGIN
+          UPDATE binding SET mapped=mapped+1 WHERE slot=NEW.slot;
+        END;
         CREATE TABLE cursor(slot TEXT, kind TEXT, seq INTEGER, anchor TEXT, PRIMARY KEY(slot,kind));
         CREATE TABLE packet(seq INTEGER PRIMARY KEY, slot TEXT, body TEXT, fingerprint TEXT);
         CREATE TABLE delayed(slot TEXT, cause TEXT, event TEXT, due INTEGER, done INTEGER, PRIMARY KEY(slot,cause));
@@ -57,5 +61,5 @@ export function bindings(db: DatabaseSync): Binding[] {
 export function stop(db: DatabaseSync, slot: string) {
   for (const table of ["packet", "aliases", "cursor", "signal", "delayed", "stalled"]) db.prepare("DELETE FROM " + table + " WHERE slot=?").run(slot);
   db.prepare("DELETE FROM packet WHERE slot=''").run();
-  db.prepare("UPDATE binding SET status='retiring', project='', allow='[]', warning='',fingerprint='' WHERE slot=?").run(slot);
+  db.prepare("UPDATE binding SET status='retiring', project='', allow='[]', warning='',fingerprint='',mapped=0 WHERE slot=?").run(slot);
 }

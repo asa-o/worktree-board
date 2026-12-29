@@ -8,7 +8,7 @@
       ".env*",
       ".secret*",
       "*.log",
-      "src",
+      "**/*.ts",
       "tsconfig.json",
       ".local",
       "**/*.map"

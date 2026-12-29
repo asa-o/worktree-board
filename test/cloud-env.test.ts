@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { demo, deploySettings, production } from "../src/cloud-contract/environment.ts";
+import { deploySettings } from "../firebase/config.ts";
+import { demo, production } from "../src/cloud-contract/environment.ts";
 
 test("実配備は demo・不一致・仮値・未知キーを拒否。ブラウザへサーバー設定を渡さない", () => {
   assert.ok(!production.safeParse({ projectId: demo, region: "asia-northeast1" }).success);

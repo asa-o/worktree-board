@@ -1,5 +1,5 @@
 import { build } from "vite";
-import { writeFileSync, readFileSync } from "node:fs";
+import { writeFileSync, readFileSync, copyFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { target, web } from "../src/cloud-contract/environment.ts";
 
@@ -8,7 +8,7 @@ export async function buildWeb(outDir: string, config: ReturnType<typeof web.par
   const client = web.parse(properties);
   target.parse({ region, projectId: client.projectId });
   await build({
-    configFile: false, envDir: false, root: resolve("src/remote"),
+    logLevel: "error", configFile: false, envDir: false, publicDir: false, root: resolve("src/remote"),
     define: { __BOARD_WEB__: JSON.stringify(client) },
     build: { outDir, emptyOutDir: true, sourcemap: false, rolldownOptions: {
       input: { main: resolve("src/remote/index.html"), sw: resolve("src/remote/sw.ts") },
@@ -20,6 +20,9 @@ export async function buildWeb(outDir: string, config: ReturnType<typeof web.par
     } },
   });
   writeFileSync(join(outDir, "board-config.json"), JSON.stringify({ ...client, region }));
+  for (const asset of ["manifest.webmanifest", "board.svg"]) {
+    copyFileSync(join("src/remote/public", asset), join(outDir, asset));
+  }
 }
 
 if (import.meta.main) {

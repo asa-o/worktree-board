@@ -36,7 +36,7 @@ export function paths(file: string, local = process.env.LOCALAPPDATA) {
   if (file === ":memory:" || !local) throw new Error("共有には永続 DB が必要です");
   const root = join(local, "WorktreeBoard/firebase");
   const state = join(root, "state", hash(realpathSync.native(file).toLowerCase()));
-  const config = production.safeParse(JSON.parse(readFileSync(join(root, "production/firebase-target.json"), "utf8")));
+  const config = production.safeParse(JSON.parse(readFileSync(join(root, "production/firebase-target.json"), "utf8").replace(/^\uFEFF/, "")));
   if (!config.success) throw new Error("接続先が不正です");
   return { state, target: config.data, fileId: identity(file) };
 }

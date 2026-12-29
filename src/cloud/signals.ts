@@ -133,15 +133,3 @@ export function collect(db: DatabaseSync, source: DatabaseSync, board: Board, b:
     .run(slot, now, slot).changes;
   if (removed) db.prepare("UPDATE sender SET dropped=dropped+?").run(removed);
 }
-
-export function checkSignal(s: Signal, list: ReturnType<typeof import("./extract.ts").extract>["rows"]): Signal {
-  const r = list.find(v => v.placeId === s.placeId);
-  let current = !!r;
-  if (s.kind === "permission") current = !!r?.activity.some(a => a.source === s.source && !a.child && a.state === "permission");
-  if (s.kind === "missing") current = !!r?.missingReport;
-  if (s.kind === "stalled") current = !!r?.stalled;
-  if (s.kind === "decision") current = !!(r?.issues.pending || r?.issues.conflicts);
-  if (s.taskId) current = r?.task?.taskId === s.taskId && (s.kind === "verification_failed" ?
-    r.task.verification === "failed" : r.task.stage === s.stage);
-  return current ? s : { ...s, historyOnly: true };
-}

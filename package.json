@@ -25,8 +25,10 @@
     "scan": "node --disable-warning=ExperimentalWarning src/git/cli.ts",
     "report": "node src/probe/report.ts",
     "build:functions": "tsc -p firebase && tsc -p firebase/functions",
-    "test:firebase": "npm run build:functions && npm run build:remote && node --test firebase/test/options.ts && node firebase/emulate.ts",
-    "build:remote": "node firebase/web.ts"
+    "test:firebase": "npm run build:functions && npm run build:remote && node --test firebase/test/options.ts firebase/test/stage.ts && node firebase/emulate.ts",
+    "build:remote": "node firebase/web.ts",
+    "stage:firebase": "npm run build:functions && node firebase/stage.ts",
+    "probe:firebase": "npm run build:functions && npm run build:remote && node firebase/emulate.ts --load"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

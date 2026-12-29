@@ -45,12 +45,16 @@ test("C4〜C7 同じグループの2台、通番逆転・重複・部分更新�
   await offline(db, last + 600000);
   await offline(db, last + 600001);
   assert.equal((await outages.get()).size, 1);
+  await send({ seq: 47 });
+  await offline(db, Date.now() + 601000);
+  assert.equal((await outages.get()).size, 2);
   const notices = db.collection("notices").where("slotId", "==", a.slotId);
   assert.equal((await notices.get()).size, 1);
-  const retire = { ...a.base, kind: "retire", seq: 47 };
+  const retire = { ...a.base, kind: "retire", seq: 48 };
   assert.equal((await call(a.secret, "sync", retire)).status, 200);
   assert.ok((await (await call(a.secret, "sync", retire)).json()).duplicate);
-  assert.equal((await send({ seq: 48 })).status, 403);
+  assert.equal((await send({ seq: 49 })).status, 403);
+  assert.equal((await call(a.secret, "sync", { ...retire, seq: 50 })).status, 200);
   assert.equal((await snapshots()).length, 1);
   await offline(db, Date.now() + 601000);
   assert.equal((await outages.get()).size, 2);

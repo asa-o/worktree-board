@@ -14,6 +14,7 @@ export function retire(db: Firestore, tx: Transaction, pc: Stored, slotId: strin
     tx.set(db.collection("grants").doc(id), { deviceId: pc.deviceId, active: false });
     tx.delete(db.collection("snapshots").doc(id));
   }
+  if (!Object.keys(pc.slots).length) pc.offlineAt = null;
   tx.set(db.collection("cleanup").doc(key), { deviceId: pc.deviceId, slotId: slotId ?? null, due: now });
   tx.set(db.collection("devices").doc(pc.deviceId), slotId ? pc : { active: false });
 }

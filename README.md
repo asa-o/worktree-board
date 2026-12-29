@@ -6,7 +6,7 @@ Windows 上で複数の Git リポジトリを横断し、Worktree を基準と�
 
 [進捗報告と引き継ぎ](docs/phase-4.md) ｜ [フックの設定](docs/phase-3.md) ｜ [画面の使い方](docs/phase-2.md) ｜ [仕様](docs/specification.md) ｜ [自動更新の設計](docs/automation.md) ｜ [データとGitの設計](docs/architecture.md) ｜ [実装計画](docs/implementation-plan.md)
 
-**任意の Firebase 連携**　既定では無効です。本人用の画面と送信元の設定は[配置と公開範囲](docs/firebase-environment.md)、[実装と試験の記録](docs/firebase-results.md)を参照してください。ローカル版の起動には Firebase の設定もログインも不要です。
+**任意の Firebase 連携**　既定では無効です。複数 PC の一覧と通知を使う場合は[導入・停止・復旧の手順](docs/firebase-operations.md)、[設定の配置と公開範囲](docs/firebase-environment.md)、[試験結果と未確認事項](docs/firebase-results.md)を参照してください。ローカル版の起動には Firebase の設定もログインも不要です。
 
 ![架空の4プロジェクトでメイン4件と追加100件を表示。「旅の手帳」のメインに家のマークが付き、右側には選択中の「本棚の並び順を記憶」の詳細を表示](docs/board.png)
 

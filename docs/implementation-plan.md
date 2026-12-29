@@ -15,9 +15,9 @@
 
 段階2は Git だけの試用版。両製品からの自動進捗更新を含む最初の利用可能版は段階4とする。各段階では動作確認結果と未確認の環境を記録し、変更を段階ごとにまとめる。
 
-## 後続の拡張　Firebase 集約とスマホ通知（設計中）
+## 任意の拡張　Firebase 集約とスマホ通知
 
-各 PC のローカル運用を維持し、許可したプロジェクトの最新状態を本人用 PWA に集約する。通知履歴と FCM でのスマホ通知を初回リリースに含める。実装は[セッション用作業指示書](firebase-handoff.md)から始める。[全体設計](firebase.md)、[同期と認証](firebase-sync.md)、[通知の判断表](firebase-notifications.md)、[実装 F0〜F5 と受け入れ試験 C1〜C15](firebase-plan.md)を参照。ローカル版の導入に Firebase は不要。
+各 PC のローカル運用を維持し、許可したプロジェクトの最新状態を本人用 PWA に集約する。[F0〜F5 の実装と検証記録](firebase-results.md)、[導入と復旧](firebase-operations.md)、[作業指示書](firebase-handoff.md)、[全体設計](firebase.md)、[同期と認証](firebase-sync.md)、[通知の判断表](firebase-notifications.md)、[受け入れ試験 C1〜C15](firebase-plan.md)を参照。ローカル版の導入に Firebase は不要。
 
 <a id="phase-0"></a>
 ## 段階0　連携方式を確かめる

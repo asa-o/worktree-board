@@ -2,7 +2,7 @@
 
 [実装の作業指示](firebase-handoff.md) ｜ [同期と認証](firebase-sync.md) ｜ [導入と検証](firebase-plan.md)
 
-実装時に使う配置仕様。現行のローカル版はこれらのファイルを読み込まない。実環境の設定がなくても、ローカル版の起動、ビルド、エミュレーター試験を行えるようにする。
+通常のローカル版、ビルド、エミュレーター試験は実設定を読み込まない。`npm run board -- --share` は接続先と送信状態、`npm run stage:firebase -- --project <確認済みID>` は配備用の3ファイルを使う。[運用手順](firebase-operations.md)も参照。
 
 ## 実値を置く場所
 

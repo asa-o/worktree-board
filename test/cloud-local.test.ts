@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
-import { dpapi } from "../src/cloud/credentials.ts";
+import { dpapi, paths } from "../src/cloud/credentials.ts";
+import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createLab } from "../src/probe/lab.ts";
+import { openBoard } from "../src/git/database.ts";
 import { localShare } from "../src/cloud/local.ts";
 import { extract } from "../src/cloud/extract.ts";
 import { samples } from "./board-fixture.ts";
@@ -31,4 +35,50 @@ test("C3 Windows の現在のユーザーだけで復号する DPAPI 往復", { 
   const saved = dpapi(input, true);
   assert.ok(!saved.includes(input));
   assert.ok(dpapi(saved, false).equals(input));
+});
+
+test("C1・C3・C15 配置と再起動、接続先変更での送信停止、ローカル記録の維持", { skip: process.platform !== "win32" }, t => {
+  const lab = createLab();
+  const file = join(lab.data, "board.sqlite");
+  const source = openBoard(file);
+  t.after(() => { source.close(); lab.close(); });
+  const service = samples(t, false, source);
+  const project = service.confirmed().projects[0]!.id;
+  const config = join(lab.data, "WorktreeBoard/firebase/production");
+  mkdirSync(config, { recursive: true });
+  const write = (projectId: string) => writeFileSync(join(config, "firebase-target.json"),
+    JSON.stringify({ projectId, region: "asia-northeast1" }));
+  write("fictional-board");
+  const { state } = paths(file, lab.data);
+  let connected = 0;
+  let matches = false;
+  const start = () => localShare(file, service.confirmed, (db, key) => {
+    connected++;
+    for (const name of ["sender.dpapi", "sync.sqlite"]) assert.ok(!readFileSync(join(state, name)).includes(key.secret));
+    assert.equal(db.prepare("SELECT device FROM sender").get()!.device, key.deviceId);
+    matches = true;
+    return { close() {}, changed() {} };
+  }, lab.data);
+  const first = start();
+  assert.equal(first.api({ kind: "preview", project, allow: [] }).preview?.rows.length, 26);
+  assert.equal(connected, 0);
+  assert.ok(!existsSync(state));
+  const pending = first.api({ kind: "prepare", project, allow: [] }).pending!;
+  assert.ok(matches && pending);
+  assert.doesNotMatch(JSON.stringify(pending), /secret|repo_|wt_|session_|\.git/);
+  first.close();
+  const second = start();
+  assert.ok(second.api().pending?.deviceId === pending.deviceId);
+  const slot = pending.slots[0]!.slotId;
+  assert.equal(second.api({ kind: "start", slot }).bindings[0]!.status, "active");
+  assert.equal(second.api({ kind: "stop", slot }).bindings[0]!.status, "retiring");
+  second.close();
+  write("another-fiction");
+  const switched = start();
+  assert.equal(switched.api().enabled, false);
+  assert.equal(connected, 2);
+  switched.close();
+  assert.equal(service.confirmed().rows.length, 104);
+  assert.equal(source.prepare("PRAGMA user_version").get()!.user_version, 4);
+  assert.equal(source.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
 });

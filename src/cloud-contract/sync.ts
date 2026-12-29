@@ -88,3 +88,16 @@ export function decode(bytes: Uint8Array) {
     return parsed.success ? parsed.data : null;
   } catch { return null; }
 }
+
+// 送信 PC と配信直前の両方で最新の一覧に照らす。
+export function checkSignal(s: Signal, list: Row[]): Signal {
+  const r = list.find(v => v.placeId === s.placeId);
+  let current = !!r;
+  if (s.kind === "permission") current = !!r?.activity.some(a => a.source === s.source && !a.child && a.state === "permission");
+  if (s.kind === "missing") current = !!r?.missingReport;
+  if (s.kind === "stalled") current = !!r?.stalled;
+  if (s.kind === "decision") current = !!(r?.issues.pending || r?.issues.conflicts);
+  if (s.taskId) current = r?.task?.taskId === s.taskId && (s.kind === "verification_failed" ?
+    r.task.verification === "failed" : r.task.stage === s.stage);
+  return current ? s : { ...s, historyOnly: true };
+}

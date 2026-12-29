@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Board } from "../board/model.ts";
-import { decode, limit, packet, receipt, type Health, type Packet, type Signal } from "../cloud-contract/sync.ts";
+import { checkSignal, decode, limit, packet, receipt, type Health, type Packet, type Signal } from "../cloud-contract/sync.ts";
 import { hash } from "./credentials.ts";
 import { extract } from "./extract.ts";
-import { checkSignal, collect } from "./signals.ts";
+import { collect } from "./signals.ts";
 import { aliases, bindings, stop, transaction, type Binding } from "./state.ts";
 
 export type Pending = { seq: number; body: string; fingerprint: string; slot: string };
@@ -17,14 +17,21 @@ function latest(db: DatabaseSync) {
 
 export function reconcile(db: DatabaseSync, source: DatabaseSync, board: Board) {
   for (const b of bindings(db)) {
-    if (b.status !== "retiring" && !board.projects.some(p => p.monitoring && p.id === b.project)) stop(db, b.slot);
+    if (b.project && !board.projects.some(p => p.monitoring && p.id === b.project)) stop(db, b.slot);
+  }
+  const lost = db.prepare(`SELECT slot FROM binding WHERE status='active'
+    AND mapped != (SELECT count(*) FROM aliases a WHERE a.slot=binding.slot)`).all();
+  for (const b of lost) {
+    db.prepare("DELETE FROM packet WHERE slot=? OR slot=''").run(b.slot!);
+    db.prepare("UPDATE binding SET status='blocked',warning='対応表を確認・再登録' WHERE slot=?").run(b.slot!);
   }
   const { scan, scan_id } = db.prepare("SELECT scan,scan_id FROM sender").get()!;
   const last = latest(source);
   if (scan && (!last || Number(last.seq) < Number(scan) ||
       source.prepare("SELECT scan_id FROM scans WHERE seq=?").get(scan)?.scan_id !== scan_id)) {
     // 削除で古い走査が消えた場合も、元の DB を確認できない間は解除だけを許可する。
-    db.exec("DELETE FROM packet; UPDATE binding SET status='blocked', warning='元の DB を確認・再登録' WHERE status!='retiring'");
+    db.exec("DELETE FROM packet WHERE slot NOT IN (SELECT slot FROM binding WHERE status='retiring');" +
+      "UPDATE binding SET status='blocked', warning='元の DB を確認・再登録' WHERE status!='retiring'");
   }
 }
 
@@ -38,7 +45,6 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
     reconcile(db, source, board);
     const sender = db.prepare("SELECT * FROM sender").get()!;
     const all = bindings(db);
-    for (const b of all) if (b.status === "active") collect(db, source, board, b, now);
     const retiring = all.find(b => b.status === "retiring");
     const old = db.prepare("SELECT * FROM packet").get() as Pending | undefined;
     const previous = old && decode(Buffer.from(old.body));
@@ -48,21 +54,28 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
     if (old) db.exec("DELETE FROM packet");
     const seq = Number(sender.seq) + 1;
     const common = { deviceId: String(sender.device), seq, v: 1 as const, capturedAt: new Date(now).toISOString() };
-    function persist(value: Packet, fingerprint = "") {
+    function persist(value: Packet, fingerprint = "", check = "") {
       const body = JSON.stringify(packet.parse(value));
       if (Buffer.byteLength(body) > limit) throw new Error("容量超過");
-      const slot = value.kind === "pulse" ? "" : value.slotId;
+      const slot = value.kind === "pulse" ? check : value.slotId;
       db.prepare("INSERT INTO packet VALUES(?,?,?,?)").run(seq, slot, body, fingerprint);
       db.prepare("UPDATE sender SET seq=?").run(seq);
       return { seq, slot, body, fingerprint };
     }
     if (retiring) return persist({ ...common, kind: "retire", slotId: retiring.slot });
+    // 所有者の許可をサーバーで照合できるまでは、一覧も履歴も送信しない。
+    const verify = db.prepare("SELECT slot FROM binding WHERE status='active' AND paired=0 LIMIT 1").get();
+    if (verify) {
+      const id = String(verify.slot);
+      return persist({ ...common, kind: "pulse", health: { [id]: "pending" } }, "", id);
+    }
     const active = all.filter(b => b.status === "active");
     if (!active.length) return;
     const health: Record<string, Health> = {};
     const jobs: { p: Packet; key: string; priority: number }[] = [];
     for (const b of active.sort((a, b) => a.last - b.last)) {
       const slotId = b.slot;
+      collect(db, source, board, b, now);
       const value = extract(board, b.project, b.allow, aliases(db, slotId));
       const signals = db.prepare("SELECT payload FROM signal WHERE slot=? AND expires>? ORDER BY rowid LIMIT 20")
         .all(slotId, now).map(r => checkSignal(JSON.parse(String(r.payload)) as Signal, value.rows));
@@ -101,7 +114,10 @@ export function acknowledge(db: DatabaseSync, source: DatabaseSync, item: Pendin
     const last = latest(source);
     db.prepare("UPDATE sender SET seen=?,scan=?,scan_id=?,warning=''").run(now, last?.seq ?? 0, last?.scan_id ?? null);
     if (p.kind === "retire") db.prepare("DELETE FROM binding WHERE slot=?").run(p.slotId);
-    if (p.kind === "pulse") db.prepare("UPDATE sender SET pulse=?").run(now);
+    if (p.kind === "pulse") {
+      db.prepare("UPDATE sender SET pulse=?").run(now);
+      if (item.slot) db.prepare("UPDATE binding SET paired=1 WHERE slot=?").run(item.slot);
+    }
     if (p.kind === "replace") {
       if (p.quality === "complete") db.prepare("UPDATE binding SET last=?, fingerprint=? WHERE slot=?").run(now, item.fingerprint, p.slotId);
       for (const s of p.signals) db.prepare("DELETE FROM signal WHERE slot=? AND json_extract(payload,'$.id')=?").run(p.slotId, s.id);
@@ -116,6 +132,10 @@ export function reject(db: DatabaseSync, item: Pending, code: number) {
       db.exec("UPDATE binding SET status='blocked',warning='登録の失効・復元・二重起動を確認'");
     } else if (item.slot) {
       db.prepare("UPDATE binding SET status='blocked',warning='共有範囲と入力を確認' WHERE slot=?").run(item.slot);
-    } else db.exec("UPDATE sender SET warning='共有許可の照合が必要です'");
+    } else {
+      // 複数枠を含む死活が拒否された場合は、個別の同期で失効範囲を特定する。
+      db.prepare("UPDATE sender SET pulse=?,seen=?,warning='共有許可の照合が必要です'").run(Date.now(), Date.now());
+      db.exec("UPDATE binding SET fingerprint='' WHERE status='active'");
+    }
   });
 }
