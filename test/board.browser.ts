@@ -1227,12 +1227,13 @@ test("U2 Claude の設計中の質問を要確認に出し、次の依頼で回�
   assert.match(await row.innerText(), /設計中/);
 });
 
-test("U2 メインの稼働の差分だけを取得し、承認・停止・切断中の再開後も絞り込みと選択を保つ", async t => {
+test("U2 メインの稼働の差分だけを取得し、短い承認照会・承認待ち・停止・再開を区別する", async t => {
   const { data, main, db, configs, run } = gitLab(t);
   const config = settings();
   config.save(configs({}));
   const root = join(data, "連携");
-  const service = boardService(db, config, run, { root });
+  let time = Date.now();
+  const service = boardService(db, config, run, { root, now: () => time });
   await service.rescan({});
   const page = await browser(t, service);
   const search = page.getByRole("searchbox");
@@ -1242,12 +1243,17 @@ test("U2 メインの稼働の差分だけを取得し、承認・停止・切�
   const id = await page.locator(".main-tree").getAttribute("id");
   const requests: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
+  const advance = async (ms: number) => {
+    time += ms;
+    service.tick();
+    await service.idle();
+  };
   const send = async (name: string, turn = "t1") => {
     const event = await receive(root, "codex", {
       hook_event_name: name, cwd: main, turn_id: turn, session_id: "demo", prompt: "token=secret-example",
-    });
+    }, new Date(++time).toISOString());
     assert.ok(event);
-    service.tick();
+    await advance(0);
   };
   await send("UserPromptSubmit");
   await rows.getByText("処理中").waitFor();
@@ -1255,7 +1261,21 @@ test("U2 メインの稼働の差分だけを取得し、承認・停止・切�
   await page.locator(".metrics").getByText("稼働中").click();
   await search.focus();
   await send("PermissionRequest");
+  await detail.getByText(/承認の照会/).waitFor();
+  assert.equal(await detail.locator(".session .working").count(), 1);
+  assert.equal(await rows.locator(".permission").count(), 0);
+  await advance(1500);
+  await send("PostToolUse");
+  await detail.getByText(/ツール実行/).waitFor();
+  await send("PermissionRequest");
+  await detail.getByText(/承認の照会/).nth(1).waitFor();
+  await advance(9000);
+  assert.equal(await rows.locator(".working").count(), 1);
+  assert.equal(await detail.locator(".session .waiting").count(), 0);
+  await advance(1000);
   await detail.getByText(/承認の判断/).waitFor();
+  await rows.locator(".permission .waiting").waitFor();
+  assert.equal(await rows.locator(".working").count(), 0);
   assert.equal(await rows.count(), 1);
   assert.ok(requests.includes("/api/worktrees/" + id));
   assert.equal(requests.includes("/api/overview"), false);

@@ -28,7 +28,7 @@ export const notifications: Record<ActivityEvent["kind"], string> = {
   "turn.stopped": "応答終了", "turn.question": "質問を残して終了", "turn.interrupted": "中断", "turn.failed": "応答エラー", "tool.used": "ツール実行",
   "question.asked": "質問を表示して処理を継続", "question.waiting": "質問で処理を一時停止", "question.resolved": "回答待ちを解除",
   "turn.action": "操作を依頼して終了（推定）",
-  "tool.failed": "ツールエラー", "permission.requested": "承認要求", "child.started": "子の開始", "child.stopped": "子の終了",
+  "tool.failed": "ツールエラー", "permission.requested": "承認の照会", "child.started": "子の開始", "child.stopped": "子の終了",
 };
 export interface Filters {
   history: boolean;

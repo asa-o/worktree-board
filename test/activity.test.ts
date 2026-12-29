@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { additions, handler } from "../src/activity/setup.ts";
 import { asksForAction } from "../src/activity/action.ts";
+import { permissionDelay } from "../src/activity/permission.ts";
 import { receive } from "../src/activity/receive.ts";
 import { activityEvent, type Source } from "../src/contracts.ts";
 import { boardService } from "../src/board/service.ts";
@@ -57,6 +58,8 @@ for (const source of products) {
     assert.ok(start.turnRef);
     assert.equal(state(), "running");
     await notify("PermissionRequest", turn);
+    assert.equal(state(), "running");
+    advance(permissionDelay);
     assert.equal(state(), "permission");
     const active = select(service.list(false), { ...initial, source, category: "稼働中" });
     assert.deepEqual(active.counts.slice(0, 4), [1, 1, 1, 0]);
@@ -197,6 +200,51 @@ for (const source of products) {
   });
 }
 
+for (const source of products) {
+  test("A1 " + source + " 短い承認照会を表示せず、処理を挟んだ次の承認待ちは改めて10秒数える", async t => {
+    const { send, service, advance, detail } = await prepare(t);
+    const turn = source === "codex" ? { turn_id: "approval" } : {};
+    const row = () => detail().row;
+    const check = (waiting: boolean) => {
+      assert.equal(row().sessions[0]!.state, waiting ? "permission" : "running");
+      assert.equal(concern(row())[0], waiting ? 2 : 5);
+      assert.deepEqual(select(service.list(false), { ...initial, source }).counts.slice(0, 3), [1, +waiting, 1]);
+      assert.equal(select(service.list(false), { ...initial, query: "承認要求" }).rows.length, +waiting);
+    };
+    await send(source, "UserPromptSubmit", turn);
+    await send(source, "PermissionRequest", { ...turn, permission_mode: "default" });
+    advance(1500);
+    check(false);
+    await send(source, "PostToolUse", turn);
+    advance();
+    check(false);
+    assert.equal(detail().activity[1]?.kind, "permission.requested");
+    const start = await send(source, "PermissionRequest", turn);
+    advance(permissionDelay - 1000);
+    check(false);
+    await send(source, "PermissionRequest", turn);
+    await send(source, "SessionStart");
+    advance();
+    check(false);
+    const latest = row().sessions[0]!.at;
+    advance(1000);
+    check(true);
+    assert.equal(row().sessions[0]!.at, latest);
+    assert.ok(Date.parse(latest) - Date.parse(start!.observedAt) < permissionDelay);
+    await send(source, "PermissionRequest", turn);
+    advance();
+    check(true);
+    await send(source, "PostToolUse", turn);
+    advance();
+    check(false);
+    await send(source, "PermissionRequest", turn);
+    await send(source, "Stop", turn);
+    advance(permissionDelay);
+    assert.equal(row().sessions[0]!.state, "stopped");
+    await service.close();
+  });
+}
+
 test("A1 Codex の操作依頼を案内、引用、任意の提案、完了報告から区別する", () => {
   for (const message of [
     "確認画面を開きました。ログイン作業を行ってください。",
@@ -290,6 +338,9 @@ test("A1 Codex の非同期質問は作業と併記し、同じターンの入�
   assert.deepEqual(search().counts.slice(0, 3), [1, 1, 1]);
   await send("codex", "PermissionRequest", turn);
   advance();
+  assert.equal(current().state, "running");
+  assert.equal(current().awaitingReply, true);
+  advance(permissionDelay);
   assert.equal(current().state, "permission");
   assert.equal(current().awaitingReply, true);
   await send("codex", "PostToolUse", { ...turn, tool_name: "exec_command", tool_use_id: "other" });

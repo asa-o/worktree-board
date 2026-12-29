@@ -62,6 +62,20 @@ test("C10 子の終了・単体の失敗・逆順は通知せず、10秒の承�
   assert.deepEqual(tick(12).map(s => s.kind), ["permission"]);
   assert.deepEqual(tick(62).map(s => s.kind), ["permission"]);
 });
+test("C10 一度進行した後の承認待ちを同一ターンの古い照会で通知しない", t => {
+  const { event, tick } = timeline(t, "codex");
+  event("permission.requested", 1);
+  event("tool.used", 2);
+  event("permission.requested", 7);
+  assert.deepEqual(tick(11), []);
+  assert.deepEqual(tick(16), []);
+  assert.deepEqual(tick(17).map(s => s.kind), ["permission"]);
+  event("tool.used", 18);
+  event("permission.requested", 20);
+  event("tool.used", 21);
+  assert.equal(tick(31).length, 1);
+});
+
 test("C10 59秒後に届いた報告を優先し、同じ版で重複させない", t => {
   const { event, tick, report } = timeline(t);
   event("turn.stopped", 0);

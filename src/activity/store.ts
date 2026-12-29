@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ActivityEvent, Source } from "../contracts.ts";
 import { isAction, isFollowUp, type Activity, type ActivityRecord, type BoardRow, type Session } from "../board/model.ts";
 import { digest } from "./files.ts";
+import { pendingPermission, permissionDelay } from "./permission.ts";
 
 export const silence = 600_000;
 const states = {
@@ -152,6 +153,10 @@ export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) 
     let state = record.state as Activity;
     const at = String(record.last_at);
     const question = questionId(record);
+    if (state === "permission" && now - Date.parse(at) < permissionDelay) {
+      const pending = pendingPermission(db, String(record.source), String(record.session_key), record.turn_ref as string | null);
+      if (now - Date.parse(pending?.at ?? at) < permissionDelay) state = "running";
+    }
     if (["idle", "running", "permission"].includes(state) && now - Date.parse(at) >= silence) state = "stale";
     const asking = record.question_kind === "question.asked" || record.question_kind === "question.waiting";
     if (asking && (state === "stale" || (state === "running" && record.question_kind === "question.waiting"))) {

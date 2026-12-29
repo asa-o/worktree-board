@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isFollowUp, type Board } from "../board/model.ts";
+import { pendingPermission, permissionDelay } from "../activity/permission.ts";
 import { signal, type Signal } from "../cloud-contract/sync.ts";
 import { content, taskAt, type StoredReport } from "../progress/store.ts";
 import { aliases, type Binding } from "./state.ts";
@@ -33,7 +34,10 @@ function delayed(source: DatabaseSync, e: Event): Signal["kind"] | undefined {
   const { source: product, session_key: key, turn_ref: turn } = e;
   const binding = source.prepare("SELECT * FROM bindings WHERE source=? AND session_key=? ORDER BY id DESC LIMIT 1").get(product, key);
   if (!binding || binding.turn_ref !== turn || binding.worktree_id !== e.worktree_id || binding.parent_key) return;
-  if (e.kind === "permission.requested") return binding.state === "permission" ? "permission" : undefined;
+  if (e.kind === "permission.requested") {
+    return binding.state === "permission" && pendingPermission(source, product, key, turn)?.id === e.event_id ?
+      "permission" : undefined;
+  }
   const latest = source.prepare(`SELECT seq FROM events WHERE worktree_id=? AND held IS NULL AND parent_key IS NULL
     AND kind LIKE 'turn.%' ORDER BY observed_at DESC,seq DESC LIMIT 1`).get(e.worktree_id);
   if (latest?.seq !== e.seq || (e.kind === "turn.stopped" ? binding.state !== "stopped" : !isFollowUp(binding.state))) return;
@@ -97,8 +101,8 @@ export function collect(db: DatabaseSync, source: DatabaseSync, board: Board, b:
               source: e.source, occurredAt: e.observed_at });
           } else {
             const permission = e.kind === "permission.requested";
-            const cause = [e.source, e.session_key, e.turn_ref, e.kind].join("/");
-            const due = Date.parse(e.observed_at) + (permission ? 10000 : 60000);
+            const cause = permission ? e.event_id : [e.source, e.session_key, e.turn_ref, e.kind].join("/");
+            const due = Date.parse(e.observed_at) + (permission ? permissionDelay : 60000);
             db.prepare("INSERT OR IGNORE INTO delayed VALUES(?,?,?,?,?)").run(slot, cause, e.event_id, due, 0);
           }
         }
