@@ -51,9 +51,35 @@ async function checkWidths(page: Page) {
 
 async function capture(page: Page, label: string) {
   if (!process.env.BOARD_CAPTURE) return;
-  mkdirSync(".local", { recursive: true });
-  await page.screenshot({ path: ".local/" + label + ".png" });
+  mkdirSync(".local/screens", { recursive: true });
+  await page.screenshot({ path: ".local/screens/" + label + ".png" });
 }
+
+test("プロジェクトの追加は専用の登録画面、設定は選択中のプロジェクトから開く", async t => {
+  const page = await browser(t, samples(t, true));
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  await page.locator(".projects button").filter({ hasText: "本棚" }).click();
+  for (const width of [1440, 780, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.getByRole("button", { name: "プロジェクトを追加" }).click();
+    const add = page.getByRole("dialog", { name: "プロジェクトを登録" });
+    assert.equal(await add.getByLabel(/絶対パス/).inputValue(), "");
+    assert.equal(await add.getByRole("combobox", { name: "操作するプロジェクト" }).count(), 0);
+    assert.equal(await add.getByText("登録を解除…").count(), 0);
+    await checkWidths(page);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "プロジェクト設定" }).click();
+    const settings = page.getByRole("dialog", { name: "プロジェクト設定" });
+    assert.equal(await settings.getByLabel("表示名").inputValue(), "本棚");
+    assert.equal(await settings.getByLabel(/既定の比較先/).inputValue(), "develop");
+    assert.equal(await settings.getByLabel(/絶対パス/).count(), 0);
+    assert.equal(await settings.getByText("登録して走査").count(), 0);
+    await settings.getByLabel("操作するプロジェクト").selectOption({ label: "音声メモ" });
+    assert.equal(await settings.getByLabel("表示名").inputValue(), "音声メモ");
+    await checkWidths(page);
+    await page.keyboard.press("Escape");
+  }
+});
 
 test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード開閉、終了履歴を確認する", async t => {
   const page = await browser(t, samples(t, true));
@@ -272,7 +298,11 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   assert.equal(await page.locator(".metrics b").first().innerText(), "1");
   await close.click();
   await page.getByRole("button", { name: "プロジェクト設定" }).click();
-  await page.getByLabel("操作するプロジェクト").selectOption({ label: "手帳" });
+  await page.getByLabel("表示名").fill("手帳・改");
+  await page.getByRole("button", { name: "保存して再取得" }).click();
+  await page.locator(".projects").getByText("手帳・改").waitFor();
+  await page.getByRole("button", { name: "プロジェクト設定" }).click();
+  await page.getByLabel("操作するプロジェクト").selectOption({ label: "手帳・改" });
   await page.getByText("登録を解除…").click();
   await page.getByText("登録を解除する").click();
   await page.getByText("プロジェクトを登録しましょう").waitFor();
@@ -284,11 +314,11 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   await close.click();
   await page.getByRole("button", { name: "プロジェクト設定" }).click();
   await page.getByRole("button", { name: "保存データ" }).click();
-  await page.getByLabel("削除対象").selectOption({ label: "手帳" });
+  await page.getByLabel("削除対象").selectOption({ label: "手帳・改" });
   await page.getByText(/作業場所 2件/).waitFor();
   await page.getByRole("button", { name: "キャンセル" }).click();
   assert.equal(await rows.count(), 1);
-  await page.getByLabel("削除対象").selectOption({ label: "手帳" });
+  await page.getByLabel("削除対象").selectOption({ label: "手帳・改" });
   await page.getByRole("button", { name: "この記録を削除する" }).click();
   await page.getByText("保存データを削除しました。").waitFor();
   await page.keyboard.press("Escape");

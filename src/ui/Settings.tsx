@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Plus, Settings2, X } from "lucide-react";
+import { FolderGit2, Plus, Settings2, X } from "lucide-react";
 import type { Erasure, Project, Retention } from "../board/model.ts";
 import { api, type Save } from "./api.ts";
 
@@ -55,6 +55,41 @@ interface Options {
   projects: Project[]; busy: boolean; close: () => void; save: Save; retention: Retention; erased: () => void;
 }
 
+export function Registration({ busy, close, save }: Pick<Options, "busy" | "close" | "save">) {
+  const [message, setMessage] = useState("");
+  const [working, setWorking] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const field = (key: string) => form.get(key)?.toString().trim();
+    const name = field("name");
+    const target = field("target");
+    setMessage("");
+    setWorking(true);
+    try {
+      await save("repositories", { path: field("path"), ...(name && { name }), ...(target && { target }) });
+      close();
+    } catch (error) { setMessage((error as Error).message); }
+    finally { setWorking(false); }
+  }
+  return <Modal close={close} label="プロジェクトを登録">
+    <header><h2><FolderGit2 />プロジェクトを登録</h2><button className="icon" aria-label="登録を閉じる" onClick={close}><X /></button></header>
+    <form onSubmit={submit}>
+      <p>リポジトリのルートを指定すると、すべてのワークツリーを自動で検出します。</p>
+      <label>信頼するローカルリポジトリの絶対パス
+        <input required name="path" autoComplete="off" placeholder="D:\サンプル\日記" />
+      </label>
+      <label>表示名（任意）<input name="name" maxLength={100} placeholder="フォルダ名を使用" /></label>
+      <Target label="既定の比較先（任意・ローカルブランチ）" />
+      <p>比較先を空欄にすると取り込みの判定を保留します。登録後に「プロジェクト設定」で候補から選べます。</p>
+      {message && <p className="warning" role="alert">{message}</p>}
+      <footer>
+        <button className="primary" disabled={busy || working}><Plus />{working ? "登録中…" : "登録して走査"}</button>
+      </footer>
+    </form>
+  </Modal>;
+}
+
 function Storage({ projects, retention, save, busy, erased }: Options) {
   const [id, select] = useState("");
   const [preview, show] = useState<Erasure>();
@@ -108,7 +143,7 @@ function Storage({ projects, retention, save, busy, erased }: Options) {
           <option value="">プロジェクトを選択</option>
           {stopped.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
-      </label> : <p>対象はありません。「登録と比較先」で監視を停止すると、ここで記録を削除できます。</p>}
+      </label> : <p>対象はありません。「登録済み」で監視を停止すると、ここで記録を削除できます。</p>}
       {project && preview && <>
         <code>{project.path}</code>
         <p>作業場所 {preview.worktrees}件 ・ Git 観測 {preview.observations}件 ・ 稼働通知 {preview.events}件<br />
@@ -124,14 +159,14 @@ function Storage({ projects, retention, save, busy, erased }: Options) {
   </>;
 }
 
-export function Settings(options: Options) {
-  const { projects, busy, close, save } = options;
+export function Settings(options: Options & { current: string; register: () => void }) {
+  const { projects, busy, close, save, current, register } = options;
+  const active = projects.filter(p => p.monitoring);
   const [storage, setStorage] = useState(false);
-  const [editing, setEditing] = useState("");
+  const [editing, setEditing] = useState(current || active[0]?.id || "");
   const [stopping, setStopping] = useState(false);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
-  const active = projects.filter(p => p.monitoring);
   const project = active.find(p => p.id === editing);
   function switchTo(id: string) {
     setEditing(id);
@@ -140,6 +175,7 @@ export function Settings(options: Options) {
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!project) return;
     const form = new FormData(event.currentTarget);
     const field = (key: string) => form.get(key)?.toString().trim();
     const name = field("name");
@@ -147,11 +183,7 @@ export function Settings(options: Options) {
     setMessage("");
     setWorking(true);
     try {
-      if (project) {
-        await save("repositories/" + project.id, stopping ? { monitoring: false } : { name, target: target || null }, "PATCH");
-      } else {
-        await save("repositories", { path: field("path"), ...(name && { name }), ...(target && { target }) });
-      }
+      await save("repositories/" + project.id, stopping ? { monitoring: false } : { name, target: target || null }, "PATCH");
       close();
     } catch (error) { setMessage((error as Error).message); }
     finally { setWorking(false); }
@@ -159,33 +191,35 @@ export function Settings(options: Options) {
   return <Modal close={close} label="プロジェクト設定">
     <header><h2><Settings2 />プロジェクト設定</h2><button className="icon" aria-label="設定を閉じる" onClick={close}><X /></button></header>
     <div className="setting-tabs" role="group" aria-label="設定の種類">
-      <button aria-pressed={!storage} onClick={() => setStorage(false)}>登録と比較先</button>
-      <button aria-pressed={storage} onClick={() => setStorage(true)}>保存データ</button>
+      <button aria-pressed={!storage} disabled={working} onClick={() => setStorage(false)}>登録済み</button>
+      <button aria-pressed={storage} disabled={working} onClick={() => setStorage(true)}>保存データ</button>
     </div>
-    {storage ? <Storage {...options} /> : <>
+    {storage ? <Storage {...options} /> : !active.length ? <div className="no-projects">
+      <p>登録中のプロジェクトはありません。</p>
+      <button className="secondary" onClick={register}><Plus />プロジェクトを追加</button>
+    </div> : <>
     <label>操作するプロジェクト
       <select disabled={working} value={editing} onChange={event => switchTo(event.target.value)}>
-        <option value="">新しく登録</option>
+        {!project && <option value={editing}>プロジェクトを選択</option>}
         {active.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
     </label>
-    <form key={editing} onSubmit={submit}>
-      {project ? <code>{project.path}</code> : <label>信頼するローカルリポジトリの絶対パス
-        <input required name="path" autoComplete="off" placeholder="D:\サンプル\日記" /></label>}
+    {project && <form key={editing} onSubmit={submit}>
+      <code className="project-path">{project.path}</code>
       {stopping ? <p>このプロジェクトの監視を停止し、比較先や旧ID対応表を含む登録設定を削除します。保存済みの記録は履歴に残り、Git と作業ファイルはそのままです。</p> : <>
-        <label>表示名<input name="name" required={!!project} defaultValue={project?.name} maxLength={100} placeholder="フォルダ名を使用" /></label>
-        <Target project={project} value={project?.target} label="既定の比較先（ローカルブランチ）" />
-        <p>空欄のまま登録すると判定を保留します。登録後は候補から選べます。変更はボードの設定に保存されます。</p>
+        <label>表示名<input name="name" required defaultValue={project.name} maxLength={100} /></label>
+        <Target project={project} value={project.target} label="既定の比較先（ローカルブランチ）" />
+        <p>比較先を空欄にすると、このプロジェクトの既定の比較先を解除します。</p>
       </>}
       {message && <p className="warning" role="alert">{message}</p>}
       <footer>
-        {project && <button className="link" disabled={working} type="button" onClick={() => setStopping(!stopping)}>
-          {stopping ? "戻る" : "登録を解除…"}</button>}
-        <button className="primary" disabled={busy || working}>
-          {!project && <Plus />}{working ? "更新中…" : stopping ? "登録を解除する" : project ? "保存して再取得" : "登録して走査"}
+        <button className="link" disabled={working} type="button" onClick={() => setStopping(!stopping)}>
+          {stopping ? "戻る" : "登録を解除…"}</button>
+        <button className={stopping ? "danger" : "primary"} disabled={busy || working}>
+          {working ? "更新中…" : stopping ? "登録を解除する" : "保存して再取得"}
         </button>
       </footer>
-    </form>
+    </form>}
     </>}
   </Modal>;
 }

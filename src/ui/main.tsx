@@ -9,7 +9,7 @@ import { reasons } from "../git/labels.ts";
 import { useBoard } from "./api.ts";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, ProjectMark, Result } from "./Detail.tsx";
-import { Modal, Settings } from "./Settings.tsx";
+import { Modal, Registration, Settings } from "./Settings.tsx";
 import {
   branchName, categories, changed, changes, changeText, clock, concern, initial, latest, loadFilters, orders,
   products, select, stages, stamp, title, type Filters,
@@ -25,8 +25,8 @@ function watchWidth(render: () => void) {
   return () => wideScreen.removeEventListener("change", render);
 }
 
-function Navigation({ board, view, filter, filters, settings }: {
-  board: Board; view: View; filter: Filter; filters: Filters; settings: () => void;
+function Navigation({ board, view, filter, filters, register, settings }: {
+  board: Board; view: View; filter: Filter; filters: Filters; register: () => void; settings: () => void;
 }) {
   const projects = board.projects.filter(p => p.monitoring || filters.history || p.id === filters.project);
   return <nav aria-label="ボード">
@@ -46,7 +46,14 @@ function Navigation({ board, view, filter, filters, settings }: {
       <option value="">全プロジェクト（{view.all}）</option>
       {projects.map(p => <option key={p.id} value={p.id}>{p.name}（{view.projectCounts.get(p.id) ?? 0}）</option>)}
     </select>
-    <button className="settings-button" onClick={settings} aria-label="プロジェクト設定"><Settings2 /><span>プロジェクト設定</span></button>
+    <div className="project-actions">
+      <button onClick={register} aria-label="プロジェクトを追加" title="プロジェクトを追加">
+        <Plus /><span><span>プロジェクトを</span>追加</span>
+      </button>
+      <button onClick={settings} aria-label="プロジェクト設定" title="プロジェクト設定">
+        <Settings2 /><span><span>プロジェクト</span>設定</span>
+      </button>
+    </div>
     <div className="connections">
       <h2>連携状態</h2>
       {(["claude", "codex"] as const).map(source =>
@@ -142,14 +149,14 @@ function Row({ row, project, selected, choose }: {
   </button>;
 }
 
-function Empty({ board, filters, reset, settings }: {
-  board: Board; filters: Filters; reset: () => void; settings: () => void;
+function Empty({ board, filters, reset, register }: {
+  board: Board; filters: Filters; reset: () => void; register: () => void;
 }) {
   if (board.scanning && !board.rows.length) return <div className="empty">Git を走査しています…</div>;
   if (!filters.history && !board.projects.some(p => p.monitoring)) return <div className="empty">
     <GitBranch /><h2>プロジェクトを登録しましょう</h2>
     <p>ローカルの Git リポジトリを指定すると、追加のワークツリーを一覧で確認できます。</p>
-    <button className="primary" onClick={settings}><Plus />プロジェクトを登録</button>
+    <button className="primary" onClick={register}><Plus />プロジェクトを登録</button>
   </div>;
   if (!board.rows.length && filters.history) return <div className="empty"><History /><h2>履歴はまだありません</h2>
     <p>完了・中止・保管した作業、登録が終了した場所や監視を停止したプロジェクトが表示されます。</p></div>;
@@ -167,7 +174,7 @@ function App() {
   const [filters, setFilters] = useState(loadFilters);
   const [selected, choose] = useState<string | null>(null);
   const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
-  const [settings, showSettings] = useState(false);
+  const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
   const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
   const first = useRef(true);
@@ -196,7 +203,8 @@ function App() {
     try { await save("rescan", {}); }
     catch (e) { setMessage((e as Error).message); }
   }
-  const open = () => showSettings(true);
+  const register = () => setDialog("register");
+  const dismiss = () => setDialog(null);
   if (!board || !view) return <main className="empty" role="status">{error || "読み込み中…"}
     {error && <button className="secondary" onClick={refresh}>再試行</button>}</main>;
 
@@ -222,9 +230,9 @@ function App() {
     board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
   return <div className="layout" onKeyDown={event => {
-    if (event.key === "Escape" && wide && selected && !settings && !diagnosis && event.target !== document.getElementById("search")) close();
+    if (event.key === "Escape" && wide && selected && !dialog && !diagnosis && event.target !== document.getElementById("search")) close();
   }}>
-    <Navigation board={board} view={view} filters={filters} filter={filter} settings={open} />
+    <Navigation board={board} view={view} filters={filters} filter={filter} register={register} settings={() => setDialog("settings")} />
     <main>
       <div className="head">
         <div>
@@ -258,17 +266,19 @@ function App() {
           <div className="rows" aria-label="作業場所の一覧">
             {view.rows.map(row => <Row key={row.id} row={row} project={view.projects.get(row.projectId)!} selected={row.id === selected} choose={choose} />)}
           </div>
-          {!view.rows.length && <Empty board={board} filters={filters} settings={open}
+          {!view.rows.length && <Empty board={board} filters={filters} register={register}
             reset={() => filter({ ...initial, history: filters.history, main: filters.main })} />}
         </div>
-        {selected && (wide || (!settings && !diagnosis)) && (wide ?
+        {selected && (wide || (!dialog && !diagnosis)) && (wide ?
           <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">{inspector}</aside> :
           <Modal drawer close={close} label="作業場所の詳細"><div className="inspector">{inspector}</div></Modal>)}
       </div>
     </main>
-    {settings && <Settings projects={board.projects} retention={board.retention} busy={board.scanning}
+    {dialog === "register" && <Registration busy={board.scanning} close={dismiss} save={save} />}
+    {dialog === "settings" && <Settings projects={board.projects} current={filters.project} register={register}
+      retention={board.retention} busy={board.scanning}
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
-      close={() => showSettings(false)} save={save} />}
+      close={dismiss} save={save} />}
     {diagnosis && <Diagnostics reception={board.reception} close={() => showDiagnosis(false)} />}
   </div>;
 }
