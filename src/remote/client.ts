@@ -18,25 +18,26 @@ export const logout = () => signOut(auth);
 
 export class ApiError extends Error {
   code: number;
-  constructor(code: number) {
+  retry: number;
+  constructor(code: number, retry = 15000) {
     super(code === 428 ? "管理画面で本人確認とコードの引き換えをやり直してください。" :
       code === 401 || code === 403 ? "閲覧できません。本人のアカウントでログインしてください。" :
       code === 409 ? "登録済みか上限に達しています。" : code === 400 ? "入力項目を確認してください。" : "通信できません。");
-    this.code = code;
+    this.code = code; this.retry = retry;
   }
 }
-export function request(path: string, body?: object) {
+export function request(path: string, body?: object, signal?: AbortSignal) {
   if (body && path !== "v2/queries") throw new ApiError(403);
-  return fetchOwner(path, body);
+  return fetchOwner(path, body, {}, signal);
 }
-export async function fetchOwner(path: string, body?: object, headers: Record<string, string> = {}) {
+export async function fetchOwner(path: string, body?: object, headers: Record<string, string> = {}, signal?: AbortSignal) {
   const user = auth.currentUser;
   if (!user) throw new ApiError(401);
   const token = await user.getIdToken();
   const res = await fetch((path.startsWith("v2/") ? base.slice(0, -3) : base) + path, { method: body ? "POST" : "GET", redirect: "error", cache: "no-store",
     headers: { ...headers, "Content-Type": "application/json", Authorization: "Bearer " + token },
-    body: body ? JSON.stringify(body) : null, signal: AbortSignal.timeout(12000) });
+    body: body ? JSON.stringify(body) : null, signal: AbortSignal.any([AbortSignal.timeout(12000), ...(signal ? [signal] : [])]) });
   if (auth.currentUser !== user) throw new ApiError(401);
-  if (!res.ok) throw new ApiError(res.status);
+  if (!res.ok) throw new ApiError(res.status, (Number(res.headers.get("Retry-After")) || 15) * 1000);
   return res.json() as Promise<unknown>;
 }

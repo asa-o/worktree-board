@@ -5,7 +5,7 @@ import { gitLabels } from "../board-view/Reading.tsx";
 import { request, ApiError } from "./client.ts";
 import { format, type Entry } from "./data.ts";
 
-export function Timeline({ entry }: { entry: Entry }) {
+export function Timeline({ entry, active }: { entry: Entry; active: boolean }) {
   const [count, more] = useState(1);
   const [items, set] = useState<Milestone[]>([]);
   const [next, older] = useState(false);
@@ -13,7 +13,7 @@ export function Timeline({ entry }: { entry: Entry }) {
   const { grant, slotId, r } = entry;
   const enabled = grant?.options.includes("timeline");
   useEffect(() => {
-    if (!enabled || !grant) return;
+    if (!enabled || !grant || !active) return;
     let current = true;
     async function load() {
       if (document.hidden) return;
@@ -45,7 +45,7 @@ export function Timeline({ entry }: { entry: Entry }) {
     const timer = setInterval(update, 20000);
     document.addEventListener("visibilitychange", update);
     return () => { current = false; clearInterval(timer); document.removeEventListener("visibilitychange", update); };
-  }, [entry.key, entry.slot.version, count, enabled]);
+  }, [entry.key, entry.slot.version, count, enabled, active]);
   if (!enabled) return <small>時系列は{grant ? "共有対象外" : "旧版で取得不可"}</small>;
   return <section className="journal">
     <h3>共有開始後の時系列</h3>

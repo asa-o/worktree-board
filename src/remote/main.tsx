@@ -1,3 +1,4 @@
+import { ProjectGraphs } from "./Graphs.tsx";
 import { useNavigation } from "./navigation.ts";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -32,7 +33,8 @@ function Board() {
   const { page: { tab, notice }, go } = nav;
   const [scope, filter] = useState("すべて");
   const open = (id: string) => go({ tab: "通知", notice: id });
-  const change = (tab: string) => go({ tab, notice: "" });
+  const change = (tab: string) => go({ tab, notice: "", ...(tab === "Git 履歴" && !nav.page.graph &&
+    { graph: rows.find(r => r.key === nav.page.selected)?.slot.groupId ?? "" }) });
   if (!view) return <main><article>{error || "作業状況を確認中…"}{error && <button onClick={refresh}>再取得</button>}</article></main>;
   const data = view.summary;
   const rows = combine(view, now, !!error);
@@ -45,11 +47,12 @@ function Board() {
   ];
   return <main>
     <div className="line top">
-      <nav>{["作業", "通知"].map(s => <button key={s} aria-pressed={tab === s}
+      <nav>{["作業", "Git 履歴", "通知"].map(s => <button key={s} aria-pressed={tab === s}
         onClick={() => change(s)}>{s}{s === "通知" && !!data.unread && " " + data.unread}</button>)}</nav>
       <button className="plain" onClick={refresh}><RefreshCw />再取得</button>
     </div>
     {error && <p role="alert">{error}　最終取得 {format(view.last)}</p>}
+    <small className="fetched">画面の最終取得 {format(view.last)}</small>
     {banner && <button className="primary" onClick={() => { open(banner); setBanner(""); }}>確認が必要な作業があります</button>}
     <div hidden={tab !== "作業"}>
       <div className="stats">{stats.map(({ name, Icon, n }) => <button key={name}
@@ -58,7 +61,10 @@ function Board() {
           else { filter(scope === name ? "すべて" : name); }
         }}><span><Icon />{name}</span><b>{error && name !== "未読" ? "—" : n}</b></button>)}</div>
       <small>全 PC の集計 · 通信途絶は PC 数、未読は通知数です。絞り込みは一覧に適用します。</small>
-      <Work data={data} rows={rows} scope={scope} filter={filter} nav={nav} now={now} />
+      <Work history={view.history} data={data} rows={rows} scope={scope} filter={filter} nav={nav} now={now} />
+    </div>
+    <div hidden={tab !== "Git 履歴"}>
+      <ProjectGraphs view={view} nav={nav} now={now} offline={!!error} rows={rows} />
     </div>
     {tab === "通知" && <History id={notice} rows={rows} version={data.now} open={open}
       jump={key => { go({ tab: "作業", selected: key, tree: false }); }} />}

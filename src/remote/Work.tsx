@@ -1,3 +1,4 @@
+import { WorktreeGraph } from "./Graphs.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, GitBranch } from "lucide-react";
@@ -14,15 +15,22 @@ const typeFields = Object.keys(fieldLabels) as (keyof typeof fieldLabels)[];
 const presence = { registered: "登録中", unavailable: "取得不可", missing: "所在要確認" };
 const head = { same: "報告時と一致", changed: "報告後に変更あり", otherPlaceChanged: "報告場所と異なる先端", unknown: "未照合" };
 
-function Detail({ entry, close }: { entry: Entry; close: () => void }) {
+function Detail({ entry, close, nav, enabled }: { entry: Entry; close: () => void; nav: Navigation; enabled: boolean }) {
+  const tree = nav.page.tree;
   const { r, slot, value: v } = entry;
   const t = r.task, c = v.changes;
-  return <article className="detail">
+  return <article className="detail" id={"detail-" + entry.key}>
     <button className="plain" onClick={close}><ArrowLeft />一覧へ戻る</button>
     <small>{entry.group}　/　{entry.pc.name}　·　{v.git === "bare" ? "管理元" : v.main ? "メイン" : "追加"}</small>
     <h2>{v.title}</h2>
     <code>{v.branch}</code>
     <small>{entry.status} · 最終受信 {format(entry.received)}</small>
+    <nav aria-label="作業場所の表示">
+      <button aria-pressed={!tree} onClick={() => tree && nav.go({ tree: false }, true)}>詳細</button>
+      <button aria-pressed={tree} onClick={() => !tree && nav.go({ tree: true })}>Git ツリー</button>
+    </nav>
+    <div hidden={!tree}><WorktreeGraph entry={entry} nav={nav} enabled={enabled} /></div>
+    <div className="reading" hidden={tree}>
     <Priority value={v} />
     <small>最終活動 {v.at ? format(v.at) : "不明"} · {v.basis}</small>
     <h3>稼働と報告</h3>
@@ -46,16 +54,19 @@ function Detail({ entry, close }: { entry: Entry; close: () => void }) {
       <br />比較先と手元の追跡参照　{{ same: "一致", different: "異なる", unknown: "未照合" }[entry.detail.tracking]}</p>}
     {c ? <Changes value={c} /> : <p>変更件数は取得不可</p>}
     <small>Git 観測　{format(r.observedAt)}</small>
-    <Timeline entry={entry} />
+    <Timeline entry={entry} active={!tree && nav.page.tab === "作業"} />
+    </div>
   </article>;
 }
 
 const all = { pc: "", group: "", product: "", stage: "", activity: "", result: "", git: "", kind: "", query: "", order: orders[0] as string };
 const normalize = (s: string) => s.normalize("NFKC").toLowerCase();
-export function Work({ data, rows, nav, scope, filter, now }: {
-  data: Summary; rows: Entry[]; nav: Navigation; scope: string; filter: (scope: string) => void; now: number;
+export function Work({ data, history, rows, nav, scope, filter, now }: {
+  history: boolean; data: Summary; rows: Entry[]; nav: Navigation; scope: string; filter: (scope: string) => void; now: number;
 }) {
   const [f, edit] = useState(all);
+  const [expanded, expand] = useState(false);
+  const extra = [f.product, f.activity, f.stage, f.result, f.git].filter(Boolean).length;
   const { page: { selected }, go, back } = nav;
   const terms = normalize(f.query).trim().split(/\s+/);
   const match = rows.filter(e => {
@@ -87,20 +98,25 @@ export function Work({ data, rows, nav, scope, filter, now }: {
       {list.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
     </select>;
   }
-  const close = () => back({ selected: "", tree: false });
+  const close = () => nav.page.tree ? go({ selected: "", tree: false }, true) : back({ selected: "", tree: false });
   return <div className={"work" + (selected ? " showing" : "")}>
     <section>
-      <div className="filters">
+      <div className={"filters" + (expanded ? " expanded" : "")}>
         {select("pc", "すべての PC", data.devices.map(d => [d.deviceId, d.name]))}
         {select("group", "プロジェクト", data.groups.map(g => [g.groupId, g.name]))}
         {select("kind", "作業場所", ["メインのみ", "追加のみ"].map(s => [s, s]))}
         {select("order", "並び順", orders.map(s => [s, s]))}
         <input type="search" aria-label="検索" placeholder="共有された項目を検索" value={f.query} onChange={e => edit({ ...f, query: e.target.value })} />
+        <button className="filter-toggle" aria-expanded={expanded} aria-controls="extra" onClick={() => expand(!expanded)}>
+          {expanded ? "詳細条件を閉じる" : "詳細条件を開く"}{extra > 0 && `（${extra}件を適用中）`}
+        </button>
+        <div id="extra">
         {select("product", "製品・報告者", Object.entries(products))}
         {select("activity", "稼働", Object.entries(states))}
         {select("stage", "作業段階", Object.entries(stages))}
         {select("result", "検証", Object.entries(results))}
         {select("git", "Git 判定", Object.entries(gitLabels))}
+        </div>
       </div>
       <div className="line heading"><h2>{scope} <small>{match.length} 件</small></h2>
         <button className="plain" onClick={() => { edit(all); filter("すべて"); }}>絞り込みを解除</button></div>
@@ -123,7 +139,7 @@ export function Work({ data, rows, nav, scope, filter, now }: {
     </section>
     <aside>{detail ? <>
       {!visible && <p role="status">現在は絞り込み対象外</p>}
-      <Detail key={selected} entry={detail} close={close} /></> :
+      <Detail nav={nav} enabled={history} key={selected} entry={detail} close={close} /></> :
       <article><h3>作業の詳細</h3>{selected && <button onClick={close}>一覧へ戻る</button>}
         <p>{selected ? "この作業場所は現在の共有一覧にありません。" : "一覧から作業を選ぶと、報告の内容と Git の観測結果を確認できます。"}</p></article>}</aside>
   </div>;

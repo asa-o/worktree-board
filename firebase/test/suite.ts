@@ -28,6 +28,7 @@ import "./identity.ts";
 import "./remote.ts";
 import "./sync.ts";
 import "./graphs.ts";
+import "./journey.ts";
 import { call, login } from "./client.ts";
 import { verifyRevocation } from "../functions/test/verify.ts";
 test("C2 失効済みのセッションを拒否", async () => {

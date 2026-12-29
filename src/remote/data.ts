@@ -9,7 +9,7 @@ import { ApiError, request } from "./client.ts";
 
 export const refresh = () => window.dispatchEvent(new Event("board-refresh"));
 type Snapshot = z.infer<typeof snapshot2>;
-interface View { grants: Record<string, Permission>; history: boolean; summary: Summary; cache: Map<string, Snapshot>; at: number; last: number }
+export interface View { grants: Record<string, Permission>; history: boolean; summary: Summary; cache: Map<string, Snapshot>; at: number; last: number }
 export function useData() {
   const [view, set] = useState<View>();
   const [error, warn] = useState("");
