@@ -249,8 +249,8 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .signal svg { width: 15px; height: 15px; stroke-width: 2.6; }
 .signal.working { background: #113885; color: white; }
 .signal.waiting { background: #ffbd47; color: #482502; outline: 1px solid #b95b00; outline-offset: -1px; }
-.activity-item > span + .state { min-width: min(74px, 100%); }
-.activity-item > span + .state .signal { min-width: min(74px, 100%); padding-inline: 4px; gap: 3px; }
+.activity-item > span:not(.state) ~ .state { min-width: min(74px, 100%); }
+.activity-item > span:not(.state) ~ .state .signal { min-width: min(74px, 100%); padding-inline: 4px; gap: 3px; }
 /* 文字は動かさず、処理は横方向、判断の依頼は面の明暗で区別する。 */
 [data-motion=on] .signal::before { content: ""; position: absolute; z-index: -1; inset: 0; }
 [data-motion=on] .working::before {
@@ -293,6 +293,7 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .progress .override form { grid-template-columns: minmax(0,1fr); }
 .progress .override button { white-space: normal; }
 .session { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; margin-top: 9px; }
+.session-states { display: grid; justify-items: start; gap: 4px; }
 .session small { grid-column: 1 / -1; }
 .session code { color: var(--muted); font-size: 11px; }
 .question-action { grid-column: 1 / -1; display: grid; gap: 8px; margin: 4px 0 6px; }

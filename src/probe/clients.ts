@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { channel, initialize, interruptClaude, interruptCodex } from "./control.ts";
+import { channel, controlCodex, initialize, interruptClaude } from "./control.ts";
 import type { endpoint, Scenario } from "./endpoint.ts";
 import type { Source } from "../contracts.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -61,7 +61,10 @@ function hooks(product: Source, lab: Lab, activity?: string, progress = false) {
 function codexConfig(lab: Lab, base: string, scenario: Scenario, file?: string) {
   const config = join(lab.env.CODEX_HOME, "config.toml");
   writeFileSync(config, [
-    'model_provider = "probe"', 'model = "gpt-5.4"', 'approval_policy = "never"', 'sandbox_mode = "workspace-write"',
+    'model_provider = "probe"', 'model = ' + quote(scenario === "async-question" ? "gpt-6-sol" : "gpt-5.4"),
+    'approval_policy = "never"', 'sandbox_mode = "workspace-write"',
+    ...(scenario === "question" ? ["[features]", "default_mode_request_user_input = true"] : []),
+    ...(scenario === "async-question" ? ["[features]", "send_message_to_user_async = true"] : []),
     '[model_providers.probe]', 'name = "probe"', 'wire_api = "responses"', 'base_url = ' + quote(base),
     "requires_openai_auth = false", "request_max_retries = 0", "stream_max_retries = 0",
     ...(scenario === "unsupported" ? [] : [
@@ -112,6 +115,7 @@ export async function probe(product: Source, lab: Lab, api: Awaited<ReturnType<t
   const args: string[] = [];
   const prompt = "接続を試験します。";
   const interrupt = scenario === "interrupt";
+  const interactive = interrupt || (product === "codex" && (scenario === "question" || scenario === "async-question"));
   if (product === "claude") {
     const mcpServers = scenario === "unsupported" ? {} : {
       board: { type: "stdio", command: process.execPath, args: file ? progressServer(product, file).args : mcpArgs(lab) },
@@ -143,17 +147,17 @@ export async function probe(product: Source, lab: Lab, api: Awaited<ReturnType<t
       e.trustStatus !== (trusted.some(t => t.key === e.key) ? "trusted" : "untrusted"))) {
       throw new ProbeError("フックの信頼状態が一致しません");
     }
-    if (interrupt) args.push("app-server", "--stdio");
+    if (interactive) args.push("app-server", "--stdio");
     else args.push("exec", "--ephemeral", prompt);
   }
 
   const child = spawn(bin[0]!, [...bin.slice(1), ...args], { ...options, timeout: 45000 });
   const closed = new Promise<number | null>(done => child.on("close", done).on("error", () => done(null)));
   let replied = false;
-  if (interrupt) {
+  if (interactive) {
     try {
-      const control = product === "claude" ? interruptClaude : interruptCodex;
-      replied = await control(channel(child), api.firstRequest, lab);
+      replied = product === "claude" ? await interruptClaude(channel(child), api.firstRequest) :
+        await controlCodex(channel(child), api, lab, scenario);
     } finally {
       child.stdin.end();
     }

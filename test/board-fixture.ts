@@ -53,7 +53,7 @@ function entry(i: number, path: string): Inspection {
   };
 }
 
-export function samples(t: TestContext, activity = false, source?: ReturnType<typeof openBoard>) {
+export function samples(t: TestContext, activity: boolean | "questions" = false, source?: ReturnType<typeof openBoard>) {
   const db = source ?? openBoard(":memory:");
   if (!source) t.after(() => db.close());
   const config = settings();
@@ -90,7 +90,12 @@ export function samples(t: TestContext, activity = false, source?: ReturnType<ty
   add(3, "claude", "tool.used", 24);
   add(3, "codex", "permission.requested", 12);
   add(-4, "codex", "permission.requested", 42);
-  add(1, "codex", "permission.requested", 87);
+  if (activity === "questions") {
+    add(1, "codex", "turn.started", 120);
+    add(1, "codex", "question.asked", 18);
+    add(1, "codex", "tool.used", 8);
+    add(12, "codex", "question.waiting", 26);
+  } else add(1, "codex", "permission.requested", 87);
   add(0, "claude", "turn.started", 152);
   add(4, "codex", "turn.stopped", 172);
   add(5, "claude", "turn.interrupted", 281);

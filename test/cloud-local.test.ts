@@ -46,6 +46,18 @@ test("C1 回答待ちはローカルに残し、共有時は応答終了とま�
   assert.doesNotMatch(JSON.stringify(handled), /questionId|question_handled/);
 });
 
+test("C1 Codex の応答中の質問は共有先に処理中または待機だけを送る", t => {
+  const board = samples(t, "questions").confirmed();
+  for (const [title, state] of [["録音タイマーのずれを修正", "running"], ["旅程表の訪問日表示", "idle"]]) {
+    const item = board.rows.find(r => r.progress?.task?.title === title)!;
+    const { rows } = extract(board, item.projectId, [], () => randomUUID());
+    assert.deepEqual(rows.flatMap(r => r.activity).filter(a => a.at === item.sessions[0]!.at), [
+      { source: "codex", child: false, state, at: item.sessions[0]!.at, count: 1 },
+    ]);
+    assert.doesNotMatch(JSON.stringify(rows), /awaitingReply|awaiting_answer|questionId/);
+  }
+});
+
 test("C3 Windows の現在のユーザーだけで復号する DPAPI 往復", { skip: process.platform !== "win32" }, () => {
   const input = randomBytes(32);
   const saved = dpapi(input, true);

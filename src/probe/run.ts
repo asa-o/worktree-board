@@ -80,12 +80,16 @@ async function run(product: Source, scenario: Scenario) {
         "試験報告": mcp === report && result === report && (!mcp || readFileSync(receipt, "utf8") === "1"),
       };
       if (received) {
-        const stop = scenario === "question" ? "turn.question" : "turn.stopped";
+        const stop = product === "claude" && scenario === "question" ? "turn.question" : "turn.stopped";
         checks["稼働受信"] = active ? ["session.started", "turn.started", stop].every(k => received.includes(k))
           : !received.length;
         if (scenario === "normal") checks["稼働ツール"] = received.includes("tool.used");
         if (scenario === "denied" && product === "codex") checks["承認要求"] = received.includes("permission.requested");
         if (scenario === "interrupt" && product === "codex") checks["稼働中断"] = received.includes("turn.interrupted");
+        if (product === "codex" && (scenario === "question" || scenario === "async-question")) {
+          const expected = scenario === "question" ? "question.waiting" : "question.asked";
+          checks["質問の表示と解除"] = received.filter(k => k.startsWith("question.")).join() === expected + ",question.resolved";
+        }
       }
       if (scenario === "normal") {
         checks["編集"] = edit;
@@ -107,7 +111,9 @@ async function run(product: Source, scenario: Scenario) {
       const status = missing.length ? "要確認" : {
         normal: "報告の往復を確認", denied: "報告を拒否、応答は継続", untrusted: "信頼待ち",
         unsupported: "MCP 未登録", stopped: "受信先停止、応答は継続",
-        interrupt: "中断後に再開", move: "別ツリーでコマンド実行", question: "質問で終了した通知を確認",
+        interrupt: "中断後に再開", move: "別ツリーでコマンド実行",
+        question: product === "claude" ? "質問で終了した通知を確認" : "質問で停止し回答後に再開",
+        "async-question": "質問後も処理を継続し途中入力で解除",
       }[scenario];
       console.log(JSON.stringify({ product, scenario, ...client, status, missing, ...api.seen, peer, mcp, edit, received, events }));
       if (missing.length) process.exitCode = 1;
@@ -125,11 +131,12 @@ const product = source.safeParse(args[0]);
 const selected = args[1] ?? "normal";
 const cases = scenarios.filter(name =>
   (selected === name || selected === "all") &&
-  (name !== "question" || (activity && product.data === "claude")) &&
+  (name !== "question" || activity) &&
+  (name !== "async-question" || (activity && product.data === "codex")) &&
   !(name === "untrusted" && product.data === "claude") &&
   !(name === "move" && product.data === "codex"));
 if (!product.success || !cases.length || args.length > 2) {
-  console.error("使い方  npm run probe -- <claude|codex> [normal|denied|untrusted|unsupported|stopped|interrupt|move|all] または npm run probe:activity -- claude question");
+  console.error("使い方  npm run probe -- <claude|codex> [normal|denied|untrusted|unsupported|stopped|interrupt|move|all] または npm run probe:activity -- <claude|codex> question / codex async-question");
   process.exitCode = 1;
 } else {
   for (const scenario of cases) {

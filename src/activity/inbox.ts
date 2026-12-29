@@ -9,6 +9,7 @@ import { applyReport, envelope, receipt, type Envelope } from "../progress/store
 
 const incoming = activityEvent.required({ ordinal: true }).refine(e =>
   (e.kind !== "turn.question" || (e.source === "claude" && !e.parentKey && !!e.turnRef)) &&
+  (!e.kind.startsWith("question.") || (e.source === "codex" && !e.parentKey && !!e.turnRef)) &&
   /^evt_(?:[a-f0-9]{64}|[a-f0-9-]{36})$/.test(e.eventId) && /^session_[a-f0-9]{64}$/.test(e.sessionKey) &&
   (!e.parentKey || /^session_[a-f0-9]{64}$/.test(e.parentKey)) &&
   (!e.turnRef || /^turn_[a-f0-9]{64}$/.test(e.turnRef)));

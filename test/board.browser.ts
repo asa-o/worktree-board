@@ -1000,6 +1000,97 @@ test("U1 ブラウザの表示倍率200%で長い日本語と詳細を表示し�
   }
 });
 
+test("U2 Codex の質問は処理の継続と停止を一覧と詳細で区別する", async t => {
+  const page = await browser(t, samples(t, "questions"));
+  const search = page.getByRole("searchbox");
+  const ongoing = page.locator(".row").filter({ hasText: "録音タイマーのずれを修正" });
+  const paused = page.locator(".row").filter({ hasText: "旅程表の訪問日表示" });
+  const detail = page.locator(".inspector");
+  await search.fill("Codex 回答待ち");
+  await ongoing.click();
+  await detail.locator(".session .working").waitFor();
+  await detail.locator(".session .waiting").waitFor();
+  assert.equal(await detail.locator(".session").count(), 1);
+  assert.equal(await detail.locator(".question-action").count(), 0);
+  assert.equal(await ongoing.locator(".activity-item").count(), 1);
+  assert.deepEqual(await ongoing.locator(".state").allTextContents(), ["処理中", "回答待ち"]);
+  assert.deepEqual(await paused.locator(".state").allTextContents(), ["回答待ち"]);
+  assert.match(await ongoing.innerText(), /Codex の質問を確認/);
+  assert.doesNotMatch(await detail.innerText(), /Claude の返答|複数セッション/);
+  await checkWidths(page);
+  await capture(page, "codex-question");
+  await search.fill("Codex 回答待ち 処理中");
+  await paused.waitFor({ state: "detached" });
+  await ongoing.waitFor();
+  await search.fill("Codex 回答待ち");
+  await paused.click();
+  await detail.locator(".session .working").waitFor({ state: "detached" });
+  await detail.locator(".session .waiting").waitFor();
+  await checkWidths(page);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await checkWidths(page);
+  await page.keyboard.press("Escape");
+  await ongoing.click();
+  await detail.locator(".session .working").waitFor();
+  await detail.locator(".session .waiting").waitFor();
+  await checkWidths(page);
+  await capture(page, "codex-question-mobile");
+});
+
+test("U2 Codex の質問表示、途中入力、停止と回答後の再開を画面を開いたまま反映する", async t => {
+  const { data, db, configs, run, linked } = gitLab(t);
+  const config = settings();
+  config.save(configs({ name: "音声メモ" }));
+  const root = join(data, "連携");
+  const service = boardService(db, config, run, { root });
+  await service.rescan({});
+  const send = async (name: string, turn = "a", tool?: string, id?: string) => {
+    const event = await receive(root, "codex", { hook_event_name: name, session_id: "sample", cwd: linked,
+      turn_id: turn, tool_name: tool, tool_use_id: id });
+    assert.ok(event);
+    service.tick();
+    // Windows で一時リポジトリを片付ける前に、通知による Git 走査を終える。
+    await service.idle();
+    return event.worktreeId;
+  };
+  const id = await send("UserPromptSubmit");
+  const page = await browser(t, service);
+  const row = page.locator("#" + id);
+  const detail = page.locator(".inspector .session");
+  const counts = page.locator(".metrics b");
+  await row.click();
+  await detail.locator(".working").waitFor();
+  await send("PostToolUse", "a", "request_user_input_async", "first");
+  await detail.locator(".waiting").waitFor();
+  await row.locator(".waiting").waitFor();
+  assert.equal(await row.locator(".working").count(), 1);
+  assert.equal(await counts.nth(2).innerText(), "1");
+  await send("UserPromptSubmit");
+  await row.locator(".waiting").waitFor({ state: "detached" });
+  await detail.locator(".waiting").waitFor({ state: "detached" });
+  assert.equal(await detail.locator(".working").count(), 1);
+  await send("PreToolUse", "a", "request_user_input", "second");
+  await row.locator(".waiting").waitFor();
+  await detail.locator(".waiting").waitFor();
+  assert.equal(await row.locator(".working").count(), 0);
+  assert.equal(await counts.nth(2).innerText(), "0");
+  await send("PostToolUse", "a", "request_user_input", "second");
+  await row.locator(".working").waitFor();
+  await detail.locator(".working").waitFor();
+  assert.equal(await detail.locator(".waiting").count(), 0);
+  await send("PostToolUse", "a", "request_user_input_async", "third");
+  await send("Stop");
+  await detail.getByRole("button", { name: "対応済みにする" }).waitFor();
+  assert.equal(await row.locator(".working").count(), 0);
+  assert.equal(await row.locator(".waiting").count(), 1);
+  assert.doesNotMatch(await detail.innerText(), /Claude/);
+  await detail.getByRole("button", { name: "対応済みにする" }).click();
+  await row.getByText("対応済み", { exact: true }).waitFor();
+  await send("UserPromptSubmit", "b");
+  await detail.locator(".working").waitFor();
+  assert.equal(await detail.locator(".question-action").count(), 0);
+});
+
 test("U2 回答不要の質問を詳細で対応済みにし、再表示と取り消しを狭幅でも確認する", async t => {
   const service = samples(t, true);
   const page = await browser(t, service);
@@ -1061,6 +1152,7 @@ test("U2 Claude の設計中の質問を要確認に出し、次の依頼で回�
       last_assistant_message: message });
     assert.ok(event);
     service.tick();
+    await service.idle();
     return event;
   };
   const { worktreeId, turnRef } = await send("UserPromptSubmit");

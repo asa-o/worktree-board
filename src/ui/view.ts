@@ -24,7 +24,8 @@ export const states: Record<Activity, string> = {
 };
 export const notifications: Record<ActivityEvent["kind"], string> = {
   "session.started": "セッション開始", "session.ended": "セッション終了", "turn.started": "処理開始",
-  "turn.stopped": "応答終了", "turn.question": "質問で終了（推定）", "turn.interrupted": "中断", "turn.failed": "応答エラー", "tool.used": "ツール実行",
+  "turn.stopped": "応答終了", "turn.question": "質問を残して終了", "turn.interrupted": "中断", "turn.failed": "応答エラー", "tool.used": "ツール実行",
+  "question.asked": "質問を表示して処理を継続", "question.waiting": "質問で処理を一時停止", "question.resolved": "回答待ちを解除",
   "tool.failed": "ツールエラー", "permission.requested": "承認要求", "child.started": "子の開始", "child.stopped": "子の終了",
 };
 export interface Filters {
@@ -100,8 +101,12 @@ export function live(s: Session) {
   return s.state === "running" || s.state === "permission";
 }
 
+export function sessionStates(s: Session): Activity[] {
+  return s.awaitingReply ? [s.state, "awaiting_answer"] : [s.state];
+}
+
 export function primary(sessions: Session[]) {
-  return sessions.find(s => s.state === "permission") ?? sessions.find(s => !s.parent && live(s)) ??
+  return sessions.find(s => s.state === "permission") ?? sessions.find(s => s.awaitingReply) ?? sessions.find(s => !s.parent && live(s)) ??
     sessions.find(live) ?? sessions.find(s => s.state === "awaiting_answer") ?? sessions.find(s => !s.parent) ?? sessions[0];
 }
 
@@ -145,7 +150,8 @@ export function concern({ snapshot: s, archived, sessions, progress, stalledSinc
   if (task?.verification?.status === "failed") return [1, "検証失敗"];
   if (progress?.pending) return [2, "関連付け待ち"];
   if (active.some(a => a.state === "permission")) return [2, "元の製品で承認を確認"];
-  if (active.some(a => a.state === "awaiting_answer")) return [2, "Claude の質問を確認"];
+  const asking = active.find(a => a.awaitingReply || a.state === "awaiting_answer");
+  if (asking) return [2, asking.source === "codex" ? "Codex の質問を確認" : "Claude の質問を確認"];
   if (task?.stage === "awaiting_merge") return [2, included(s) ? "取り込みを確認・完了報告待ち" : "取り込み待ち"];
   if (task?.stage === "awaiting_review" || task?.stage === "on_hold") return [2, task.next ?? stages[task.stage]];
   if (task?.stage === "done" && s.integration.state === "outside") return [2, "完了報告後も履歴外"];
@@ -199,7 +205,7 @@ function contains(row: BoardRow, project: Project, terms: string[]) {
     task?.verification?.checked, task?.verification?.remaining, concern(row)[1],
     s.targetHead, s.base?.target, s.base?.targetHead, s.originHead, s.integration.firstIncluded, s.integration.mapped,
     isMain(s) ? "メイン" : "", comparisonLabel(s), attention(s, row.sessions),
-    ...row.sessions.flatMap(a => [products[a.source], states[a.state]])].join(" "));
+    ...row.sessions.flatMap(a => [products[a.source], ...sessionStates(a).map(state => states[state])])].join(" "));
   return terms.every(term => text.includes(term));
 }
 

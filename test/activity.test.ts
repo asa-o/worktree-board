@@ -196,6 +196,119 @@ for (const source of products) {
   });
 }
 
+test("A1 Codex の非同期質問は作業と併記し、同じターンの入力で質問だけを解除する", async t => {
+  const { service, send, advance, detail, folder, db, root } = await prepare(t);
+  const turn = { turn_id: "turn-one" };
+  const ask = { ...turn, tool_name: "request_user_input_async", tool_use_id: "private-call",
+    tool_input: { questions: [{ title: secret }] }, tool_response: secret };
+  const start = await send("codex", "UserPromptSubmit", turn);
+  assert.equal(await send("codex", "PreToolUse", ask), undefined);
+  const question = await send("codex", "PostToolUse", ask);
+  assert.equal(question?.kind, "question.asked");
+  await send("codex", "PostToolUse", ask);
+  for (const dir of [folder, join(root, "cursors")]) {
+    for (const name of readdirSync(dir)) {
+      assert.doesNotMatch(readFileSync(join(dir, name), "utf8"), /example-test-only|private-call|request_user_input|turn-one/);
+    }
+  }
+  advance();
+  const current = () => detail().row.sessions[0]!;
+  assert.equal(detail().row.sessions.length, 1);
+  assert.equal(current().state, "running");
+  assert.equal(current().awaitingReply, true);
+  assert.equal(current().questionId, undefined);
+  assert.deepEqual(concern(detail().row), [2, "Codex の質問を確認"]);
+  const search = () => select(service.list(false), { ...initial, query: "Codex 処理中 回答待ち" });
+  assert.deepEqual(search().counts.slice(0, 3), [1, 1, 1]);
+  await send("codex", "PermissionRequest", turn);
+  advance();
+  assert.equal(current().state, "permission");
+  assert.equal(current().awaitingReply, true);
+  await send("codex", "PostToolUse", { ...turn, tool_name: "exec_command", tool_use_id: "other" });
+  await send("codex", "SessionStart");
+  advance();
+  assert.equal(search().rows.length, 1);
+  advance(600000);
+  assert.equal(current().state, "awaiting_answer");
+  assert.equal(search().rows.length, 0);
+  await send("codex", "PostToolUse", { ...turn, tool_use_id: "again" });
+  advance();
+  assert.equal(search().rows.length, 1);
+  const reply = await send("codex", "UserPromptSubmit", { ...turn, prompt: secret });
+  assert.equal(reply?.turnRef, start?.turnRef);
+  assert.equal(reply?.kind, "question.resolved");
+  advance();
+  assert.equal(search().rows.length, 0);
+  assert.equal(current().state, "running");
+  assert.equal(current().awaitingReply, undefined);
+  // 解除後に遅れて同じツール通知が届いても、応答終了時に質問を復活させない。
+  await send("codex", "PostToolUse", ask);
+  assert.equal((await send("codex", "Stop", turn))?.kind, "turn.stopped");
+  advance();
+  assert.equal(current().state, "stopped");
+  assert.deepEqual(detail().activity.map(e => e.kind).filter(k => k.startsWith("question.")),
+    ["question.resolved", "question.asked"]);
+  assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM events").all()), /example-test-only|private-call|turn-one/);
+  await service.close();
+});
+
+test("A1 Codex の同期質問は回答待ちだけを示し、対応するツールの終了で再開する", async t => {
+  const { service, send, advance, detail } = await prepare(t);
+  const turn = { turn_id: "turn-one" };
+  const ask = { ...turn, tool_name: "request_user_input", tool_use_id: "one" };
+  const current = () => detail().row.sessions[0]!;
+  await send("codex", "UserPromptSubmit", turn);
+  assert.equal(await send("claude", "PreToolUse", ask), undefined);
+  assert.equal(await send("codex", "PreToolUse", { ...ask, agent_id: "child" }), undefined);
+  assert.equal(await send("codex", "PreToolUse", { ...ask, tool_name: "exec_command" }), undefined);
+  assert.equal((await send("codex", "PreToolUse", ask))?.kind, "question.waiting");
+  await send("codex", "PostToolUse", { ...ask, tool_use_id: "other" });
+  advance();
+  assert.equal(current().state, "awaiting_answer");
+  assert.equal(current().questionId, undefined);
+  assert.deepEqual(select(service.list(false), { ...initial, query: "回答待ち" }).counts.slice(0, 3), [1, 1, 0]);
+  assert.equal((await send("codex", "PostToolUse", ask))?.kind, "question.resolved");
+  advance();
+  assert.equal(current().state, "running");
+  assert.equal(current().awaitingReply, undefined);
+  await send("codex", "PreToolUse", { ...ask, tool_use_id: "two" });
+  await send("codex", "Interrupt", turn);
+  advance();
+  assert.equal(current().state, "interrupted");
+  assert.equal(current().awaitingReply, undefined);
+  await service.close();
+});
+
+test("A2 Codex の未返信の質問は停止後だけ対応済みにでき、次の依頼や古い通知と混同しない", async t => {
+  const { service, send, advance, detail, id } = await prepare(t);
+  const ask = { turn_id: "a", tool_name: "request_user_input_async", tool_use_id: "async" };
+  const current = () => detail().row.sessions[0]!;
+  await send("codex", "UserPromptSubmit", { turn_id: "a" });
+  await send("codex", "PostToolUse", ask);
+  await send("codex", "Stop", { turn_id: "old" });
+  await send("codex", "Stop", { turn_id: "a" });
+  advance();
+  assert.equal(current().state, "awaiting_answer");
+  assert.equal(current().missingReport, true);
+  const questionId = current().questionId;
+  assert.ok(questionId);
+  service.changeQuestion(id, { questionId, handled: true });
+  assert.equal(current().state, "question_handled");
+  service.changeQuestion(id, { questionId, handled: false });
+  assert.equal(current().state, "awaiting_answer");
+  await send("codex", "UserPromptSubmit", { turn_id: "b" });
+  await send("codex", "PostToolUse", { ...ask, tool_use_id: "late" });
+  await send("codex", "PostToolUse", { ...ask, turn_id: "b", tool_name: "send_message_to_user_async", tool_use_id: "info" });
+  advance();
+  assert.equal(current().state, "running");
+  assert.equal(current().awaitingReply, undefined);
+  assert.throws(() => service.changeQuestion(id, { questionId, handled: true }));
+  await send("codex", "Stop", { turn_id: "b" });
+  advance();
+  assert.equal(current().state, "stopped");
+  await service.close();
+});
+
 test("A1 Claude の質問は回答待ちとし、本文を残さず、報告漏れと次の依頼を独立して扱う", async t => {
   const { service, root, folder, db, send, advance, detail, id } = await prepare(t);
   const first = await send("claude", "UserPromptSubmit");
@@ -556,6 +669,8 @@ test("導入は受信済みの種類だけを追記する差分で、既存の�
     assert.deepEqual(diff.append.SessionStart, [{ hooks: [definition] }]);
     assert.equal(diff.append.WorktreeCreate, undefined);
     assert.equal(!!diff.append.Interrupt, source === "codex");
+    assert.deepEqual(diff.append.PreToolUse, source === "codex" ?
+      [{ matcher: "^request_user_input$", hooks: [definition] }] : undefined);
     assert.equal(!!diff.append.PostToolUseFailure, source === "claude");
     assert.ok(!JSON.stringify(diff).includes(secret));
     assert.ok(definition.command.includes("保存 先"));

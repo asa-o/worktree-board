@@ -45,6 +45,8 @@ export interface Session {
   key: string;
   parent: string | null;
   state: Activity;
+  /** 稼働・承認要求と同時に表示する、応答途中の質問。 */
+  awaitingReply?: boolean;
   questionId?: string;
   at: string;
   missingReport: boolean;

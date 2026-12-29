@@ -41,7 +41,7 @@ function responses(res: ServerResponse, id: string, tool?: Tool) {
   send(res, "response.completed", { response: { ...response, status: "completed", output: [item] } });
 }
 
-export const scenarios = ["normal", "denied", "untrusted", "unsupported", "stopped", "interrupt", "move", "question"] as const;
+export const scenarios = ["normal", "denied", "untrusted", "unsupported", "stopped", "interrupt", "move", "question", "async-question"] as const;
 export type Scenario = typeof scenarios[number];
 
 export type Step = (round: number, input: string, last: string, tools: string) =>
@@ -81,6 +81,11 @@ export async function endpoint(product: Source, lab: Lab, scenario: Scenario, st
     const reportAt = scenario === "normal" ? 3 : scenario === "interrupt" || scenario === "move" ? 2 : 1;
     if (step) {
       tool = await step(seen.requests, JSON.stringify(input), last, tools);
+    } else if (product === "codex" && seen.requests === 1 && (scenario === "question" || scenario === "async-question")) {
+      tool = scenario === "async-question" ?
+        { name: "request_user_input_async", input: { questions: [{ title: "配色は？", options: ["青", "赤"] }] } } :
+        { name: "request_user_input", input: { questions: [{ id: "color", header: "配色", question: "配色は？",
+          options: [{ label: "青", description: "寒色" }, { label: "赤", description: "暖色" }] }] } };
     } else if (scenario === "move" && seen.requests === 1) {
       tool = { name: "Bash", input: { command: "cd '../../" + trees.main + "' && pwd" } };
     } else if (scenario === "normal" && seen.requests === 1) {

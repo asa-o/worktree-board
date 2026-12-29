@@ -8,8 +8,14 @@ const states = {
   "session.started": "idle", "session.ended": "ended", "turn.started": "running",
   "turn.stopped": "stopped", "turn.question": "awaiting_answer", "turn.interrupted": "interrupted", "turn.failed": "failed",
   "tool.used": "running", "tool.failed": "running", "permission.requested": "permission",
+  "question.asked": "running", "question.waiting": "running", "question.resolved": "running",
   "child.started": "running", "child.stopped": "ended",
 } as const;
+
+// 同じ応答の質問とその解除だけを照合する。並行するツールや保留・再送で上書きしない。
+const latestQuestion = `(SELECT e.kind FROM events e WHERE e.source=b.source AND e.session_key=b.session_key
+  AND e.turn_ref=b.turn_ref AND e.worktree_id=b.worktree_id AND e.held IS NULL
+  AND e.kind LIKE 'question.%' ORDER BY e.seq DESC LIMIT 1)`;
 
 interface Binding {
   id: number;
@@ -42,6 +48,7 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
   const changed = new Set<string>();
   const rescan = new Set<string>();
   const current = db.prepare("SELECT * FROM bindings WHERE source=? AND session_key=? ORDER BY id DESC LIMIT 1");
+  const question = db.prepare(`SELECT ${latestQuestion} AS kind FROM bindings b WHERE id=?`);
   const insert = db.prepare(`INSERT INTO events(event_id,source,session_key,parent_key,ordinal,turn_ref,
     worktree_id,kind,observed_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING`);
   db.exec("BEGIN IMMEDIATE");
@@ -50,8 +57,10 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
         (a.ordinal ?? 0) - (b.ordinal ?? 0))) {
       const prior = current.get(e.source, e.sessionKey) as unknown as Binding | undefined;
       const held = hold(e, prior);
+      const kind = !held && e.source === "codex" && e.kind === "turn.stopped" && prior &&
+        question.get(prior.id)?.kind === "question.asked" ? "turn.question" : e.kind;
       if (!insert.run(e.eventId, e.source, e.sessionKey, e.parentKey ?? null, e.ordinal ?? 0, e.turnRef ?? null,
-        e.worktreeId, e.kind, e.observedAt, now, held).changes) continue;
+        e.worktreeId, kind, e.observedAt, now, held).changes) continue;
       changed.add(e.worktreeId);
       if (held) continue;
 
@@ -64,7 +73,7 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
       // 圧縮などによる SessionStart は、同じ場所で進行中の応答を待機に戻さない。
       const keep = active && !moved && e.kind === "session.started" &&
         (prior.state === "running" || prior.state === "permission");
-      const state = keep ? prior.state : states[e.kind];
+      const state = keep ? prior.state : states[kind];
       const end = state === "ended" ? e.observedAt : null;
       const turn = keep ? prior.turn_ref : e.turnRef ??
         (active && !moved && !e.kind.endsWith(".started") ? prior.turn_ref : null);
@@ -91,14 +100,14 @@ function short(key: string) { return key.slice(8, 16); }
 
 // 短縮表示が同じ会話も区別する。保持期限で通知履歴が消えた後も現在の質問を操作できる。
 function questionId(b: Record<string, unknown>) {
-  if (!isQuestion(b.state) || b.source !== "claude" || b.parent_key || b.ended_at || !b.turn_ref) return;
+  if (!isQuestion(b.state) || b.parent_key || b.ended_at || !b.turn_ref) return;
   return digest(String(b.session_key), "question", String(b.worktree_id), String(b.id), String(b.turn_ref),
     String(b.last_at), String(b.ordinal));
 }
 
 export function setQuestionHandled(db: DatabaseSync, place: string, id: string, handled: boolean) {
   const binding = db.prepare(`SELECT * FROM bindings WHERE worktree_id=? AND ended_at IS NULL
-    AND source='claude' AND parent_key IS NULL AND state IN ('awaiting_answer','question_handled')`)
+    AND parent_key IS NULL AND state IN ('awaiting_answer','question_handled')`)
     .all(place).find(b => questionId(b) === id);
   if (!binding) return false;
   const state = handled ? "question_handled" : "awaiting_answer";
@@ -111,7 +120,9 @@ export function setQuestionHandled(db: DatabaseSync, place: string, id: string, 
 
 export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) {
   const sessions = new Map<string, Session[]>();
-  for (const record of db.prepare(`SELECT b.*, EXISTS (
+  // 終了後は bindings に確定した状態だけを使い、履歴整理後も手動操作を維持する。
+  for (const record of db.prepare(`SELECT b.*,
+    CASE WHEN b.source='codex' AND b.state IN ('running','permission') THEN ${latestQuestion} END AS question_kind, EXISTS (
       SELECT 1 FROM events e WHERE e.seq=(
         SELECT seq FROM events WHERE worktree_id=b.worktree_id AND held IS NULL AND parent_key IS NULL
           AND kind LIKE 'turn.%' ORDER BY observed_at DESC, seq DESC LIMIT 1)
@@ -124,15 +135,20 @@ export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) 
     ORDER BY last_at DESC, id DESC`).iterate()) {
     const id = String(record.worktree_id);
     const values = sessions.get(id) ?? [];
-    const state = record.state as Activity;
+    let state = record.state as Activity;
     const at = String(record.last_at);
     const question = questionId(record);
+    if (["idle", "running", "permission"].includes(state) && now - Date.parse(at) >= silence) state = "stale";
+    const asking = record.question_kind === "question.asked" || record.question_kind === "question.waiting";
+    if (asking && (state === "stale" || (state === "running" && record.question_kind === "question.waiting"))) {
+      state = "awaiting_answer";
+    }
     values.push({
       source: record.source as Source, key: short(String(record.session_key)),
       parent: record.parent_key ? short(String(record.parent_key)) : null, at,
       missingReport: Boolean(record.missing_report),
       ...(question && { questionId: question }),
-      state: ["idle", "running", "permission"].includes(state) && now - Date.parse(at) >= silence ? "stale" : state,
+      state, ...(asking && state !== "awaiting_answer" && { awaitingReply: true }),
     });
     sessions.set(id, values);
   }

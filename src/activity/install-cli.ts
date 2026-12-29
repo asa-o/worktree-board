@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { source } from "../contracts.ts";
 import { boardFile } from "../git/storage.ts";
 import { integration } from "./install.ts";
+import { questionMatcher } from "./setup.ts";
 
 try {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
@@ -23,6 +24,7 @@ try {
     if (review.length) console.log("既存・変更済み・照合不能のため操作しません " + review.join("、"));
     if (changed.length) {
       console.log((remove ? "解除 " : "追加 ") + changed.join("、"));
+      if (changed.includes("PreToolUse")) console.log("PreToolUse は matcher " + questionMatcher + " に限定します。");
       console.log(JSON.stringify(definition, null, 2));
     }
     if (product === "codex") console.log("別の設定元との重複と /hooks での信頼状態は製品側で確認してください。");

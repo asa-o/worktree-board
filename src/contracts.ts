@@ -37,6 +37,7 @@ export const activityEvent = z.strictObject({
   worktreeId,
   kind: z.enum([
     "session.started", "session.ended", "turn.started", "turn.stopped", "turn.question", "turn.interrupted",
+    "question.asked", "question.waiting", "question.resolved",
     "turn.failed", "tool.used", "tool.failed", "permission.requested", "child.started", "child.stopped",
   ]),
   observedAt: z.iso.datetime({ precision: 3 }),

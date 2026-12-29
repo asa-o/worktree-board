@@ -9,6 +9,7 @@ import { locate } from "./locate.ts";
 
 const kinds = {
   SessionStart: "session.started", SessionEnd: "session.ended", UserPromptSubmit: "turn.started",
+  PreToolUse: "question.waiting",
   PostToolUse: "tool.used", PostToolUseFailure: "tool.failed", PermissionRequest: "permission.requested",
   Stop: "turn.stopped", StopFailure: "turn.failed", Interrupt: "turn.interrupted",
   SubagentStart: "child.started", SubagentStop: "child.stopped",
@@ -18,6 +19,7 @@ const input = z.object({
   hook_event_name: z.enum(Object.keys(kinds) as (keyof typeof kinds)[]),
   cwd: z.string().min(1).max(4096), session_id: key,
   event_id: key.nullish(), turn_id: key.nullish(), tool_use_id: key.nullish(),
+  tool_name: z.unknown().optional(),
   agent_id: key.nullish(), subagent_id: key.nullish(), parent_session_id: key.nullish(),
   is_subagent: z.boolean().optional(),
   last_assistant_message: z.unknown().optional(),
@@ -25,7 +27,38 @@ const input = z.object({
 const cursor = z.strictObject({
   ordinal: z.int().nonnegative(), at: z.string(), turn: turnRef.nullable(),
   ambiguous: z.boolean(), lastStart: z.string().nullable(),
+  question: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/), blocking: z.boolean() }).optional(),
 });
+
+// 質問・回答の本文は読まない。非同期の PostToolUse は質問の表示で、同期のものは待ちの終了。
+function codexQuestion(event: ActivityEvent, state: z.infer<typeof cursor>, previous: string | null,
+  value: z.infer<typeof input>, salt: string) {
+  if (event.uncertain || event.parentKey) return;
+  const pending = state.question;
+  if (previous !== state.turn) delete state.question;
+  if (!previous || previous !== event.turnRef) {
+    if (event.kind === "question.waiting") event.uncertain = "turn";
+    return;
+  }
+  if (event.kind === "turn.started" && pending && !pending.blocking) {
+    // 途中入力には開始と同じ turn_id が届く。開始の再送と同じIDで捨てない。
+    event.kind = "question.resolved";
+    event.eventId = `evt_${digest(salt, event.sessionKey, event.kind, pending.id)}`;
+    delete state.question;
+  } else if (value.tool_use_id && (event.kind === "question.waiting" || event.kind === "tool.used") &&
+      (value.tool_name === "request_user_input" || value.tool_name === "request_user_input_async")) {
+    const id = digest(salt, event.sessionKey, previous, value.tool_use_id);
+    if (event.kind === "question.waiting") {
+      state.question = { id, blocking: true };
+    } else if (value.tool_name === "request_user_input_async") {
+      state.question = { id, blocking: false };
+      event.kind = "question.asked";
+    } else if (pending?.blocking && pending.id === id) {
+      delete state.question;
+      event.kind = "question.resolved";
+    }
+  }
+}
 
 // Claude の Stop には質問専用のフラグがない。末尾の問いかけと、その後に選択肢だけが続く場合を拾う。
 // 本文はこの場で破棄し、会話ファイルを読みに行かない。
@@ -106,6 +139,10 @@ export async function receive(root: string, product: Source, raw: unknown, obser
   if (!parsed.success) return;
   const value = parsed.data;
   const kind = kinds[value.hook_event_name];
+  const agent = value.agent_id ?? value.subagent_id;
+  const child = kind.startsWith("child.") || value.is_subagent || agent || value.parent_session_id;
+  if (kind === "question.waiting" && (product !== "codex" || value.tool_name !== "request_user_input" ||
+      !value.turn_id || !value.tool_use_id || child)) return;
   if (product === "codex" && (kind === "tool.failed" || kind === "turn.failed")) return;
   let catalog;
   try {
@@ -117,12 +154,10 @@ export async function receive(root: string, product: Source, raw: unknown, obser
   if (!place) return;
   const salt = catalog.salt;
   const session = (...ids: string[]): ActivityEvent["sessionKey"] => `session_${digest(salt, product, ...ids)}`;
-  const agent = value.agent_id ?? value.subagent_id;
-  const child = kind.startsWith("child.") || value.is_subagent || agent || value.parent_session_id;
   const parent = session(value.parent_session_id ?? value.session_id);
   const sessionKey = agent ? session(value.parent_session_id ?? value.session_id, agent) : session(value.session_id);
   const turn = value.turn_id ? digest(salt, sessionKey, value.turn_id) : null;
-  const occurrence = value.event_id ?? (kind.startsWith("tool.") ? value.tool_use_id :
+  const occurrence = value.event_id ?? (kind.startsWith("tool.") || kind === "question.waiting" ? value.tool_use_id :
     kind.startsWith("turn.") ? turn : kind.startsWith("child.") ? agent : null);
   const event: ActivityEvent = {
     schemaVersion: 1, source: product, ...place, sessionKey, kind, observedAt,
@@ -136,9 +171,11 @@ export async function receive(root: string, product: Source, raw: unknown, obser
     const lock = target + ".lock";
     if (!await acquire(lock)) return recordFailure(root, product, "busy");
     try {
-      const state = statSync(target, { throwIfNoEntry: false }) ? cursor.parse(readFile(target, 2048)) :
+      const state: z.infer<typeof cursor> = statSync(target, { throwIfNoEntry: false }) ? cursor.parse(readFile(target, 2048)) :
         { ordinal: 0, at: "", turn: null, ambiguous: false, lastStart: null };
+      const previous = state.turn;
       numberEvent(event, state, salt);
+      if (product === "codex") codexQuestion(event, state, previous, value, salt);
       // 通常の Stop と同じイベントID・終了処理を使い、照合できた親の通知だけを区別する。
       if (product === "claude" && kind === "turn.stopped" && !child && !event.uncertain &&
           asksForReply(value.last_assistant_message)) event.kind = "turn.question";

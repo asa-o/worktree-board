@@ -4,7 +4,7 @@ import type { Board, BoardRow, Detail, Reception, Session } from "../board/model
 import type { Source } from "../contracts.ts";
 import type { Save } from "./api.ts";
 import { Modal } from "./Settings.tsx";
-import { included, live, notifications, primary, products, stages, stamp, states } from "./view.ts";
+import { included, live, notifications, primary, products, sessionStates, stages, stamp, states } from "./view.ts";
 
 const issues = {
   write: "受信箱への保存失敗", busy: "同時受信の待機時間超過", timeout: "受信時間超過",
@@ -65,11 +65,14 @@ export function ActivityCell({ row }: { row: BoardRow }) {
   const session = primary(row.sessions);
   const task = row.progress?.task;
   // 同じ場所で別のセッションが進行中でも、承認要求や回答待ちを件数の中に隠さない。
-  const visible = session ? [session] : [];
-  for (const s of row.sessions) {
-    if ((live(s) || s.state === "awaiting_answer") && !visible.some(v => v.state === s.state)) visible.push(s);
-  }
-  const count = row.sessions.filter(s => !visible.includes(s) && s.state !== "ended" && s.state !== "moved").length;
+  const shown = new Set<Session["state"]>();
+  const visible = (session ? [session, ...row.sessions.filter(s => s !== session)] : []).flatMap(s => {
+    if (s !== session && !live(s) && s.state !== "awaiting_answer") return [];
+    const badges = sessionStates(s).filter(state => !shown.has(state));
+    for (const state of badges) shown.add(state);
+    return badges.length ? [{ s, badges }] : [];
+  });
+  const count = row.sessions.filter(s => !visible.some(v => v.s === s) && s.state !== "ended" && s.state !== "moved").length;
   const archived = row.archived === "task" ? "保管済み" : row.archived === "ended" ? "登録終了" : "監視停止";
   return <span className="activity">
     {task && <>
@@ -82,11 +85,11 @@ export function ActivityCell({ row }: { row: BoardRow }) {
       {!task && <small>{session ? products[session.source] : "最終記録"}</small>}
     </> : <>
       {!!(row.progress?.pending || row.progress?.conflicts) && <Waiting label="報告の判断待ち" />}
-      {visible.map(s => <span className="activity-item" key={s.state}>
+      {visible.map(({ s, badges }) => <span className="activity-item" key={badges[0]}>
         {(task?.source !== s.source || visible.length > 1) && <span>
           {s.source === "claude" ? "Claude" : "Codex"}{s.parent && "（子）"}
         </span>}
-        <SessionState state={s.state} />
+        {badges.map(state => <SessionState key={state} state={state} />)}
       </span>)}
       {count > 0 && <small>ほか {count}件</small>}
       {!session && <small>未接続</small>}
@@ -95,8 +98,8 @@ export function ActivityCell({ row }: { row: BoardRow }) {
   </span>;
 }
 
-function QuestionAction({ place, questionId, handled, save }: {
-  place: string; questionId: string; handled: boolean; save: Save;
+function QuestionAction({ place, questionId, handled, source, save }: {
+  place: string; questionId: string; handled: boolean; source: Source; save: Save;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -109,6 +112,7 @@ function QuestionAction({ place, questionId, handled, save }: {
   }
   return <div className="question-action">
     <small role="status">{handled ? "ボード上で対応済みにしました。" :
+      source === "codex" ? "質問の後に入力がないまま処理が終了しました。返信が不要なら対応済みにできます。" :
       "Claude の返答から回答待ちと推定しました。返信が不要な場合も、ここで対応済みにできます。"}</small>
     <button className={handled ? "secondary" : "primary"} disabled={saving} onClick={change}>
       {handled ? <Undo2 /> : <Check />}{saving ? "保存中…" : handled ? "回答待ちに戻す" : "対応済みにする"}
@@ -123,10 +127,14 @@ export function Sessions({ row, save }: { row: BoardRow; save: Save }) {
     <h3>担当と稼働<span>{sessions.length ? sessions.length + " セッション" : "未接続"}</span></h3>
     {sessions.map(s => <div className="session" key={s.questionId ?? s.source + s.key}>
       <span>{products[s.source]} <code>{s.key}</code>{s.parent && "（子）"}</span>
-      <SessionState state={s.state} archived={!!row.archived} />
+      <span className="session-states">{sessionStates(s).map(state =>
+        <SessionState key={state} state={state} archived={!!row.archived} />)}</span>
       <small>{stamp(s.at)}{s.parent && " ・ 親 " + s.parent}
         {s.missingReport && <span className="warning"> ・ 今回の報告なし</span>}</small>
-      {!row.archived && s.questionId && <QuestionAction place={row.id} questionId={s.questionId}
+      {!row.archived && s.awaitingReply && <small>Codex で質問を確認してください。次の入力で回答待ちを解除します。</small>}
+      {!row.archived && s.source === "codex" && s.state === "awaiting_answer" && !s.questionId &&
+        <small>Codex で質問を確認してください。</small>}
+      {!row.archived && s.questionId && <QuestionAction place={row.id} questionId={s.questionId} source={s.source}
         handled={s.state === "question_handled"} save={save} />}
     </div>)}
     {!row.archived && sessions.filter(s => !s.parent && live(s)).length > 1 &&

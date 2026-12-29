@@ -32,8 +32,9 @@ export function extract(board: Board, project: string, allow: Field[], identify:
     const activity: Row["activity"] = [];
     for (const session of sessions) {
       const child = !!session.parent;
-      // 質問の推定はローカル表示に限り、共有先には従来の応答終了として集計する。
-      const state = isQuestion(session.state) ? "stopped" : session.state;
+      // 質問はローカル表示に限定。応答途中の入力待ちは共有先で応答終了にしない。
+      const state = isQuestion(session.state) ?
+        (session.source === "codex" && !session.questionId ? "idle" : "stopped") : session.state;
       const found = activity.find(a => a.source === session.source && a.child === child && a.state === state);
       if (found) {
         found.count++;
