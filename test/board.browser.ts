@@ -739,14 +739,30 @@ test("初回走査中、初回コミット前、取得失敗と bare の管理�
   const page = await browser(t, service);
   const scan = service.rescan({});
   const row = page.locator(".main-tree");
+  const actions = page.locator(".actions");
+  const refresh = actions.getByRole("button", { name: "再取得" });
+  const status = actions.getByRole("status");
   try {
     await row.getByText("詳細を取得中…").waitFor();
     assert.equal(await row.locator(".main-badge").count(), 1);
     assert.equal(await page.locator("button.row").count(), 0);
+    // 自動走査を受信しても、右上の表示と再取得ボタンはそのまま。
+    assert.equal(await status.textContent(), "");
+    assert.equal(await refresh.locator(".spin").count(), 0);
+    assert.ok(await refresh.isEnabled());
+    const request = page.waitForRequest("**/api/rescan");
+    await refresh.click();
+    await request;
+    assert.equal(await status.textContent(), "Git を走査中…");
+    assert.equal(await refresh.locator(".spin").count(), 1);
+    assert.ok(await refresh.isDisabled());
   } finally {
     resume.resolve();
     await scan;
   }
+  await refresh.locator(".spin").waitFor({ state: "detached" });
+  assert.ok(await refresh.isEnabled());
+  assert.equal(await status.textContent(), "");
   await row.getByText("判定保留").waitFor();
   assert.match(await row.innerText(), /初回コミット前/);
   assert.doesNotMatch(await row.innerText(), /基準ブランチ|→/);
@@ -773,6 +789,17 @@ test("初回走査中、初回コミット前、取得失敗と bare の管理�
   assert.equal(await page.locator(".commit-line").count(), 0);
   assert.doesNotMatch(await row.innerText(), /基準ブランチ|変更なし/);
   assert.equal(await page.locator(".metrics b").last().innerText(), "0");
+});
+
+test("U2 手動の再取得が失敗しても走査表示を止め、失敗理由を残す", async t => {
+  const page = await browser(t, samples(t));
+  await page.route("**/api/rescan", route => route.fulfill({ status: 500, json: { error: "手動再取得の試験エラー" } }));
+  const refresh = page.locator(".actions").getByRole("button", { name: "再取得" });
+  await refresh.click();
+  await page.getByText("手動再取得の試験エラー").waitFor();
+  assert.equal(await page.locator(".actions .spin").count(), 0);
+  assert.equal(await page.locator(".actions [role=status]").textContent(), "");
+  assert.ok(await refresh.isEnabled());
 });
 
 test("U1 104件・狭幅・広幅で検索、マウス選択、キーボード開閉、終了履歴を確認する", async t => {

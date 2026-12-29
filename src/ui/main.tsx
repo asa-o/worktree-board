@@ -234,6 +234,7 @@ function App() {
   const [memoScope, openMemos] = useState<string | null>(null);
   const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const previousFilters = useRef(filters);
   const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, graphId === null ? selected ?? null : null);
   const view = board && select(board, filters);
@@ -262,8 +263,10 @@ function App() {
   }
   async function rescan() {
     setMessage("");
+    setRefreshing(true);
     try { await save("rescan", {}); }
     catch (e) { setMessage((e as Error).message); }
+    finally { setRefreshing(false); }
   }
   const register = () => setDialog("register");
   const dismiss = () => setDialog(null);
@@ -320,10 +323,10 @@ function App() {
             {filters.history ? "保存した記録" : filters.scope === "すべて" ? "メインと追加の作業場所" : filters.scope}</p>
         </div>
         <div className="actions">
-          <small role="status">{board.scanning ? "Git を走査中…" : !board.observedAt && "未走査"}</small>
+          <small role="status">{refreshing ? "Git を走査中…" : !board.observedAt && !board.scanning && "未走査"}</small>
           <MemoButton open={() => openMemos(current?.id ?? "")} />
-          <button className="primary" disabled={board.scanning || !projects.length} onClick={rescan}>
-            <RefreshCw className={board.scanning ? "spin" : ""} />再取得</button>
+          <button className="primary" disabled={refreshing || !projects.length} onClick={rescan}>
+            <RefreshCw className={refreshing ? "spin" : ""} />再取得</button>
         </div>
       </div>
       {warning && <p className="notice warning" role="status">{warning}</p>}
