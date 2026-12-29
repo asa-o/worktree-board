@@ -81,6 +81,52 @@ test("プロジェクトの追加は専用の登録画面、設定は選択中�
   }
 });
 
+test("未登録の3項目と編集内容を保存データの往復で失わず、登録成功と明示クリアで空にする", async t => {
+  const { main, run, db } = gitLab(t);
+  const service = boardService(db, settings(), run);
+  const page = await browser(t, service);
+  const dialog = page.getByRole("dialog");
+  const add = page.getByRole("button", { name: "プロジェクトを追加" });
+  const settingsButton = page.getByRole("button", { name: "プロジェクト設定" });
+  const storage = dialog.getByRole("button", { name: "保存データ" });
+  const path = dialog.getByLabel(/絶対パス/);
+  const name = dialog.getByLabel(/表示名/);
+  const target = dialog.getByLabel(/既定の比較先/);
+  const values = () => Promise.all([path, name, target].map(input => input.inputValue()));
+  await page.setViewportSize({ width: 390, height: 840 });
+  await add.click();
+  await path.fill(main);
+  await name.fill("週末の日記");
+  await target.fill("main");
+  await page.keyboard.press("Escape");
+  await settingsButton.click();
+  await storage.click();
+  await dialog.getByRole("button", { name: "設定を閉じる" }).click();
+  assert.equal(service.list(false).projects.length, 0);
+  assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes("週末の日記")), false);
+  await add.click();
+  assert.deepEqual(await values(), [main, "週末の日記", "main"]);
+  await dialog.getByRole("button", { name: "登録して走査" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await add.click();
+  assert.deepEqual(await values(), ["", "", ""]);
+  await path.fill(main);
+  await dialog.getByRole("button", { name: "登録して走査" }).click();
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await path.inputValue(), main);
+  await dialog.getByRole("button", { name: "入力をクリア" }).click();
+  assert.deepEqual(await values(), ["", "", ""]);
+  await page.keyboard.press("Escape");
+  await settingsButton.click();
+  await name.fill("変更中");
+  await target.fill("develop");
+  await storage.click();
+  await dialog.getByRole("button", { name: "登録済み" }).click();
+  assert.equal(await name.inputValue(), "変更中");
+  assert.equal(await target.inputValue(), "develop");
+  assert.equal(service.list(false).projects[0]?.name, "週末の日記");
+});
+
 test("U1 100件・狭幅・広幅で検索、マウス選択、キーボード開閉、終了履歴を確認する", async t => {
   const page = await browser(t, samples(t, true));
   const search = page.getByRole("searchbox");

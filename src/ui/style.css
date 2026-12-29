@@ -297,7 +297,7 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
 .timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
 .timeline li > svg { position: absolute; left: -10px; background: white; color: var(--teal); width: 19px; height: 19px; }
 .settings { padding: 21px 24px; }
-.settings header, .settings > label { margin-bottom: 16px; }
+.settings header, .editing > label { margin-bottom: 16px; }
 .settings footer { justify-content: flex-end; flex-wrap: wrap; }
 .settings .link { margin-right: auto; }
 .settings h2 svg { color: var(--teal); width: 21px; height: 21px; }

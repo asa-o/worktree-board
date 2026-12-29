@@ -9,7 +9,7 @@ import { reasons } from "../git/labels.ts";
 import { useBoard } from "./api.ts";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, ProjectMark, Result } from "./Detail.tsx";
-import { Modal, Registration, Settings } from "./Settings.tsx";
+import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
   branchName, categories, changed, changes, changeText, clock, concern, initial, latest, loadFilters, orders,
   products, select, stages, stamp, title, type Filters,
@@ -175,6 +175,7 @@ function App() {
   const [selected, choose] = useState<string | null>(null);
   const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
   const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
+  const [draft, setDraft] = useState(emptyRegistration);
   const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
   const first = useRef(true);
@@ -274,7 +275,8 @@ function App() {
           <Modal drawer close={close} label="作業場所の詳細"><div className="inspector">{inspector}</div></Modal>)}
       </div>
     </main>
-    {dialog === "register" && <Registration busy={board.scanning} close={dismiss} save={save} />}
+    {dialog === "register" && <Registration initial={draft} busy={board.scanning} save={save}
+      dismiss={value => { setDraft(value); dismiss(); }} />}
     {dialog === "settings" && <Settings projects={board.projects} current={filters.project} register={register}
       retention={board.retention} busy={board.scanning}
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
