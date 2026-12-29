@@ -58,15 +58,20 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     if (url === "/api/overview" || url === "/api/history") return service.list(url === "/api/history");
     if (url === "/api/diagnostics") return service.diagnostics();
     if (url === "/api/events") return stream(service, response);
+    const remove = /^\/api\/repositories\/([\w-]+)\/erasure$/.exec(url!);
+    if (remove) return service.removal(remove[1]!);
     const match = /^\/api\/worktrees\/([\w-]+)$/.exec(url!);
     if (match) return service.detail(match[1]!);
   }
   if (method === "POST" || method === "PATCH") {
     const input = await body(request);
     const edit = /^\/api\/repositories\/([\w-]+)$/.exec(url!);
+    const remove = /^\/api\/repositories\/([\w-]+)\/erasure$/.exec(url!);
     const check = /^\/api\/worktrees\/([\w-]+)\/recheck$/.exec(url!);
     const task = /^\/api\/tasks\/([\w-]+)\/(reports|links)$/.exec(url!);
     if (method === "POST" && url === "/api/rescan") await service.rescan(input);
+    else if (method === "POST" && url === "/api/retention") service.keep(input);
+    else if (method === "POST" && remove) service.removal(remove[1]!, input);
     else if (method === "POST" && task && task[2] === "reports") return service.correct(task[1]!, input);
     else if (method === "POST" && task) await service.changeLink(task[1]!, input);
     else if (method === "POST" && url === "/api/repositories") await service.configure(null, input);

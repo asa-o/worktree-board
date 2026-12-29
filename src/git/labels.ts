@@ -6,6 +6,7 @@ export const labels: Record<Integration["state"], string> = {
 };
 
 export const reasons: Record<Integration["reason"], string> = {
+  inspecting: "詳細を取得中",
   same: "同じ先端", ancestor: "祖先", mapping: "旧IDが一致", tree: "同じツリー", patches: "全パッチ一致",
   partial: "一部のパッチが一致", merge: "マージを含む", different: "先端が未包含",
   no_target: "比較先未設定", unborn: "初回コミット前", shallow: "浅い履歴", unrelated: "共通祖先不明",

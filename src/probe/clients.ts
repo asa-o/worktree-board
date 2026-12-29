@@ -1,11 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { channel, initialize, interruptClaude, interruptCodex } from "./control.ts";
 import type { endpoint, Scenario } from "./endpoint.ts";
 import type { Source } from "../contracts.ts";
-import { additions, progressServer } from "../activity/setup.ts";
+import { isDeepStrictEqual } from "node:util";
+import { integration } from "../activity/install.ts";
+import { handler as boardHandler, progressServer } from "../activity/setup.ts";
 import type { Lab } from "./lab.ts";
 import { hookNames, ProbeError } from "./layout.ts";
 
@@ -36,18 +38,24 @@ function hooks(product: Source, lab: Lab, activity?: string, progress = false) {
   ]));
   const commands = [handler.command, peer.command];
   let count = hookNames(product).length + 1;
-  if (activity) {
-    const diff = additions(product, activity, { hooks: settings });
-    for (const [name, groups] of Object.entries(diff.append)) {
-      settings[name]!.push(...groups);
-      commands.push(groups[0]!.hooks[0]!.command);
-      count++;
-    }
-  }
   const file = join(product === "claude" ? lab.env.CLAUDE_CONFIG_DIR : lab.env.CODEX_HOME,
     product === "claude" ? "settings.json" : "hooks.json");
   writeFileSync(file, quote({ hooks: settings }));
-  return { file, commands, count };
+  if (!activity) return { file, commands, count };
+  if (!activity.endsWith(".hooks")) throw new ProbeError("試験用の保存先を確認できません");
+  const db = activity.slice(0, -6);
+  const plan = integration(product, "hooks", file, db);
+  const backup = join(dirname(file), plan.apply(plan.preview.code!));
+  commands.push(boardHandler(product, activity).command);
+  count += plan.preview.changed.length;
+  return { file, commands, count, remove() {
+    const undo = integration(product, "hooks", file, db, backup);
+    undo.apply(undo.preview.code!);
+    if (!isDeepStrictEqual(JSON.parse(readFileSync(file, "utf8")), { hooks: settings })) {
+      throw new ProbeError("解除後のフック設定が一致しません");
+    }
+    return true;
+  } };
 }
 
 function codexConfig(lab: Lab, base: string, scenario: Scenario, file?: string) {
@@ -154,5 +162,6 @@ export async function probe(product: Source, lab: Lab, api: Awaited<ReturnType<t
     child.stderr.resume();
     child.stdout.setEncoding("utf8").on("data", (part: string) => { replied ||= part.includes("試験終了"); });
   }
-  return { version: version.stdout.match(/\d+\.\d+\.\d+/)?.[0], code: await closed, replied };
+  return { version: version.stdout.match(/\d+\.\d+\.\d+/)?.[0], code: await closed, replied,
+    removed: definitions.remove?.() };
 }

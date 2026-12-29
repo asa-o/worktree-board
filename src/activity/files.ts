@@ -33,11 +33,11 @@ export function readFile(file: string, limit: number) {
 
 export function publish(file: string, data: unknown) {
   const temp = join(dirname(file), randomUUID() + ".tmp");
-  writeFileSync(temp, JSON.stringify(data), { flag: "wx", mode: 0o600, flush: true });
   try {
+    writeFileSync(temp, JSON.stringify(data), { flag: "wx", mode: 0o600, flush: true });
     renameSync(temp, file);
   } catch (error) {
-    unlinkSync(temp);
+    if (lstatSync(temp, { throwIfNoEntry: false })) unlinkSync(temp);
     throw error;
   }
 }

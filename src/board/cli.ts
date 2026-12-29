@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { openBoard, StorageError } from "../git/database.ts";
+import { lockWriter, openBoard, StorageError } from "../git/database.ts";
 import { boardFile, databasePath } from "../git/storage.ts";
 import { serve } from "./server.ts";
 import { boardService } from "./service.ts";
@@ -19,20 +19,23 @@ async function start() {
   const port = z.coerce.number().int().min(0).max(65535).parse(values.port ?? 47831);
   const file = boardFile(values.db);
   const config = settings(values.config ? resolve(values.config) : file === ":memory:" ? undefined : file + ".json");
-  const db = openBoard(databasePath(file, config.repositories, false));
+  const path = databasePath(file, config.repositories, false);
+  using writer = lockWriter(path);
+  const db = openBoard(path);
   try {
     const service = boardService(db, config, undefined, file === ":memory:" ? {} : { root: file + ".hooks" });
     const server = await serve(service, port);
-    service.watch();
-    console.log("次の URL をブラウザで開いてください。認証情報を含むため共有しないでください。");
-    console.log(server.origin + "/#" + server.token);
-    console.log("画面での登録・比較先の変更は設定に保存されます。終了するには Ctrl+C を押してください。");
-    void service.rescan({}).catch(() => console.error("初回の走査に失敗しました。画面から再取得してください。"));
-    await new Promise<void>(done => {
-      process.once("SIGINT", done);
-      process.once("SIGTERM", done);
-    });
-    await server.close();
+    try {
+      service.watch();
+      console.log("次の URL をブラウザで開いてください。認証情報を含むため共有しないでください。");
+      console.log(server.origin + "/#" + server.token);
+      console.log("終了するには Ctrl+C を押してください。");
+      void service.rescan({}).catch(() => console.error("初回の走査に失敗しました。画面から再取得してください。"));
+      await new Promise<void>(done => {
+        process.once("SIGINT", done);
+        process.once("SIGTERM", done);
+      });
+    } finally { await server.close(); }
   } finally {
     db.close();
   }

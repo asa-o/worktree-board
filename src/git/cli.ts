@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { worktreeId } from "../contracts.ts";
-import { history, openBoard, readScan, StorageError } from "./database.ts";
+import { history, lockWriter, openBoard, readScan, StorageError } from "./database.ts";
 import { parseConfig, type Integration, type Issue, type Scan } from "./model.ts";
 import { reader } from "./read.ts";
 import { scan, scanKey } from "./scan.ts";
@@ -62,7 +62,9 @@ async function main() {
   const worktree = worktreeId.optional().parse(values.worktree);
   const timeout = z.coerce.number().int().min(1).max(120000).parse(values["timeout-ms"] ?? 10000);
   const repos = config ? parseConfig(JSON.parse(readFileSync(config, "utf8").replace(/^\uFEFF/, "")), dirname(resolve(config))) : [];
-  const db = openBoard(databasePath(values.db, repos, readOnly), readOnly);
+  const path = databasePath(values.db, repos, readOnly);
+  using writer = readOnly ? undefined : lockWriter(path);
+  const db = openBoard(path, readOnly);
   try {
     if (readOnly) {
       const selected = scanId ? readScan(db, scanId) : undefined;

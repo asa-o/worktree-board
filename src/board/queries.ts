@@ -4,8 +4,33 @@ import type { BoardReport, RepositoryId, TaskId, WorktreeId } from "../contracts
 import { content, taskAt, type StoredReport } from "../progress/store.ts";
 import type { Link, ReportRecord } from "../progress/model.ts";
 import { sequence } from "../git/database.ts";
+import { canonical } from "../git/inspect.ts";
+import { parseList } from "../git/parse.ts";
+import { read, type Git } from "../git/read.ts";
 import type { Observation, Repository, RepositoryResult } from "../git/model.ts";
 import type { BoardRow, Project, Snapshot } from "./model.ts";
+
+// 未走査の初回だけ、登録一覧を先に表示。管理先の照合前に永続IDや変更数を割り当てない。
+export async function registrations(git: Git, projects: Project[], now: () => number) {
+  const common = new Set<string>();
+  const rows: BoardRow[] = [];
+  for (const project of projects) {
+    try {
+      const dir = canonical((await read(git, project.path, "rev-parse", "--path-format=absolute", "--git-common-dir")).trimEnd());
+      if (common.has(dir)) continue;
+      common.add(dir);
+      const entries = parseList(await read(git, project.path, "worktree", "list", "--porcelain", "-z"));
+      const observedAt = new Date(now()).toISOString();
+      for (const entry of entries) {
+        rows.push({ id: "initial_" + rows.length, projectId: project.id, archived: null, endedAt: null, sessions: [],
+          snapshot: { ...entry, worktreeId: null, generation: null, observedAt, firstSeen: null, lastSeen: null,
+            presence: "registered", missingSince: null, endedAt: null, target: null, targetHead: null, originHead: null,
+            integration: { state: "pending", reason: "inspecting" }, changes: null, issues: [], reachable: null } });
+      }
+    } catch { /* 取得失敗は後続の走査で確定する。 */ }
+  }
+  return rows;
+}
 
 function snapshot(json: string): Snapshot {
   const { adminDir, ...value } = JSON.parse(json) as Observation;

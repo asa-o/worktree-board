@@ -25,6 +25,7 @@ export function Diagnostics({ reception, close }: { reception: Reception; close:
     <header><h2><Radio />連携診断</h2><button className="icon" aria-label="診断を閉じる" onClick={close}><X /></button></header>
     {reception.enabled ? <>
       <p>受信箱の未処理 {reception.pending}件 ・ 起動後の不正または対象外の通知 {reception.invalid}件</p>
+      {reception.overdue && <p className="warning">受信箱に24時間以上残っている通知があります。監視停止中のプロジェクトと保存先を確認してください。</p>}
       {reception.failure && <p className="warning">{issues[reception.failure]}。保存先と空き容量を確認してください。自動で再試行します。</p>}
     </> : <p>メモリだけでの試用中はフックを受信しません。保存先を指定して起動してください。</p>}
     {(["claude", "codex"] as const).map(source => {

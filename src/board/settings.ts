@@ -4,6 +4,7 @@ import { dirname, extname, resolve } from "node:path";
 import { StorageError } from "../git/database.ts";
 import { parseConfig, type Repository } from "../git/model.ts";
 import { databasePath, localPath } from "../git/storage.ts";
+import type { Retention } from "./model.ts";
 
 export class RequestError extends Error {
   readonly status: number;
@@ -25,6 +26,7 @@ export function settings(file?: string) {
   let text = read();
   const input = text === null ? { repositories: [] } : JSON.parse(text.replace(/^\uFEFF/, ""));
   let repositories = parseConfig(input, base);
+  let days: Retention | undefined = input.retention;
   // 段階1の相対パスは設定ファイルを基準とした表記のまま保持する。
   const sourcePaths = new Map(repositories.map((r, index) => [r.path, input.repositories[index].path as string]));
   if (repositories.some(repo => !localPath(repo.path)) || new Set(repositories.map(r => r.path)).size !== repositories.length) {
@@ -32,7 +34,8 @@ export function settings(file?: string) {
   }
   return {
     get repositories() { return repositories; },
-    save(next: Repository[]) {
+    get retention(): Retention { return days ?? { events: 30, diagnostics: 7 }; },
+    save(next: Repository[], retention = days) {
       if (file) {
         databasePath(file, next, false);
         if (text !== read()) throw new RequestError(409, "設定ファイルが変更されました。再起動して読み直してください。");
@@ -41,18 +44,20 @@ export function settings(file?: string) {
           parents: Object.keys(repo.parents).length ? repo.parents : undefined,
           worktreeParents: Object.keys(repo.worktreeParents).length ? repo.worktreeParents : undefined,
           mappings: repo.mappings.length ? repo.mappings : undefined,
-        })) }, null, 2) + "\n";
+        })), retention }, null, 2) + "\n";
         const temporary = resolve(base, ".board-" + randomUUID() + ".tmp");
-        writeFileSync(temporary, output, { flag: "wx", mode: 0o600 });
         try {
+          writeFileSync(temporary, output, { flag: "wx", mode: 0o600, flush: true });
+          if (text !== read()) throw new RequestError(409, "設定ファイルが変更されました。再起動して読み直してください。");
           renameSync(temporary, file);
         } catch (error) {
-          unlinkSync(temporary);
+          if (existsSync(temporary)) unlinkSync(temporary);
           throw error;
         }
         text = output;
       }
       repositories = next;
+      days = retention;
     },
   };
 }

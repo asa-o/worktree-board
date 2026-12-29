@@ -36,7 +36,7 @@ async function run(product: Source, scenario: Scenario) {
       const { boardService } = await import("../board/service.ts");
       const { settings } = await import("../board/settings.ts");
       const { reader } = await import("../git/read.ts");
-      root = join(lab.root, "受信 試験");
+      root = join(lab.root, "受信 試験.sqlite.hooks");
       const db = openBoard(":memory:");
       const service = boardService(db, settings(), reader(10000, lab.env), { root });
       close = async () => {

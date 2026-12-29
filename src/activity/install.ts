@@ -1,0 +1,155 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { applyEdits, modify, parseTree, type Node } from "jsonc-parser";
+import { parse as parseToml } from "smol-toml";
+import type { Source } from "../contracts.ts";
+import { databasePath, localPath } from "../git/storage.ts";
+import { additions, handler, progressServer } from "./setup.ts";
+
+function hash(...parts: unknown[]) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+}
+
+function json(text: string) {
+  const value = JSON.parse(text);
+  if (!value || Array.isArray(value) || typeof value !== "object") throw new Error();
+  // 同名のキーが複数ある設定では、編集する場所を一意に選べない。
+  function check(node: Node) {
+    if (node.type === "object") {
+      const keys = node.children!.map(k => k.children![0]!.value);
+      if (new Set(keys).size !== keys.length) throw new Error();
+    }
+    node.children?.forEach(check);
+  }
+  check(parseTree(text)!);
+  return value;
+}
+
+function edit(text: string, path: (string | number)[], value: unknown) {
+  return applyEdits(text, modify(text, path, value, { formattingOptions: {
+    insertSpaces: true, tabSize: 2, eol: text.includes("\r\n") ? "\r\n" : "\n",
+  } }));
+}
+
+function hookPatch(product: Source, root: string, text: string, original?: string) {
+  const current = json(text);
+  const before = original === undefined ? current : json(original);
+  const diff = additions(product, root, before);
+  const now = additions(product, root, current);
+  const changed: string[] = [];
+  const review = original === undefined ? [...diff.review] : [];
+  for (const [event, groups] of Object.entries(diff.append)) {
+    const path = ["hooks", event];
+    const entries: unknown[] | undefined = current.hooks?.[event];
+    if (original === undefined) {
+      text = entries ? edit(text, [...path, -1], groups[0]) : edit(text, path, groups);
+    } else {
+      const matches = entries?.filter(e => isDeepStrictEqual(e, groups[0])) ?? [];
+      if (matches.length !== 1) {
+        review.push(event);
+        continue;
+      }
+      text = entries!.length === 1 && !before.hooks?.[event] ? edit(text, path, undefined) :
+        edit(text, [...path, entries!.indexOf(matches[0])], undefined);
+    }
+    changed.push(event);
+  }
+  const result = json(text);
+  if (changed.length && original !== undefined && !before.hooks && !Object.keys(result.hooks).length) {
+    text = edit(text, ["hooks"], undefined);
+  }
+  additions(product, root, json(text));
+  return { text, changed, review, disabled: now.disabled, definition: { hooks: [handler(product, root)] } };
+}
+
+function serverPatch(product: Source, db: string, text: string, original?: string) {
+  const server = progressServer(product, db);
+  const claude = product === "claude";
+  const key = claude ? "mcpServers" : "mcp_servers";
+  const definition = claude ? { type: "stdio", ...server } : server;
+  const parse = claude ? json : parseToml;
+  const current = parse(text);
+  const servers = current[key];
+  if (servers !== undefined && (!servers || typeof servers !== "object" || Array.isArray(servers))) throw new Error();
+  const name = key + ".board";
+  const skip = { text, changed: [] as string[], review: [name], disabled: false, definition };
+  const body = "\n[mcp_servers.board]\ncommand = " + JSON.stringify(server.command) +
+    "\nargs = " + JSON.stringify(server.args) + "\n";
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const block = body.replaceAll("\n", eol);
+  if (original === undefined) {
+    if (servers?.board !== undefined || Object.values(servers ?? {}).some((s: any) =>
+      Array.isArray(s?.args) && s.args.some((v: unknown) => typeof v === "string" &&
+        v.replaceAll("\\", "/").endsWith("/progress/cli.ts")))) return skip;
+    text = claude ? edit(text, [key, "board"], definition) : text + block;
+    if (!isDeepStrictEqual({ ...parse(text)[key]?.board }, definition)) throw new Error();
+  } else {
+    const before = parse(original);
+    if (before[key]?.board !== undefined || !isDeepStrictEqual({ ...servers?.board }, definition)) return skip;
+    if (claude) {
+      const whole = !before[key] && Object.keys(servers).length === 1;
+      text = edit(text, whole ? [key] : [key, "board"], undefined);
+    } else {
+      if (text.split(block).length !== 2) return skip;
+      const next = text.replace(block, "");
+      delete servers.board;
+      if (!before[key] && !Object.keys(servers).length) delete current[key];
+      if (!isDeepStrictEqual(parse(next), current)) return skip;
+      text = next;
+    }
+    if (parse(text)[key]?.board !== undefined) throw new Error();
+  }
+  return { text, changed: [name], review: [], disabled: false, definition };
+}
+
+// 既存の本文は表示しない。控えは明示的な適用時だけ設定の隣に作る。
+export function integration(product: Source, kind: "hooks" | "mcp", file: string, db: string, remove?: string) {
+  const toml = product === "codex" && kind === "mcp";
+  if (!localPath(file) || extname(file).toLowerCase() !== (toml ? ".toml" : ".json") ||
+      db === ":memory:" || resolve(file) === resolve(db)) throw new Error();
+  databasePath(db, [], true);
+  const read = (path: string) => {
+    databasePath(path, [], true);
+    return existsSync(path) ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : null;
+  };
+  const prior = read(file);
+  const blank = toml ? "" : "{}\n";
+  const strip = (s: string) => s.replace(/^\uFEFF/, "");
+  const change = kind === "hooks" ? hookPatch : serverPatch;
+  const target = kind === "hooks" ? db + ".hooks" : db;
+  const initial = prior ?? blank;
+  const signature = (base: string) => hash(product, kind, file, db, base, change(product, target, strip(base)).definition);
+  let original: string | undefined;
+  if (remove) {
+    if (prior === null || !remove.startsWith(file + ".wtb-") || dirname(remove) !== dirname(file) ||
+        !/^[a-f0-9]{32}-[a-f0-9-]{36}\.bak$/.test(remove.slice(file.length + 5))) throw new Error();
+    const saved = read(remove);
+    if (saved === null || !remove.startsWith(file + ".wtb-" + signature(saved) + "-")) throw new Error();
+    original = strip(saved);
+  }
+  const patch = change(product, target, strip(initial), original);
+  const unchanged = original !== undefined && change(product, target, original).text === strip(initial);
+  const next = (initial.startsWith("\uFEFF") ? "\uFEFF" : "") + (unchanged ? original : patch.text);
+  const code = hash(file, prior, next, remove);
+  return {
+    preview: { file, remove: !!remove, changed: patch.changed, review: patch.review, disabled: patch.disabled,
+      definition: patch.definition, code: patch.changed.length ? code : null },
+    apply(confirm: string) {
+      if (!patch.changed.length || confirm !== code || read(file) !== prior) throw new Error();
+      const backup = file + ".wtb-" + (remove ? "undo" : signature(initial)) + "-" + randomUUID() + ".bak";
+      const temp = join(dirname(file), ".wtb-" + randomUUID() + ".tmp");
+      const options = { flag: "wx", flush: true, mode: 0o600 };
+      writeFileSync(backup, initial, options);
+      try {
+        writeFileSync(temp, next, options);
+        if (read(file) !== prior || read(temp) !== next) throw new Error();
+        renameSync(temp, file);
+      } finally {
+        if (existsSync(temp)) unlinkSync(temp);
+      }
+      return basename(backup);
+    },
+  };
+}

@@ -61,6 +61,7 @@ export function changed(row: Snapshot) {
 }
 
 export function changeText(row: Snapshot) {
+  if (row.integration.reason === "inspecting") return "取得中";
   const count = changed(row);
   if (row.changes?.conflicts) return "競合 " + row.changes.conflicts + "件";
   return count === null ? "取得不可" : count ? "変更あり " + count + "件" : "変更なし";
@@ -76,6 +77,7 @@ export function primary(sessions: Session[]) {
 }
 
 export function attention(row: Snapshot, sessions: Session[] = []) {
+  if (row.integration.reason === "inspecting") return "";
   if (row.changes?.conflicts) return "競合あり";
   if (sessions.filter(s => !s.parent && live(s)).length > 1) return "複数セッションが稼働中";
   if (sessions.some(s => s.state === "permission")) return "元の製品で承認を確認";

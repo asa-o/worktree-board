@@ -160,7 +160,7 @@ test("U2 連続する再取得をまとめて通知し、一部失敗を前回�
   service.changes.on("change", () => statuses.push(service.diagnostics().scanning));
   await Promise.all([service.rescan({}), service.rescan({}), service.rescan({})]);
   const before = service.list(false);
-  assert.equal(before.sequence, 2);
+  assert.equal(before.sequence, 3); // 初回の登録一覧に続き、2回の走査が確定する。
   assert.ok(before.partial);
   assert.equal(before.rows.length, 2);
   assert.ok(statuses[0] && !statuses.at(-1));

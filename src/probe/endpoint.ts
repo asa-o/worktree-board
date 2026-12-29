@@ -43,7 +43,8 @@ function responses(res: ServerResponse, id: string, tool?: Tool) {
 export const scenarios = ["normal", "denied", "untrusted", "unsupported", "stopped", "interrupt", "move"] as const;
 export type Scenario = typeof scenarios[number];
 
-export type Step = (round: number, input: string, last: string, tools: string) => Tool | undefined;
+export type Step = (round: number, input: string, last: string, tools: string) =>
+  Tool | undefined | Promise<Tool | undefined>;
 export async function endpoint(product: Source, lab: Lab, scenario: Scenario, step?: Step) {
   const first = Promise.withResolvers<void>();
   let interruptedRef: string | undefined;
@@ -78,7 +79,7 @@ export async function endpoint(product: Source, lab: Lab, scenario: Scenario, st
     let tool: Tool | undefined;
     const reportAt = scenario === "normal" ? 3 : scenario === "interrupt" || scenario === "move" ? 2 : 1;
     if (step) {
-      tool = step(seen.requests, JSON.stringify(input), last, tools);
+      tool = await step(seen.requests, JSON.stringify(input), last, tools);
     } else if (scenario === "move" && seen.requests === 1) {
       tool = { name: "Bash", input: { command: "cd '../../" + trees.main + "' && pwd" } };
     } else if (scenario === "normal" && seen.requests === 1) {

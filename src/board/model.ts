@@ -50,6 +50,7 @@ export interface ActivityRecord {
 export interface Reception {
   enabled: boolean;
   pending: number;
+  overdue: boolean;
   invalid: number;
   failure: "registry" | "inbox" | "database" | null;
   sources: Record<Source, {
@@ -62,8 +63,26 @@ export interface Reception {
   }>;
 }
 
+export interface Retention {
+  events: number;
+  diagnostics: number;
+}
+
+export interface Erasure {
+  worktrees: number;
+  observations: number;
+  events: number;
+  tasks: number;
+  reports: number;
+  pending: number;
+  cursors: number;
+  confirmation: string;
+}
+
 export interface Diagnostics {
   sequence: number;
+  retention: Retention;
+  maintenanceFailed: boolean;
   scanning: boolean;
   failed: boolean;
   partial: boolean;

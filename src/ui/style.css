@@ -303,6 +303,17 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
 .settings form, .override form { display: grid; gap: 16px; }
 .settings p, .override form p { color: var(--muted); font-size: 13px; }
 .settings p.warning { color: var(--warning); }
+.setting-tabs, .days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.setting-tabs { border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.setting-tabs button { border-bottom: 3px solid transparent; border-radius: 0; padding: 9px 2px; color: var(--muted); }
+.setting-tabs button[aria-pressed=true] { color: var(--teal); border-color: var(--teal); font-weight: 700; }
+.erasure { border-top: 1px solid var(--line); margin: 20px 0 12px; padding-top: 16px; display: grid; gap: 12px; }
+.erasure code, .row[aria-busy] code { overflow-wrap: anywhere; font-size: 12px; }
+.danger { background: #a33324; color: white; padding: 9px 12px; border-radius: 8px; font-weight: 600; }
+.danger:hover { background: #842618; }
+.row[aria-busy] { cursor: default; }
+.settings input, .settings select { min-width: 0; width: 100%; }
+.settings label { min-width: 0; }
 .override { margin-top: 10px; }
 .override summary { color: var(--teal); font-weight: 600; }
 .override form { padding-top: 12px; gap: 8px; }

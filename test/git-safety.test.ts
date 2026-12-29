@@ -27,6 +27,7 @@ test("G5 編集中も対象のファイル・参照・index・設定を変えず
   });
   const result = await check({}, { git: isolated });
   assert.equal(result.partial, false);
+  assert.equal(result.attempts, 1);
   assert.equal(result.linkedRow.changes?.unstaged, 1);
   assert.equal(result.mainRow.changes?.tracked, 0);
   assert.deepEqual(snapshot(main, linked), before);

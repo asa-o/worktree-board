@@ -81,7 +81,7 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
     db.exec("COMMIT");
     return { changed, rescan };
   } catch (error) {
-    db.exec("ROLLBACK");
+    if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }

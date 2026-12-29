@@ -101,6 +101,13 @@ function Row({ row, project, selected, choose }: {
   const task = row.progress?.task;
   const reason = concern(row)[1];
   const at = latest(row);
+  if (s.integration.reason === "inspecting") return <div className="grid row" aria-busy="true">
+    <span className="feature"><small>{project.name}{s.main && "（メイン）"}</small>
+      <strong>{branchName(s)}</strong><code>{s.path}</code></span>
+    <span className="activity">詳細を取得中…</span>
+    <span className="comparison"><small>先端</small><code>{s.head?.slice(0, 12) ?? "なし"}</code></span>
+    <span className="change">取得中</span>
+  </div>;
   function move(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
@@ -166,7 +173,7 @@ function App() {
   const first = useRef(true);
   const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, selected);
   const view = board && select(board, filters);
-  const firstRow = view?.rows[0]?.id;
+  const firstRow = view?.rows[0]?.snapshot.integration.reason === "inspecting" ? undefined : view?.rows[0]?.id;
   const filter: Filter = patch => setFilters(previous => ({ ...previous, ...patch }));
   useEffect(() => {
     try { localStorage.setItem("board.filters", JSON.stringify(filters)); } catch { /* 保存は任意。 */ }
@@ -209,9 +216,10 @@ function App() {
         outside={view.rows.some(row => row.id === selected) ? "" : conditions} /> : <p>詳細を読み込み中…</p>}
   </>;
   const issues = projects.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
-  const receptionIssue = board.reception.failure || (["claude", "codex"] as const)
+  const receptionIssue = board.reception.overdue || board.reception.failure || (["claude", "codex"] as const)
     .some(source => connection(board.reception, source) === "保存失敗");
-  const warning = error || message || (board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
+  const warning = error || message || (board.maintenanceFailed ? "期限を過ぎた記録を整理できません。保存先と空き容量を確認してください。" :
+    board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
   return <div className="layout" onKeyDown={event => {
     if (event.key === "Escape" && wide && selected && !settings && !diagnosis && event.target !== document.getElementById("search")) close();
@@ -253,11 +261,14 @@ function App() {
           {!view.rows.length && <Empty board={board} filters={filters} settings={open}
             reset={() => filter({ ...initial, history: filters.history, main: filters.main })} />}
         </div>
-        {selected && (wide ? <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">{inspector}</aside> :
+        {selected && (wide || (!settings && !diagnosis)) && (wide ?
+          <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">{inspector}</aside> :
           <Modal drawer close={close} label="作業場所の詳細"><div className="inspector">{inspector}</div></Modal>)}
       </div>
     </main>
-    {settings && <Settings projects={board.projects} busy={board.scanning} close={() => showSettings(false)} save={save} />}
+    {settings && <Settings projects={board.projects} retention={board.retention} busy={board.scanning}
+      erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
+      close={() => showSettings(false)} save={save} />}
     {diagnosis && <Diagnostics reception={board.reception} close={() => showDiagnosis(false)} />}
   </div>;
 }

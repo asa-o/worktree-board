@@ -9,13 +9,14 @@ import { applyReport, associate, association, taskAt } from "../progress/store.t
 import { activityHistory, attachSessions, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
 import { canonical } from "../git/inspect.ts";
-import { branch, issueOf, parseConfig, type Repository } from "../git/model.ts";
+import { branch, issueOf, parseConfig, retention, type Repository } from "../git/model.ts";
 import { parseList, parseRefs } from "../git/parse.ts";
 import { read, reader, type Git } from "../git/read.ts";
 import { scan } from "../git/scan.ts";
 import type { Board, Detail, Diagnostics, Recheck } from "./model.ts";
-import { progressHistory, readState, timeline } from "./queries.ts";
+import { progressHistory, readState, registrations, timeline } from "./queries.ts";
 import { localPath, RequestError, type Settings } from "./settings.ts";
+import { day, erasure, expire } from "./maintenance.ts";
 
 const name = z.string().trim().min(1).max(100);
 const registration = z.strictObject({
@@ -31,12 +32,15 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   options: { root?: string; now?: () => number } = {}) {
   const now = options.now ?? Date.now;
   let state = readState(db, config.repositories);
+  let initial: typeof state.rows = [];
   const receiver = inbox(db, options.root);
   attachSessions(db, state.rows, now());
   let sequence = state.sequence + Number(db.prepare(`SELECT
     (SELECT count(*) FROM reports) + (SELECT coalesce(max(seq),0) FROM events) AS n`).get()!.n);
   const changes = new EventEmitter();
   let failed = false;
+  let maintenanceFailed = false;
+  let nextMaintenance = 0;
   let editing = false;
   let running: Promise<void> | undefined;
   const queued = new Map<Repository, Set<string> | undefined>();
@@ -59,14 +63,16 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
 
   function diagnostics(): Diagnostics {
     const { observedAt, partial } = state;
-    return { sequence, observedAt, partial, scanning: !!running, failed, reception: receiver.status };
+    return { sequence, observedAt, partial, scanning: !!running, failed, reception: receiver.status,
+      retention: config.retention, maintenanceFailed };
   }
 
   function list(history: boolean): Board {
-    const count = state.rows.filter(row => !row.archived).length;
+    const rows = initial.length ? initial : state.rows;
+    const count = rows.filter(row => !row.archived).length;
     return { ...diagnostics(), projects: state.projects,
-      rows: state.rows.filter(row => Boolean(row.archived) === history),
-      totals: { current: count, history: state.rows.length - count } };
+      rows: rows.filter(row => Boolean(row.archived) === history),
+      totals: { current: count, history: rows.length - count } };
   }
 
   function findRow(id: string) {
@@ -148,7 +154,12 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       const focus = new Map<Repository, Set<string>>();
       for (const [repo, paths] of queued) if (paths) focus.set(repo, paths);
       queued.clear();
+      if (!state.rows.length && !state.sequence) {
+        initial = await registrations(git, state.projects.filter(p => repos.some(r => r.path === p.path)), now);
+        if (initial.length) notify();
+      }
       const result = await scan(db, repos, { git, focus, now: () => new Date(now()) });
+      initial = [];
       const before = state;
       reload(result.repositories.flatMap((r, i) => r.repositoryId && !r.issues.length && !focus.has(repos[i]!) ?
         [r.repositoryId] : []));
@@ -174,6 +185,10 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       running = drain().catch(() => {
         queued.clear();
         failed = true;
+        if (initial.length) {
+          initial = [];
+          notify();
+        }
         throw new RequestError(500, "再取得に失敗しました。保存済みの結果を表示しています。");
       }).finally(() => {
         running = undefined;
@@ -203,9 +218,58 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
+  function maintain(at: number) {
+    const retry = maintenanceFailed;
+    try {
+      const removed = expire(db, options.root, config.retention, at);
+      if (removed) {
+        receiver.refreshReports();
+        attachSessions(db, state.rows, at);
+      }
+      nextMaintenance = at + day;
+      maintenanceFailed = false;
+      if (removed || retry) notify();
+    } catch {
+      maintenanceFailed = true;
+      nextMaintenance = at + 60_000;
+      notify([]);
+    }
+  }
+
+  function keep(input: unknown) {
+    if (editing) throw new RequestError(409, "設定を保存中です。");
+    const days = retention.parse(input);
+    config.save(config.repositories, days);
+    nextMaintenance = 0;
+    notify([]);
+  }
+
+  function removal(id: string, input?: unknown) {
+    const key = repositoryId.parse(id);
+    const project = state.projects.find(p => p.id === key);
+    if (!project) throw new RequestError(404, "プロジェクトが見つかりません。");
+    if (running || reporting || editing || listing) throw new RequestError(409, "更新中です。終了後にもう一度お試しください。");
+    const plan = erasure(db, options.root, project);
+    if (input === undefined) return plan.preview;
+    const { confirmation } = z.strictObject({ confirmation: z.string() }).parse(input);
+    plan.erase(confirmation);
+    reload();
+    receiver.refreshReports();
+    notify();
+  }
+
   // ファイル監視の取りこぼし、起動前の通知、保存先が一時的に利用できない場合も再読込で回復する。
   function tick() {
+    try { poll(); }
+    catch {
+      receiver.status.failure = "database";
+      notify([]);
+    }
+  }
+
+  function poll() {
     const at = now();
+    if (at >= nextMaintenance && !reporting) maintain(at);
     const status = JSON.stringify(receiver.status);
     const { changed, rescan, discover, reports } = receiver.collect(state.projects, at);
     if (reports.length && !reporting) {
@@ -228,7 +292,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       background(config.repositories);
       return;
     }
-    if (at - lastList >= 30_000 && !listing) {
+    if (at - lastList >= 30_000 && !listing && !running) {
       lastList = at;
       listing = checkRegistrations().finally(() => { listing = undefined; });
     }
@@ -299,7 +363,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   async function configure(id: string | null, input: unknown) {
-    if (running || editing) throw new RequestError(409, "更新中です。終了後にもう一度お試しください。");
+    if (running || editing || reporting) throw new RequestError(409, "更新中です。終了後にもう一度お試しください。");
     editing = true;
     try {
       const next = [...config.repositories];
@@ -368,6 +432,6 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   return { changes, diagnostics, list, detail, rescan, configure, recheck, correct, changeLink,
-    watch, tick, close, idle: async () => { await reporting; await running; } };
+    watch, tick, close, keep, removal, idle: async () => { await reporting; await running; } };
 }
 export type BoardService = ReturnType<typeof boardService>;

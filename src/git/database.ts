@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { activitySchema } from "../activity/schema.ts";
 import { progressSchema } from "../progress/schema.ts";
-import { StorageError } from "./storage.ts";
+import { databasePath, StorageError } from "./storage.ts";
 import type { RepositoryId, WorktreeId } from "../contracts.ts";
 import type { Discovery, Inspection, Observation, RepositoryResult, Scan } from "./model.ts";
 
@@ -43,6 +43,19 @@ CREATE INDEX by_worktree ON observations(worktree_id, id);
 `;
 
 export { StorageError };
+
+// ポートが違っても同じ保存先の集約は一つ。専用の空ファイルをロックし、異常終了時は OS に解放を任せる。
+export function lockWriter(path: string) {
+  if (path === ":memory:") return;
+  const lock = new DatabaseSync(databasePath(path + ".writer", [], false), { timeout: 0 });
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+    return lock;
+  } catch {
+    lock.close();
+    throw new StorageError("同じ保存先を使用中です。起動済みのボードの URL を確認してください。");
+  }
+}
 
 export function openBoard(path: string, readOnly = false) {
   const db = new DatabaseSync(path, { readOnly, timeout: 3000, enableForeignKeyConstraints: true });
@@ -242,7 +255,7 @@ export function saveScan(db: DatabaseSync, before: number, scanId: string, key: 
     db.exec("COMMIT");
     return saved;
   } catch (error) {
-    db.exec("ROLLBACK");
+    if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }

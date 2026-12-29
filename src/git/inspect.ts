@@ -62,22 +62,33 @@ function unstable(row: Inspection, original: Registration, current: Registration
     row.originHead !== (refs.get("refs/remotes/origin/" + row.target) ?? null);
 }
 
-async function describeHead(git: Git, row: Inspection, head: string) {
-  try {
-    const text = await read(git, row.path, "show", "-s", "--no-show-signature", "--no-notes",
+// 同じリポジトリの同じ走査内に限り、固定したコミットの情報を共有する。
+function commits(git: Git, cwd: string, shallow: boolean, config: Repository) {
+  async function describe(head: string) {
+    const text = await read(git, cwd, "show", "-s", "--no-show-signature", "--no-notes",
       "--no-decorate", "--format=%cI%x00%s", head, "--");
     const [date, subject] = text.split("\0");
     if (!date || !Number.isFinite(Date.parse(date)) || subject === undefined) throw new InspectionError("invalid_output");
-    row.committedAt = new Date(date).toISOString();
-    row.subject = safeSubject(subject);
-  } catch (error) {
-    // 件名の取得失敗は包含判定を無効にしない。
-    row.issues.push(issueOf(error));
+    return { committedAt: new Date(date).toISOString(), subject: safeSubject(subject) };
   }
+  const compare = comparator(git, cwd, shallow, config.mappings);
+  const subjects = new Map<string, ReturnType<typeof describe>>();
+  const comparisons = new Map<string, ReturnType<typeof compare>>();
+  return {
+    describe(head: string) {
+      if (!subjects.has(head)) subjects.set(head, describe(head));
+      return subjects.get(head)!;
+    },
+    compare(head: string, target: string) {
+      const key = head + ":" + target;
+      if (!comparisons.has(key)) comparisons.set(key, compare(head, target));
+      return comparisons.get(key)!;
+    },
+  };
 }
 
 async function inspectTree(git: Git, config: Repository, common: string, entry: Registration,
-  refs: Map<string, string>, compare: ReturnType<typeof comparator>, lookup: Lookup) {
+  refs: Map<string, string>, { describe, compare }: ReturnType<typeof commits>, lookup: Lookup) {
   const row: Inspection = {
     ...entry, adminDir: null, identity: null, target: null, targetHead: null, originHead: null,
     integration: { state: "pending", reason: "no_target" }, changes: null, issues: [], reachable: null,
@@ -116,7 +127,10 @@ async function inspectTree(git: Git, config: Repository, common: string, entry: 
       row.issues.push(issueOf(error));
     }
 
-    if (row.head) await describeHead(git, row, row.head);
+    if (row.head) {
+      try { Object.assign(row, await describe(row.head)); }
+      catch (error) { row.issues.push(issueOf(error)); }
+    }
     if (!row.head) {
       row.integration = { state: "pending", reason: "unborn" };
     } else if (row.targetHead) {
@@ -191,9 +205,9 @@ export async function discover(config: Repository, git: Git, lookup: Lookup, see
       // 優先走査中に対象が移動・消失したら、登録全体を照合し直す。
       const registrations = selected && selected.length === focus?.size ? selected : all;
       result.focused = registrations.length < all.length;
-      const compare = comparator(git, cwd, dirs[1] === "true", config.mappings);
+      const cache = commits(git, cwd, dirs[1] === "true", config);
       result.candidates = [...start.refs.keys()].filter(ref => ref.startsWith("refs/heads/")).map(ref => ref.slice(11));
-      const rows = await parallel(registrations, entry => inspectTree(git, config, common, entry, start.refs, compare, lookup));
+      const rows = await parallel(registrations, entry => inspectTree(git, config, common, entry, start.refs, cache, lookup));
       const end = await snapshot(git, cwd);
       const current = new Map(parseList(end.list).map(entry => [entry.path, entry]));
       const affected = rows.filter((row, i) => {
@@ -219,6 +233,7 @@ export async function discover(config: Repository, git: Git, lookup: Lookup, see
         admins.add(key);
       }
       result.entries = rows;
+      break;
     }
   } catch (error) {
     result.issues.push(issueOf(error));

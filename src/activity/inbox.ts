@@ -27,7 +27,7 @@ export function inbox(db: DatabaseSync, root?: string) {
       lastReportAt: reports.last as string | null, missingReports: Number(missing.n), pendingReports: Number(reports.pending), error: null };
   }
   const status: Reception = {
-    enabled: Boolean(root), pending: 0, invalid: 0, failure: null, sources: { claude: last("claude"), codex: last("codex") },
+    enabled: Boolean(root), pending: 0, overdue: false, invalid: 0, failure: null, sources: { claude: last("claude"), codex: last("codex") },
   };
   let catalog: Catalog | undefined;
   const waiting = new Map<string, { repo: RepositoryId; retry: number; checked: boolean }>();
@@ -37,7 +37,8 @@ export function inbox(db: DatabaseSync, root?: string) {
     try {
       catalog = writeCatalog(db, projects, root);
       if (status.failure === "registry") status.failure = null;
-      for (const pending of waiting.values()) {
+      for (const [name, pending] of waiting) {
+        if (!catalog.repos.some(r => r.id === pending.repo)) waiting.delete(name);
         if (scanned.includes(pending.repo)) pending.checked = true;
       }
     } catch {
@@ -67,11 +68,21 @@ export function inbox(db: DatabaseSync, root?: string) {
       const ready = readdirSync(folder, { withFileTypes: true })
         .filter(entry => entry.isFile() && entry.name.endsWith(".ready"));
       status.pending = ready.length;
+      status.overdue = ready.some(entry => (statSync(join(folder, entry.name), { throwIfNoEntry: false })?.mtimeMs ?? now) < now - 86_400_000);
+      const stopped = new Set(projects.filter(p => !p.monitoring).map(p => p.id));
+      const owner = stopped.size ? db.prepare("SELECT repo_id FROM worktrees WHERE id=?") : undefined;
       const events: ActivityEvent[] = [];
       const remove: string[] = [];
       for (const { name } of ready) {
         if (name.endsWith(".report.ready")) {
-          changes.reports.push(join(folder, name));
+          const file = join(folder, name);
+          if (owner) {
+            try {
+              const id = envelope.parse(readFile(file, 16384)).report.worktreeId;
+              if (stopped.has(owner.get(id)?.repo_id as RepositoryId)) continue;
+            } catch { /* 検証と診断は報告処理で行う。 */ }
+          }
+          changes.reports.push(file);
           continue;
         }
         if (remove.length === 256) break;
@@ -91,6 +102,7 @@ export function inbox(db: DatabaseSync, root?: string) {
           continue;
         }
         const repoId = event.pendingRepository;
+        if (owner && stopped.has(repoId ?? (owner.get(event.worktreeId)?.repo_id as RepositoryId))) continue;
         const repo = catalog.repos.find(r => repoId ? r.id === repoId : r.trees.some(tree => tree.id === event.worktreeId));
         if (repoId && repo && event.worktreeId.startsWith("wt_pending_")) {
           const salt = catalog.salt;

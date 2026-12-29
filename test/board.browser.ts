@@ -239,7 +239,7 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   await page.getByLabel("表示名").fill("手帳");
   await page.getByLabel(/既定の比較先/).fill("main");
   await page.getByRole("button", { name: "登録して走査" }).click();
-  await rows.first().waitFor();
+  await page.locator("button.row").first().waitFor();
   assert.equal(await rows.count(), 1);
   await rows.first().click();
   await detail.getByText("同じ先端", { exact: true }).waitFor();
@@ -281,6 +281,50 @@ test("U2 一時 Git の登録、比較先設定、絞り込み中の再取得、
   assert.equal(await rows.count(), 1);
   await rows.first().click();
   await detail.getByText("試験 駅を検索").waitFor();
+  await close.click();
+  await page.getByRole("button", { name: "プロジェクト設定" }).click();
+  await page.getByRole("button", { name: "保存データ" }).click();
+  await page.getByLabel("削除対象").selectOption({ label: "手帳" });
+  await page.getByText(/作業場所 2件/).waitFor();
+  await page.getByRole("button", { name: "キャンセル" }).click();
+  assert.equal(await rows.count(), 1);
+  await page.getByLabel("削除対象").selectOption({ label: "手帳" });
+  await page.getByRole("button", { name: "この記録を削除する" }).click();
+  await page.getByText("保存データを削除しました。").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByText("履歴はまだありません").waitFor();
+  assert.equal(await rows.count(), 0);
+});
+
+test("D1 保存データの保持期間と削除対象を広幅・狭幅で確認し、選択を変えると確認を取り消す", async t => {
+  const service = samples(t, true);
+  const page = await browser(t, service);
+  await page.locator(".inspector").getByText("判定根拠").waitFor();
+  const project = service.list(false).projects.find(p => p.name === "旅の手帳")!;
+  await service.configure(project.id, { monitoring: false });
+  await page.locator(".head").getByText(/全3プロジェクト/).waitFor();
+  await page.getByRole("button", { name: "プロジェクト設定" }).click();
+  await page.getByRole("button", { name: "保存データ" }).click();
+  const days = page.getByLabel("稼働の履歴（日）");
+  assert.equal(await days.inputValue(), "30");
+  await days.fill("45");
+  await page.getByRole("button", { name: "保持期間を保存" }).click();
+  await page.getByText("保持期間を保存しました。").waitFor();
+  assert.equal(service.diagnostics().retention.events, 45);
+  const select = page.getByLabel("削除対象");
+  await select.selectOption(project.id);
+  await page.getByText(/作業場所 27件/).waitFor();
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 980 : 840 });
+    await page.locator("dialog.drawer").waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "この記録を削除する" }).click({ trial: true });
+    await checkWidths(page);
+    if (width === 1440 || width === 390) await capture(page, "storage-" + width);
+  }
+  await select.selectOption("");
+  assert.equal(await page.getByText("この記録を削除する").count(), 0);
+  await page.keyboard.press("Escape");
+  assert.ok(service.list(true).rows.some(r => r.projectId === project.id));
 });
 
 test("A4〜A6・U2 報告の差分・競合の採用、切断中の変更、訂正・再開と保管後の検索", async t => {
