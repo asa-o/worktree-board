@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { activitySchema } from "../activity/schema.ts";
 import { progressSchema } from "../progress/schema.ts";
@@ -187,6 +188,16 @@ function observe(db: DatabaseSync, repo: RepositoryId, entry: Inspection, prior:
   };
 }
 
+// 一覧に管理先不明の登録があっても、旧管理先の消失を個別に確認できる。
+// 移動後も残る管理先やアクセス拒否を、登録終了の根拠にはしない。
+function adminGone(old: Active) {
+  try {
+    return !statSync(old.admin_dir, { throwIfNoEntry: false });
+  } catch {
+    return false;
+  }
+}
+
 function reconcile(db: DatabaseSync, repo: RepositoryId, data: Discovery, at: string): Observation[] {
   if (data.issues.includes("duplicate")) return [];
   const active = db.prepare("SELECT * FROM worktrees WHERE repo_id=? AND ended_at IS NULL").all(repo) as unknown as Active[];
@@ -211,11 +222,13 @@ function reconcile(db: DatabaseSync, repo: RepositoryId, data: Discovery, at: st
   }
 
   const absent: Observation[] = [];
-  const complete = !data.focused && !data.issues.length && data.entries.every(entry => entry.identity);
+  const listed = !data.focused && !data.issues.length;
+  const identified = data.entries.every(entry => entry.identity);
   for (const old of remaining) {
     // 優先走査で省いた場所の存在と最終観測時刻は変更しない。
     const replaced = data.entries.some(row => row.adminDir === old.admin_dir && row.identity !== old.identity);
     if (data.focused && !replaced) continue;
+    const complete = listed && (identified || replaced || adminGone(old));
     const previous = db.prepare("SELECT payload FROM observations WHERE worktree_id=? ORDER BY id DESC LIMIT 1").get(old.id)!;
     const last: Observation = JSON.parse(String(previous.payload));
     const since = old.missing_since ?? (complete || replaced ? at : null);
@@ -254,7 +267,7 @@ export function saveScan(db: DatabaseSync, before: number, scanId: string, key: 
       const { config, commonDir, candidates, issues, attempts } = discovery;
       const repositoryId = register(db, discovery);
       const summary = { repositoryId, path: config.path, name: config.name, commonDir, target: config.target ?? null,
-        candidates, issues, attempts };
+        candidates, issues, attempts, ...(discovery.focused && { focused: true }) };
       saveRepo.run(scanId, position, repositoryId, JSON.stringify(summary));
       if (!repositoryId || savedRepos.has(repositoryId)) return;
       savedRepos.add(repositoryId);

@@ -215,6 +215,29 @@ test("A1 10分の更新途絶と復帰・別の作業場所への移動を独立
   assert.equal(service.list(false).rows.find(r => r.snapshot.main)?.sessions[0]?.state, "running");
 });
 
+test("G4 初回から取得できない登録は別の場所の優先走査でも一覧と警告に残る", async t => {
+  const { service, main, git, data, send, advance } = await prepare(t);
+  const extra = join(data, "未確認");
+  const away = join(data, "退避");
+  git(main, "worktree", "add", "-q", "--detach", extra);
+  renameSync(extra, away);
+  await service.rescan({});
+  const unavailable = service.list(false).rows.find(r => r.snapshot.path === extra)!;
+  assert.equal(unavailable.snapshot.worktreeId, null);
+  await send("codex", "UserPromptSubmit", { turn_id: "probe" });
+  advance();
+  advance(501);
+  await service.idle();
+  assert.equal(service.list(false).rows.length, 3);
+  assert.equal(service.diagnostics().partial, true);
+  assert.deepEqual(service.detail(unavailable.id).row.snapshot, unavailable.snapshot);
+  renameSync(away, extra);
+  await service.rescan({});
+  assert.equal(service.list(false).rows.length, 3);
+  assert.equal(service.diagnostics().partial, false);
+  assert.ok(service.list(false).rows.find(r => r.snapshot.path === extra)?.snapshot.worktreeId);
+});
+
 test("A2 Claude のターンIDなしの開始が重なっても次の応答以降は正常に終了する", async t => {
   const { send, advance, detail } = await prepare(t);
   await send("claude", "UserPromptSubmit");

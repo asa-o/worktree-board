@@ -141,6 +141,34 @@ test("G4 ジャンクション経由の登録も共通 Git ディレクトリで
   assert.equal(via.linkedRow.worktreeId, direct.linkedRow.worktreeId);
 });
 
+test("G4 prunable の場所を残し、別の削除済み登録だけを30秒後に終了する", async t => {
+  const { main, linked, check, git, root } = gitLab(t);
+  const extra = join(root, "別の登録");
+  git(main, "worktree", "add", "-q", "--detach", extra);
+  const id = (await check()).linkedRow.worktreeId;
+  renameSync(extra, join(root, "一時退避"));
+  git(main, "worktree", "remove", linked);
+  for (const seconds of [1, 30, 31]) {
+    const { worktrees } = await check({}, { seconds });
+    assert.equal(worktrees.find(row => row.worktreeId === id)?.presence, seconds === 31 ? "ended" : "missing");
+    assert.equal(worktrees.find(row => row.path === extra)?.presence, "unavailable");
+  }
+});
+
+test("G4 移動先を読み取れない間は旧管理先が残る登録を終了しない", async t => {
+  const { main, linked, check, git, root } = gitLab(t);
+  const id = (await check()).linkedRow.worktreeId;
+  const moved = join(root, "移動先");
+  git(main, "worktree", "move", linked, moved);
+  const offline = join(root, "切断中");
+  renameSync(moved, offline);
+  for (const seconds of [1, 32]) {
+    assert.equal((await check({}, { seconds })).worktrees.find(r => r.worktreeId === id)?.presence, "unavailable");
+  }
+  renameSync(offline, moved);
+  assert.equal((await check({}, { seconds: 33 })).worktrees.find(r => r.path === moved)?.worktreeId, id);
+});
+
 test("G4 prunable の継続だけでは登録を終了せず、紛失したパスを別の Git に結合しない", async t => {
   const { main, linked, check, git, root } = gitLab(t);
   const before = (await check()).linkedRow;

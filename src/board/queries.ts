@@ -97,13 +97,20 @@ export function readRows(db: DatabaseSync, projects: Project[]) {
     rows.push({ id, projectId, archived, endedAt: item.ended_at as string | null, sessions: [],
       snapshot: past ? snapshot(String(past.payload)) : latest });
   }
-  // 管理先を照合できなかった場所には、同じパスの古いIDを流用しない。
+  // 管理先未確定の観測は直近の全件走査以降、同じ場所が再取得されるまで元のIDで残す。
   for (const item of db.prepare(`
+    WITH last_full AS (
+      SELECT sr.repo_id, max(s.seq) AS seq FROM scan_repositories sr JOIN scans s USING(scan_id)
+      WHERE json_extract(sr.summary,'$.focused') IS NOT 1 GROUP BY sr.repo_id
+    )
     SELECT o.id, sr.repo_id, o.payload FROM observations o
     JOIN scan_repositories sr ON sr.scan_id=o.scan_id AND sr.position=o.position
-    WHERE o.worktree_id IS NULL AND sr.scan_id = (
-      SELECT r.scan_id FROM scan_repositories r JOIN scans s ON r.scan_id=s.scan_id
-      WHERE r.repo_id=sr.repo_id ORDER BY s.seq DESC LIMIT 1)`).all()) {
+    JOIN scans s ON s.scan_id=sr.scan_id LEFT JOIN last_full f ON f.repo_id=sr.repo_id
+    WHERE o.worktree_id IS NULL AND s.seq>=coalesce(f.seq,0)
+      AND NOT EXISTS (SELECT 1 FROM observations newer
+        JOIN scan_repositories r ON r.scan_id=newer.scan_id AND r.position=newer.position
+        WHERE r.repo_id=sr.repo_id AND newer.id>o.id
+          AND json_extract(newer.payload,'$.path')=json_extract(o.payload,'$.path'))`).all()) {
     const projectId = item.repo_id as RepositoryId;
     if (active.has(projectId)) rows.push({ id: "ob_" + item.id, projectId,
       snapshot: snapshot(String(item.payload)), archived: null, endedAt: null, sessions: [] });
