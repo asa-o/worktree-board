@@ -91,8 +91,11 @@ function short(key: string) { return key.slice(8, 16); }
 export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) {
   const sessions = new Map<string, Session[]>();
   for (const record of db.prepare(`SELECT b.*, EXISTS (
-      SELECT 1 FROM events e WHERE e.source=b.source AND e.session_key=b.session_key AND e.turn_ref=b.turn_ref
-        AND e.kind='turn.stopped' AND e.held IS NULL AND e.parent_key IS NULL
+      SELECT 1 FROM events e WHERE e.seq=(
+        SELECT seq FROM events WHERE worktree_id=b.worktree_id AND held IS NULL AND parent_key IS NULL
+          AND kind LIKE 'turn.%' ORDER BY observed_at DESC, seq DESC LIMIT 1)
+        AND e.source=b.source AND e.session_key=b.session_key AND e.turn_ref=b.turn_ref
+        AND e.kind='turn.stopped'
         AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.source=e.source AND r.session_key=e.session_key
           AND r.turn_ref=e.turn_ref)
     ) AS missing_report FROM bindings b WHERE id IN

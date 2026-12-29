@@ -31,6 +31,29 @@ export function inbox(db: DatabaseSync, root?: string) {
   };
   let catalog: Catalog | undefined;
   const waiting = new Map<string, { repo: RepositoryId; retry: number; checked: boolean }>();
+  const limit = 256;
+  // ファイル名は乱数。滞留時は分割前に全体の順序を決め、次回には並べ替えのキーだけを残す。
+  let backlog = new Map<string, string>();
+  function orderBatch(folder: string, ready: { name: string }[]) {
+    if (ready.length <= limit) {
+      backlog.clear();
+      return;
+    }
+    const order = new Map<string, string>();
+    for (const { name } of ready) {
+      if (name.endsWith(".report.ready")) continue;
+      let key = backlog.get(name);
+      if (!key) {
+        try {
+          const e = incoming.parse(readFile(join(folder, name), 4096));
+          key = e.observedAt + String(e.ordinal).padStart(16, "0");
+        } catch { continue; } // 本処理で再検証し、読取失敗と形式不正を区別する。
+      }
+      order.set(name, key);
+    }
+    ready.sort((a, b) => (order.get(a.name) ?? "").localeCompare(order.get(b.name) ?? ""));
+    backlog = order;
+  }
 
   function sync(projects: Project[], scanned: RepositoryId[] = []) {
     if (!root) return;
@@ -67,6 +90,7 @@ export function inbox(db: DatabaseSync, root?: string) {
       const folder = directory(join(root, "inbox"));
       const ready = readdirSync(folder, { withFileTypes: true })
         .filter(entry => entry.isFile() && entry.name.endsWith(".ready"));
+      orderBatch(folder, ready);
       status.pending = ready.length;
       status.overdue = ready.some(entry => (statSync(join(folder, entry.name), { throwIfNoEntry: false })?.mtimeMs ?? now) < now - 86_400_000);
       const stopped = new Set(projects.filter(p => !p.monitoring).map(p => p.id));
@@ -85,7 +109,7 @@ export function inbox(db: DatabaseSync, root?: string) {
           changes.reports.push(file);
           continue;
         }
-        if (remove.length === 256) break;
+        if (remove.length === limit) break;
         const file = join(folder, name);
         let event: ActivityEvent;
         try {
@@ -133,7 +157,7 @@ export function inbox(db: DatabaseSync, root?: string) {
         step = "inbox";
       }
       // 同じバッチの開始通知を先に確定する。残りの通知は次の巡回で取り込む。
-      if (remove.length === 256) changes.reports.length = 0;
+      if (remove.length === limit) changes.reports.length = 0;
       for (const file of remove) {
         try {
           unlinkSync(file);

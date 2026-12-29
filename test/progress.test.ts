@@ -353,6 +353,45 @@ test("A5 別の登録リポジトリの作業IDと同名再作成した旧世代
   assert.equal(replacement.progress, undefined);
 });
 
+test("A3 受信箱の257件目に開始通知があっても順序を保ち、報告を一度だけ受理する", async t => {
+  const { start, folder, create, file, context, flush, db, service, id } = await prepare(t);
+  const { turnRef } = await start("codex", "backlog");
+  const original = join(folder, readdirSync(folder)[0]!);
+  const event = JSON.parse(readFileSync(original, "utf8"));
+  renameSync(original, join(folder, "最後.ready"));
+  for (let i = 0; i < 256; i++) {
+    writeFileSync(join(folder, String(255 - i).padStart(3, "0") + ".ready"), JSON.stringify({
+      ...event, kind: "tool.used", ordinal: i + 2, eventId: "evt_" + i.toString(16).padStart(64, "0"),
+    }));
+  }
+  const report = { ...create, turnRef };
+  assert.equal((await context("codex", { turnRef })).worktreeId, id);
+  assert.equal((await invoke(file, "codex", "board_report", report, 0)).status, "pending");
+  await flush();
+  assert.equal(db.prepare("SELECT count(*) n FROM events").get()!.n, 256);
+  assert.equal(service.detail(id).reports.length, 0);
+  await flush();
+  assert.equal(db.prepare("SELECT count(*) n FROM events WHERE held IS NULL").get()!.n, 257);
+  assert.equal((await context("codex", { turnRef })).revision, 1);
+  assert.equal(service.detail(id).reports[0]?.status, "accepted");
+  assert.equal((await invoke(file, "codex", "board_report", report, 0)).status, "duplicate");
+  assert.deepEqual(readdirSync(folder), []);
+});
+
+test("A5 引き継ぎ後の報告漏れは最新の親応答で判定し、前任者の漏れは診断に残す", async t => {
+  const { start, send, service, id, create, root, linked, flush } = await prepare(t);
+  await (await start("claude", "first")).stop();
+  assert.equal(concern(service.detail(id).row)[1], "今回の報告なし");
+  const next = await start("codex", "next");
+  await send("codex", { ...create, stage: "implementing", turnRef: next.turnRef });
+  await next.stop();
+  await receive(root, "claude", { cwd: linked, hook_event_name: "SessionEnd", session_id: "架空の会話" });
+  await flush();
+  assert.equal(concern(service.detail(id).row)[1], "");
+  assert.ok(service.detail(id).row.sessions.every(s => !s.missingReport));
+  assert.equal(service.diagnostics().reception.sources.claude.missingReports, 1);
+});
+
 test("A6 作業先が不変でも完了時の比較先を読み直して履歴を固定する", async t => {
   const { service, send, id, create, linked, main, git, commit } = await prepare(t);
   const head = commit(linked, "統合.txt");

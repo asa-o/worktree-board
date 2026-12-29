@@ -69,6 +69,9 @@ function numberEvent(event: ActivityEvent, state: z.infer<typeof cursor>, salt: 
     const terminal = ["turn.stopped", "turn.interrupted", "turn.failed"].includes(event.kind);
     if (!event.turnRef && terminal && (!state.turn || state.ambiguous)) {
       event.uncertain = "turn";
+      // この終了をどちらの開始にも割り当てず、次の開始から独立した応答として数える。
+      state.turn = null;
+      state.ambiguous = false;
       return;
     }
     if (!event.turnRef && state.turn) event.turnRef = state.turn;

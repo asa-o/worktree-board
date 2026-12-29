@@ -215,6 +215,25 @@ test("A1 10分の更新途絶と復帰・別の作業場所への移動を独立
   assert.equal(service.list(false).rows.find(r => r.snapshot.main)?.sessions[0]?.state, "running");
 });
 
+test("A2 Claude のターンIDなしの開始が重なっても次の応答以降は正常に終了する", async t => {
+  const { send, advance, detail } = await prepare(t);
+  await send("claude", "UserPromptSubmit");
+  await send("claude", "UserPromptSubmit");
+  assert.equal((await send("claude", "Stop"))?.uncertain, "turn");
+  advance();
+  assert.equal(detail().row.sessions[0]?.state, "running");
+  assert.equal(detail().activity[0]?.held, "turn");
+  for (let i = 0; i < 2; i++) {
+    const start = await send("claude", "UserPromptSubmit");
+    const stop = await send("claude", "Stop");
+    assert.ok(start?.turnRef);
+    assert.equal(stop?.turnRef, start.turnRef);
+    advance();
+    assert.equal(detail().row.sessions[0]?.state, "stopped");
+    assert.equal(detail().row.sessions[0]?.missingReport, true);
+  }
+});
+
 test("A2 同じセッションの別プロセスからの同時受信を排他し、500msで対象だけを走査する", async t => {
   // 子プロセスのフックは実時刻で通知するため、集約側の試験時計も同じ時刻から始める。
   const { service, db, env, root, folder, cwd, linked, main, detail, advance } = await prepare(t, Date.now());
