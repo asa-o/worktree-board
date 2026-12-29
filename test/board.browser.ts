@@ -56,6 +56,50 @@ async function capture(page: Page, label: string) {
   await page.screenshot({ path: ".local/screens/" + label + ".png" });
 }
 
+test("U1 プロジェクトや絞り込みを変えると詳細と Git ツリーが一覧の選択に追従する", async t => {
+  const { root, main, linked, db, run, git, configs, commit } = gitLab(t);
+  const shelf = join(root, "本棚");
+  git(main, "init", "-q", "--initial-branch=main", shelf);
+  commit(shelf, "読書.txt", "本を登録");
+  commit(main, "予定.txt", "予定を追加");
+  commit(linked, "訪問.txt", "訪問日を追加");
+  const config = settings();
+  config.save(configs({ name: "手帳" }, { name: "本棚", path: shelf }));
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  const page = await browser(t, service);
+  const projects = page.locator(".projects");
+  const pane = page.locator(".inspector");
+  const rows = page.locator(".row");
+  const selected = page.locator(".row[aria-pressed=true]");
+  const tip = pane.locator(".commit-line").first();
+  await projects.getByText("手帳").click();
+  await rows.filter({ hasText: "訪問日を追加" }).click();
+  await pane.getByRole("heading", { name: "試験 訪問日を追加" }).waitFor();
+  await projects.getByText("本棚").click();
+  assert.match(await selected.innerText(), /本を登録/);
+  await pane.getByRole("heading", { name: "試験 本を登録" }).waitFor();
+  await pane.getByRole("button", { name: "Git ツリー" }).click();
+  await tip.click();
+  await pane.getByText("ツリーに戻る").waitFor();
+  await page.getByRole("button", { name: "メインのみ" }).click();
+  await pane.getByText("ツリーに戻る").waitFor();
+  await projects.getByText("手帳").click();
+  await tip.getByText("試験 予定を追加").waitFor();
+  assert.equal(await pane.getByText("ツリーに戻る").count(), 0);
+  await page.getByRole("button", { name: "追加のみ" }).click();
+  await tip.getByText("試験 訪問日を追加").waitFor();
+  assert.match(await selected.innerText(), /訪問日を追加/);
+  await projects.getByText("本棚").click();
+  await page.getByText("条件に一致する作業場所はありません").waitFor();
+  assert.equal(await pane.count(), 0);
+  await page.getByRole("button", { name: "メインのみ" }).click();
+  await tip.getByText("試験 本を登録").waitFor();
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  await projects.getByText("手帳").click();
+  assert.equal(await pane.count(), 0);
+});
+
 test("右ペインの Git ツリーは選択したワークツリーと再走査後の先端に追従し、他の枝の履歴を混ぜない", async t => {
   const { main, linked, db, run, git, configs, commit } = gitLab(t);
   commit(linked, "訪問.txt", "訪問日を追加");
@@ -101,7 +145,7 @@ test("右ペインの Git ツリーは選択したワークツリーと再走査
   assert.equal(await lines.count(), 0);
   await page.getByRole("button", { name: "作業履歴", exact: true }).click();
   await page.getByRole("heading", { name: "作業履歴" }).waitFor();
-  assert.equal(await pane.getByRole("button", { name: "Git ツリー" }).count(), 0);
+  assert.equal(await pane.count(), 0);
 });
 
 test("右ペインの詳細とツリーの切り替え、続きを取得、親への移動、Esc での復帰を広幅・狭幅で確認する", async t => {
@@ -118,7 +162,9 @@ test("右ペインの詳細とツリーの切り替え、続きを取得、親�
   }) });
   const pane = page.locator(".inspector");
   const lines = pane.locator(".commit-line");
-  await page.locator(".row").filter({ hasText: snapshot.branch! }).click();
+  await page.getByRole("button", { name: "追加のみ" }).click();
+  await page.locator(".projects").getByText("旅の手帳").click();
+  assert.equal(await page.locator(".row[aria-pressed=true]").getAttribute("id"), id);
   await pane.getByText("報告を訂正").click();
   await pane.getByLabel("機能名").fill("編集中の機能名");
   await pane.getByRole("button", { name: "Git ツリー" }).click();
@@ -134,11 +180,11 @@ test("右ペインの詳細とツリーの切り替え、続きを取得、親�
   await pane.getByRole("button", { name: "Git ツリー" }).click();
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 840 });
-    await lines.first().waitFor();
+    const first = page.locator(width > 1200 ? "aside.inspector .commit-line" : "dialog[open] .commit-line").first();
+    await first.waitFor();
     await checkWidths(page);
     if (width === 390) await capture(page, "worktree-tree-narrow");
-    await lines.first().focus();
-    await page.keyboard.press("Enter");
+    await first.press("Enter");
     await pane.getByRole("button", { name: "ツリーに戻る" }).waitFor();
     await pane.locator(".commit-parent").getByText(sample.commits[1]!.subject!).click();
     await pane.getByRole("heading", { name: sample.commits[1]!.subject! }).waitFor();
@@ -410,7 +456,8 @@ test("U1 メインの目印と先端、種類別の集計、旧設定からの�
   await checkWidths(page);
   await capture(page, "main-wide");
   await scope.getByText("追加のみ").click();
-  await detail.getByText(/追加のみ.*表示条件から外れています/).waitFor();
+  await detail.getByRole("heading", { name: "本棚の並び順を記憶" }).waitFor();
+  assert.equal(await rows.first().getAttribute("aria-pressed"), "true");
   assert.equal(await rows.count(), 100);
   await scope.getByText("メインのみ").click();
   assert.equal(await rows.count(), 4);
@@ -545,6 +592,7 @@ test("U1 104件・狭幅・広幅で検索、マウス選択、キーボード�
   await detail.getByText("2 セッション").waitFor();
   await detail.getByText(/承認の判断/).waitFor();
   await close.click();
+  await page.waitForSelector(".row:focus");
   await search.fill("本棚の並び順を記憶");
   assert.equal(await rows.count(), 1);
   await search.fill("地図の変更を取り込む");
@@ -553,6 +601,7 @@ test("U1 104件・狭幅・広幅で検索、マウス選択、キーボード�
   await rows.first().click();
   await detail.getByText("ローカルの枝・タグから到達不可").waitFor();
   await close.click();
+  await page.waitForSelector(".row:focus");
   await search.clear();
   await page.locator(".projects button").filter({ hasText: "音声メモ" }).click();
   assert.equal(await rows.count(), 26);
@@ -566,9 +615,17 @@ test("U1 104件・狭幅・広幅で検索、マウス選択、キーボード�
   assert.match(await detail.innerText(), /main/);
   assert.match(await detail.innerText(), /未追跡\s*1項目/);
   await checkWidths(page);
+  await search.clear();
+  assert.equal(await rows.filter({ hasText: keyword }).getAttribute("aria-pressed"), "true");
+  await page.locator(".metrics").getByText("稼働中").click();
+  await detail.getByRole("heading", { name: "録音タイマーのずれを修正" }).waitFor();
+  await page.locator(".metrics").getByText("すべて").click();
   await search.fill("存在しない文字列");
-  await detail.getByText(/表示条件から外れています/).waitFor();
+  assert.equal(await detail.count(), 0);
+  assert.ok(await search.evaluate(el => el.matches(":focus")));
   await search.fill(keyword);
+  await detail.getByText("先端が未包含").waitFor();
+  assert.ok(await search.evaluate(el => el.matches(":focus")));
   await close.click();
   await page.waitForSelector(".row:focus");
   await page.reload();
@@ -602,6 +659,7 @@ test("U1 104件・狭幅・広幅で検索、マウス選択、キーボード�
   }
   await page.setViewportSize({ width: 390, height: 840 });
   await page.getByLabel("プロジェクト", { exact: true }).selectOption("");
+  assert.equal(await detail.count(), 0);
   await page.locator(".switch").getByText("作業履歴").click();
   await search.fill("配色を見直す");
   await rows.first().click();

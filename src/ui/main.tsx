@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity, CheckCircle2, Clock3, GitBranch, GitGraph, GitMerge, History, LayoutGrid, ListFilter,
@@ -197,26 +197,32 @@ function Empty({ board, filters, reset, register }: {
 function App() {
   const [filters, setFilters] = useState(loadFilters);
   const [graphId, showGraph] = useState<string | null>(null);
-  const [selected, choose] = useState<string | null>(null);
+  // undefined は選べる行を待っている状態。明示的に閉じた場合は null のままにする。
+  const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
   const wide = useSyncExternalStore(watchWidth, () => wideScreen.matches);
   const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
   const [draft, setDraft] = useState(emptyRegistration);
   const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
-  const first = useRef(true);
-  const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, graphId === null ? selected : null);
+  const previousFilters = useRef(filters);
+  const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, graphId === null ? selected ?? null : null);
   const view = board && select(board, filters);
-  const firstRow = view?.rows[0]?.snapshot.integration.reason === "inspecting" ? undefined : view?.rows[0]?.id;
+  const firstRow = view?.rows.find(row => row.snapshot.integration.reason !== "inspecting")?.id;
+  const inList = view?.rows.some(row => row.id === selected);
   const filter: Filter = patch => setFilters(previous => ({ ...previous, ...patch }));
   useEffect(() => {
     try { localStorage.setItem("board.filters", JSON.stringify(filters)); } catch { /* 保存は任意。 */ }
   }, [filters]);
-  useEffect(() => {
-    if (!first.current || !board || (board.scanning && !firstRow)) return;
-    first.current = false;
-    if (firstRow && wide && !selected) choose(firstRow);
-  }, [board, firstRow, wide, selected]);
+  useLayoutEffect(() => {
+    if (!board) return;
+    // 表示条件を操作したときだけ選び直す。走査や通知で条件から外れた行は保持する。
+    const filtersChanged = previousFilters.current !== filters;
+    previousFilters.current = filters;
+    if (selected === null || inList) return;
+    if (selected !== undefined && !filtersChanged) return;
+    choose(wide ? firstRow : null);
+  }, [board, filters, firstRow, inList, wide, selected]);
   useEffect(() => {
     if (board && filters.project && !board.projects.some(p => p.id === filters.project)) filter({ project: "" });
   }, [board, filters.project]);
@@ -251,7 +257,7 @@ function App() {
   const inspector = selected && <>
     <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined} />
     {detailError ? <p className="warning">{detailError}</p> : detail && project ? <>
-      {!view.rows.some(row => row.id === selected) &&
+      {!inList &&
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
       <div hidden={inTree}>
         <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
