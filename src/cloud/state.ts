@@ -13,7 +13,7 @@ export function openState(state: string, device: string, create: boolean) {
   try {
     db.exec("PRAGMA secure_delete=ON");
     if (create) {
-      db.exec(`CREATE TABLE sender(device TEXT PRIMARY KEY, seq INTEGER DEFAULT 0, seen INTEGER DEFAULT 0,
+      db.exec(`CREATE TABLE sender(device TEXT PRIMARY KEY, seq INTEGER DEFAULT 0, seen INTEGER DEFAULT 0, pulse INTEGER DEFAULT 0,
           scan INTEGER DEFAULT 0, scan_id TEXT, warning TEXT DEFAULT '', dropped INTEGER DEFAULT 0);
         CREATE TABLE binding(slot TEXT PRIMARY KEY, project TEXT, allow TEXT, status TEXT, warning TEXT DEFAULT '',
           last INTEGER DEFAULT 0, fingerprint TEXT DEFAULT '', omitted INTEGER DEFAULT 0);

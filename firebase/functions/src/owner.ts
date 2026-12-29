@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { snapshots } from "./snapshots.ts";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { deviceInfo, editGroup, grant, revoke, summary, type Slot } from "../../../src/cloud-contract/owner.ts";
 import { database, iso, Refusal, type Stored } from "./core.ts";
@@ -45,6 +46,7 @@ async function register(input: unknown, add: boolean) {
 
 export async function ownerRoute(method: string, path: string, input: unknown, query: unknown, now: number) {
   const db = database();
+  if (method === "GET" && path === "/v1/snapshots") return snapshots(query, now);
   if (method === "GET" && path === "/v1/summary") {
     const [groups, devices, cleanup] = await Promise.all([
       db.collection("groups").get(), db.collection("devices").where("active", "==", true).get(), db.collection("cleanup").get(),

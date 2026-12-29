@@ -3,8 +3,6 @@ import test from "node:test";
 import { call, fixture, login } from "./client.ts";
 import { checkOwner } from "../functions/src/http.ts";
 import { uid } from "./demo.ts";
-import { getAuth } from "../functions/node_modules/firebase-admin/lib/auth/index.js";
-import { database } from "../functions/src/core.ts";
 import { readFileSync } from "node:fs";
 
 export const example = JSON.parse(readFileSync(new URL("../../docs/firebase-sync.md", import.meta.url), "utf8").split("```json")[1]!.split("```")[0]!);
@@ -38,7 +36,4 @@ test("C2・C3 所有者と PC、登録と送信の権限を分離", async () => 
     assert.equal((await call(token, "revoke", { deviceId: pc.deviceId })).status, 200);
     assert.equal((await call(pc.secret, "sync", { ...packet, ...pc.base })).status, 401);
   }
-  database();
-  await getAuth().revokeRefreshTokens(uid);
-  assert.equal((await call(token, "summary")).status, 401);
 });

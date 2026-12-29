@@ -1,0 +1,93 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { BoardService } from "../board/service.ts";
+import { endpoint } from "../cloud-contract/environment.ts";
+import { identity, type Credentials } from "./credentials.ts";
+import { acknowledge, prepare, reconcile, reject } from "./queue.ts";
+import { transaction } from "./state.ts";
+
+export function retryDelay(attempt: number, retry: string | null, now: number, random = Math.random) {
+  if (retry) {
+    const wait = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - now;
+    if (Number.isFinite(wait) && wait > 0) return wait;
+  }
+  return Math.min(300000, 5000 * 2 ** Math.min(attempt, 6) * (1 + random() * .25));
+}
+
+export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardService, file: string, key: Credentials) {
+  let closed = false, sending = false, attempt = 0, after = 0;
+  let timer: NodeJS.Timeout | undefined;
+  let controller: AbortController | undefined;
+  const diagnose = (message: string) => {
+    try { db.prepare("UPDATE sender SET warning=?").run(message); }
+    catch { /* 同期 DB の障害は元の DB に書き込まない。 */ }
+  };
+  function plan(ms = 2000) {
+    if (closed || timer) return;
+    timer = setTimeout(() => { timer = undefined; void drain(); }, ms);
+  }
+  function change() {
+    try {
+      // 監視停止や削除は再送待ちより先に反映する。
+      const before = db.prepare("SELECT seq FROM packet").get();
+      transaction(db, () => reconcile(db, source, service.confirmed()));
+      if (before && !db.prepare("SELECT seq FROM packet").get()) {
+        controller?.abort();
+        after = 0;
+      }
+      if (db.prepare("SELECT 1 FROM binding WHERE status='retiring'").get() && !before) after = 0;
+      plan();
+    } catch { controller?.abort(); diagnose("同期用の保存先を確認してください"); }
+  }
+  async function drain() {
+    if (closed || sending || Date.now() < after) return;
+    sending = true;
+    let retry: string | null = null;
+    try {
+      if (identity(file) !== key.fileId) { diagnose("元の DB が変わりました。再登録してください"); return; }
+      const item = prepare(db, source, service.confirmed(), Date.now());
+      if (!item) return;
+      controller = new AbortController();
+      const res = await fetch(endpoint(key.target, "ingest") + "sync", {
+        method: "POST", redirect: "error", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+        headers: { Authorization: "Bearer " + key.secret, "Content-Type": "application/json" }, body: item.body,
+      });
+      if (closed) return;
+      if (res.ok) {
+        const result = await res.json();
+        if (closed) return;
+        acknowledge(db, source, item, result, Date.now());
+      } else if ([400, 401, 403, 404, 409, 413, 415, 426].includes(res.status)) reject(db, item, res.status);
+      else {
+        if (res.status === 429) retry = res.headers.get("Retry-After");
+        throw new Error();
+      }
+      attempt = 0;
+      after = 0;
+      plan(100);
+    } catch {
+      if (closed) return;
+      if (controller?.signal.aborted) { plan(); return; }
+      const now = Date.now();
+      const delay = retryDelay(attempt++, retry, now);
+      after = now + delay;
+      diagnose("同期の再試行待ち");
+      setTimeout(() => plan(0), Math.min(2147483647, Math.ceil(delay) + 10)).unref();
+    } finally { sending = false; controller = undefined; }
+  }
+  const tick = setInterval(change, 30000);
+  service.changes.on("change", change);
+  change();
+  return {
+    changed(retiring: boolean) {
+      if (retiring) { controller?.abort(); after = 0; }
+      change();
+    },
+    close() {
+      closed = true;
+      controller?.abort();
+      clearInterval(tick);
+      clearTimeout(timer);
+      service.changes.off("change", change);
+    },
+  };
+}

@@ -7,6 +7,8 @@ import { fields, id, type Registration } from "../cloud-contract/sync.ts";
 import { repositoryId } from "../contracts.ts";
 import { credentials, hash, paths, type Credentials } from "./credentials.ts";
 import { extract } from "./extract.ts";
+import { sender } from "./sender.ts";
+import type { BoardService } from "../board/service.ts";
 import { bindings, openState, stop, transaction, type Binding } from "./state.ts";
 
 export interface LocalInfo {
@@ -14,16 +16,19 @@ export interface LocalInfo {
   preview?: ReturnType<typeof extract>;
 }
 export type LocalApi = (input?: unknown) => LocalInfo;
+export function shareBoard(file: string, source: DatabaseSync, service: BoardService) {
+  return localShare(file, service.confirmed, (db, key) => sender(db, source, service, file, key));
+}
 const action = z.union([
   z.strictObject({ kind: z.enum(["preview", "prepare"]), project: repositoryId, allow: fields }),
   z.strictObject({ kind: z.enum(["start", "stop"]), slot: id }),
 ]);
 
 export function localShare(file: string, board: () => Board,
-  connect: (db: DatabaseSync, value: Credentials) => () => void) {
+  connect: (db: DatabaseSync, value: Credentials) => ReturnType<typeof sender>) {
   let db: DatabaseSync | undefined;
   let key: Credentials | undefined;
-  let shutdown: (() => void) | undefined;
+  let worker: ReturnType<typeof sender> | undefined;
   let error = "";
   function init(create: boolean) {
     if (db) return;
@@ -32,7 +37,7 @@ export function localShare(file: string, board: () => Board,
     if (value) {
       db = openState(state, value.deviceId, value.created);
       key = value;
-      shutdown = connect(db, value);
+      worker = connect(db, value);
     }
   }
   if (file !== ":memory:") {
@@ -45,7 +50,7 @@ export function localShare(file: string, board: () => Board,
       const a = action.parse(input);
       if ("project" in a) {
         const b = board();
-        if (!b.projects.some(p => p.monitoring && p.id === a.project)) throw new RequestError(400, "監視状態を確認してください。");
+        if (a.project.startsWith("repo_pending_") || !b.projects.some(p => p.monitoring && p.id === a.project)) throw new RequestError(400, "監視状態を確認してください。");
         if (a.kind === "preview") preview = extract(b, a.project, a.allow, () => randomUUID());
         else {
           init(true);
@@ -60,6 +65,7 @@ export function localShare(file: string, board: () => Board,
           if (a.kind === "stop") stop(store, a.slot);
           else store.prepare("UPDATE binding SET status='active' WHERE slot=? AND status='waiting'").run(a.slot);
         });
+        worker?.changed(a.kind === "stop");
       }
     }
     const list = db ? bindings(db) : [];
@@ -68,5 +74,5 @@ export function localShare(file: string, board: () => Board,
     const message = String(db?.prepare("SELECT warning FROM sender").get()?.warning ?? "");
     return { enabled: true, message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
   };
-  return { api, close() { shutdown?.(); db?.close(); } };
+  return { api, close() { worker?.close(); db?.close(); } };
 }

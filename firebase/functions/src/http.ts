@@ -2,7 +2,8 @@ import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import type { Request } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { decode, limit } from "../../../src/cloud-contract/sync.ts";
-import { authenticate, authorize, database, env, Refusal, type Stored } from "./core.ts";
+import { database, env, Refusal } from "./core.ts";
+import { ingestPacket } from "./ingest.ts";
 import { ownerRoute } from "./owner.ts";
 
 export function checkOwner(uid: string, token: DecodedIdToken, fresh: boolean, now: number) {
@@ -29,10 +30,7 @@ async function request(req: Request, owner: boolean) {
   if (req.method !== "POST" || req.path !== "/v1/sync") throw new Refusal(404);
   const packet = decode(req.rawBody);
   if (!packet) throw new Refusal(400);
-  const pc = (await db.collection("devices").doc(packet.deviceId).get()).data() as Stored | undefined;
-  authenticate(pc, bearer, packet);
-  authorize(pc, packet);
-  throw new Refusal(503);
+  return ingestPacket(db, packet, bearer, req.rawBody);
 }
 
 export function httpHandler(owner: boolean) {

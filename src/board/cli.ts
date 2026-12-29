@@ -27,7 +27,7 @@ async function start() {
   try {
     const service = boardService(db, config, undefined, file === ":memory:" ? {} : { root: file + ".hooks" });
     const sharing = values.share && path !== ":memory:" ?
-      (await import("../cloud/local.ts")).localShare(path, () => service.list(false), () => () => {}) : undefined;
+      (await import("../cloud/local.ts")).shareBoard(path, db, service) : undefined;
     const server = await serve(service, port, undefined, sharing?.api);
     try {
       service.watch();

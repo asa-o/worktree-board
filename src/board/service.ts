@@ -98,6 +98,12 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       totals: { current: count, history: rows.length - count } };
   }
 
+  // 初回取得中の仮の行を共有しない。SQLite の確定済みの観測だけを使う。
+  function confirmed(): Board {
+    const rows = state.rows.filter(row => !row.archived);
+    return { ...diagnostics(), projects: state.projects, rows, totals: { current: rows.length, history: state.rows.length - rows.length } };
+  }
+
   function findRow(id: string) {
     const row = state.rows.find(r => r.id === id);
     if (!row) throw new RequestError(404, "作業場所が見つかりません。");
@@ -517,7 +523,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  return { changes, diagnostics, list, detail, rescan, configure, recheck, commits, worktreeCommits, correct, changeLink,
+  return { changes, diagnostics, list, confirmed, detail, rescan, configure, recheck, commits, worktreeCommits, correct, changeLink,
     memos: memoStore(db, now),
     pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, setInactivity, removal,
     idle: async () => { await reporting; await running; } };

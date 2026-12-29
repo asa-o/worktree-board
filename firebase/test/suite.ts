@@ -26,3 +26,11 @@ test("C2 四つのエミュレーターに接続し、直接アクセスと未�
 });
 import "./identity.ts";
 import "./remote.ts";
+import "./sync.ts";
+import { call, login } from "./client.ts";
+import { verifyRevocation } from "../functions/test/verify.ts";
+test("C2 失効済みのセッションを拒否", async () => {
+  const token = await login();
+  await verifyRevocation();
+  assert.equal((await call(token, "summary")).status, 401);
+});
