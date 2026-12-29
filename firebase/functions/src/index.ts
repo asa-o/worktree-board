@@ -1,3 +1,4 @@
+import { httpHandler } from "./http.ts";
 import { setGlobalOptions } from "firebase-functions/v2";
 import { defineString } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
@@ -8,7 +9,5 @@ setGlobalOptions({
 });
 
 const http = { timeoutSeconds: 15, cors: false };
-export const ingest = onRequest({ ...http, serviceAccount: defineString("BOARD_INGEST_SERVICE_ACCOUNT") },
-  (_req, res) => { res.set("Cache-Control", "private, no-store").sendStatus(403); });
-export const owner = onRequest({ ...http, serviceAccount: defineString("BOARD_OWNER_SERVICE_ACCOUNT") },
-  (_req, res) => { res.set("Cache-Control", "private, no-store").sendStatus(403); });
+export const ingest = onRequest({ ...http, serviceAccount: defineString("BOARD_INGEST_SERVICE_ACCOUNT") }, httpHandler(false));
+export const owner = onRequest({ ...http, serviceAccount: defineString("BOARD_OWNER_SERVICE_ACCOUNT") }, httpHandler(true));

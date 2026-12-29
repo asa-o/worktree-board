@@ -22,8 +22,7 @@ try {
   for (const item of ["firebase.json", "firestore.rules", "firestore.indexes.json", "functions/package.json", "functions/lib"]) {
     cpSync(join("firebase", item), join(cwd, item), { recursive: true });
   }
-  mkdirSync(join(cwd, "hosting/dist"), { recursive: true });
-  writeFileSync(join(cwd, "hosting/dist/index.html"), "<title>Worktree Board</title>");
+  cpSync("firebase/hosting/dist", join(cwd, "hosting/dist"), { recursive: true });
   writeFileSync(join(cwd, "functions/.env." + demo), [
     "BOARD_REGION=asia-northeast1", "BOARD_OWNER_UID=" + uid, "BOARD_PUSH_ENABLED=false", "BOARD_WEB_ORIGIN=" + origin,
     ...["INGEST", "OWNER", "DELIVERY", "MAINTENANCE"].map(k =>

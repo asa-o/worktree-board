@@ -492,6 +492,10 @@ test("プロジェクトの追加は専用の登録画面、設定は選択中�
     assert.equal(await settings.getByLabel(/絶対パス/).count(), 0);
     assert.equal(await settings.getByText("登録して走査").count(), 0);
     if (width === 1440 || width === 390) await capture(page, "settings-" + width);
+    await settings.getByRole("button", { name: "共有", exact: true }).click();
+    await settings.getByText(/共有は無効です/).waitFor();
+    await checkWidths(page);
+    await settings.getByRole("button", { name: "登録済み" }).click();
     await settings.getByLabel("操作するプロジェクト").selectOption({ label: "音声メモ" });
     assert.equal(await settings.getByLabel("表示名").inputValue(), "音声メモ");
     await checkWidths(page);

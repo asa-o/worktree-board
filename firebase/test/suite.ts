@@ -24,3 +24,5 @@ test("C2 四つのエミュレーターに接続し、直接アクセスと未�
     assert.equal(res.headers.get("cache-control"), "private, no-store");
   }
 });
+import "./identity.ts";
+import "./remote.ts";

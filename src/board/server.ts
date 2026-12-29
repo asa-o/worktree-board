@@ -52,8 +52,12 @@ function stream(service: BoardService, res: ServerResponse) {
   notify();
 }
 
-async function route(service: BoardService, request: IncomingMessage, response: ServerResponse) {
+async function route(service: BoardService, request: IncomingMessage, response: ServerResponse, sharing?: import("../cloud/local.ts").LocalApi) {
   const { method, url } = request;
+  if (url === "/api/sharing" && (method === "GET" || method === "POST")) {
+    return sharing ? sharing(method === "POST" ? await body(request) : undefined) :
+      { enabled: false, bindings: [], message: "共有は無効です。利用する場合は --share を指定して起動します。" };
+  }
   const memos = /^\/api\/memos(?:\/([\w-]+))?$/.exec(url!);
   if (memos && method === "GET") return service.memos.list(memos[1] ?? null);
   if (memos && method === "POST") return service.memos.change(memos[1] ?? null, await body(request));
@@ -102,7 +106,7 @@ async function route(service: BoardService, request: IncomingMessage, response: 
   throw new RequestError(404, "操作が見つかりません。");
 }
 
-export async function serve(service: BoardService, port: number, files = assets()) {
+export async function serve(service: BoardService, port: number, files = assets(), sharing?: import("../cloud/local.ts").LocalApi) {
   const token = randomBytes(32).toString("base64url");
   const server = createServer(async (request, response) => {
     const { headers, method, url } = request;
@@ -128,7 +132,7 @@ export async function serve(service: BoardService, port: number, files = assets(
       }
       if (!url?.startsWith("/api/")) throw new RequestError(404, "ページが見つかりません。");
       if (headers.authorization !== "Bearer " + token) throw new RequestError(401, "起動時の URL を開き直してください。");
-      const result = await route(service, request, response);
+      const result = await route(service, request, response, sharing);
       if (!response.headersSent) json(200, result);
     } catch (error) {
       if (response.headersSent) return response.end();

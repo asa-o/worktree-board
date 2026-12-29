@@ -1,0 +1,72 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import type { Board } from "../board/model.ts";
+import { RequestError } from "../board/settings.ts";
+import { fields, id, type Registration } from "../cloud-contract/sync.ts";
+import { repositoryId } from "../contracts.ts";
+import { credentials, hash, paths, type Credentials } from "./credentials.ts";
+import { extract } from "./extract.ts";
+import { bindings, openState, stop, transaction, type Binding } from "./state.ts";
+
+export interface LocalInfo {
+  enabled: boolean; message?: string; pending?: Registration; bindings: Binding[];
+  preview?: ReturnType<typeof extract>;
+}
+export type LocalApi = (input?: unknown) => LocalInfo;
+const action = z.union([
+  z.strictObject({ kind: z.enum(["preview", "prepare"]), project: repositoryId, allow: fields }),
+  z.strictObject({ kind: z.enum(["start", "stop"]), slot: id }),
+]);
+
+export function localShare(file: string, board: () => Board,
+  connect: (db: DatabaseSync, value: Credentials) => () => void) {
+  let db: DatabaseSync | undefined;
+  let key: Credentials | undefined;
+  let shutdown: (() => void) | undefined;
+  let error = "";
+  function init(create: boolean) {
+    if (db) return;
+    const { state, target, fileId } = paths(file);
+    const value = credentials(state, target, fileId, create);
+    if (value) {
+      db = openState(state, value.deviceId, value.created);
+      key = value;
+      shutdown = connect(db, value);
+    }
+  }
+  if (file !== ":memory:") {
+    try { init(false); } catch { error = "接続設定と元の DB を確認してください。復元後は失効と再登録が必要です。"; }
+  } else error = "メモリ DB では共有できません。";
+  const api: LocalApi = input => {
+    if (error) return { enabled: false, bindings: [], message: error };
+    let preview: ReturnType<typeof extract> | undefined;
+    if (input) {
+      const a = action.parse(input);
+      if ("project" in a) {
+        const b = board();
+        if (!b.projects.some(p => p.monitoring && p.id === a.project)) throw new RequestError(400, "監視状態を確認してください。");
+        if (a.kind === "preview") preview = extract(b, a.project, a.allow, () => randomUUID());
+        else {
+          init(true);
+          const list = bindings(db!);
+          if (list.length >= 16 || list.some(v => v.project === a.project)) throw new RequestError(409, "登録済みまたは上限です。");
+          db!.prepare("INSERT INTO binding(slot,project,allow,status) VALUES(?,?,?,'waiting')")
+            .run(randomUUID(), a.project, JSON.stringify(a.allow));
+        }
+      } else if (db) {
+        const store = db;
+        transaction(store, () => {
+          if (a.kind === "stop") stop(store, a.slot);
+          else store.prepare("UPDATE binding SET status='active' WHERE slot=? AND status='waiting'").run(a.slot);
+        });
+      }
+    }
+    const list = db ? bindings(db) : [];
+    const slots = list.filter(b => b.status === "waiting").map(b => ({ slotId: b.slot, fields: b.allow }));
+    const pending = key && slots.length ? { v: 1 as const, deviceId: key.deviceId, digest: hash(key.secret), slots } : undefined;
+    const message = String(db?.prepare("SELECT warning FROM sender").get()?.warning ?? "");
+    return { enabled: true, message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
+  };
+  return { api, close() { shutdown?.(); db?.close(); } };
+}

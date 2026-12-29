@@ -9,11 +9,13 @@ import { settings } from "./settings.ts";
 
 async function start() {
   const { values } = parseArgs({ options: {
+    share: { type: "boolean" },
     db: { type: "string" }, config: { type: "string" }, port: { type: "string" }, help: { type: "boolean" },
   } });
   if (values.help) {
     console.log("画面  npm run board -- [--config <設定.json>] [--db <DB>] [--port <ポート番号>]");
     console.log("画面で登録や比較先を変更すると設定ファイルも更新されます。");
+    console.log("--share で本人用の共有を有効にします。メモリ DB は対象外です。");
     return;
   }
   const port = z.coerce.number().int().min(0).max(65535).parse(values.port ?? 47831);
@@ -24,7 +26,9 @@ async function start() {
   const db = openBoard(path);
   try {
     const service = boardService(db, config, undefined, file === ":memory:" ? {} : { root: file + ".hooks" });
-    const server = await serve(service, port);
+    const sharing = values.share && path !== ":memory:" ?
+      (await import("../cloud/local.ts")).localShare(path, () => service.list(false), () => () => {}) : undefined;
+    const server = await serve(service, port, undefined, sharing?.api);
     try {
       service.watch();
       console.log("次の URL をブラウザで開いてください。認証情報を含むため共有しないでください。");
@@ -35,7 +39,7 @@ async function start() {
         process.once("SIGINT", done);
         process.once("SIGTERM", done);
       });
-    } finally { await server.close(); }
+    } finally { sharing?.close(); await server.close(); }
   } finally {
     db.close();
   }

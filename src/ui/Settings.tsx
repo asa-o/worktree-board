@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import { FolderGit2, FolderOpen, Plus, Settings2, X } from "lucide-react";
 import type { Erasure, Project, Retention } from "../board/model.ts";
 import { api, type Save } from "./api.ts";
+import { Sharing } from "./Sharing.tsx";
 
 export function Modal({ label, children, close, drawer = false, className = "settings" }: {
   label: string; children: ReactNode; close: () => void; drawer?: boolean; className?: string;
@@ -213,7 +214,7 @@ function Storage({ projects, retention, inactivityDays, save, busy, erased }: Op
 export function Settings(options: Options & { current: string; register: () => void }) {
   const { projects, busy, close, save, current, register } = options;
   const active = projects.filter(p => p.monitoring);
-  const [storage, setStorage] = useState(false);
+  const [tab, setTab] = useState("登録済み");
   const [editing, setEditing] = useState(current || active[0]?.id || "");
   const [stopping, setStopping] = useState(false);
   const [message, setMessage] = useState("");
@@ -242,11 +243,12 @@ export function Settings(options: Options & { current: string; register: () => v
   return <Modal close={close} label="プロジェクト設定">
     <header><h2><Settings2 />プロジェクト設定</h2><button className="icon" aria-label="設定を閉じる" onClick={close}><X /></button></header>
     <div className="setting-tabs" role="group" aria-label="設定の種類">
-      <button aria-pressed={!storage} disabled={working} onClick={() => setStorage(false)}>登録済み</button>
-      <button aria-pressed={storage} disabled={working} onClick={() => { setStorage(true); setStopping(false); }}>保存データ</button>
+      {["登録済み", "保存データ", "共有"].map(name => <button key={name} aria-pressed={tab === name}
+        disabled={working} onClick={() => { setTab(name); setStopping(false); }}>{name}</button>)}
     </div>
-    {storage && <Storage {...options} />}
-    <div className="editing" hidden={storage}>
+    {tab === "保存データ" && <Storage {...options} />}
+    {tab === "共有" && <Sharing projects={active} />}
+    <div className="editing" hidden={tab !== "登録済み"}>
       {!active.length ? <div className="no-projects">
         <p>登録中のプロジェクトはありません。</p>
         <button className="secondary" onClick={register}><Plus />プロジェクトを追加</button>

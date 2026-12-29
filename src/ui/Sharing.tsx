@@ -1,0 +1,60 @@
+import { useEffect, useState } from "react";
+import type { Project } from "../board/model.ts";
+import type { LocalInfo } from "../cloud/local.ts";
+import type { Field } from "../cloud-contract/sync.ts";
+import { fieldLabels } from "../cloud-contract/labels.ts";
+import { api } from "./api.ts";
+
+export function Sharing({ projects }: { projects: Project[] }) {
+  const [data, set] = useState<LocalInfo>();
+  const [project, choose] = useState("");
+  const [allow, change] = useState<Field[]>([]);
+  const [error, fail] = useState("");
+  const [busy, wait] = useState(false);
+  async function update(input?: object) {
+    wait(true); fail("");
+    try { set(await api<LocalInfo>("sharing", input)); }
+    catch { fail("共有設定を更新できません。保存先と登録状態を確認してください。"); }
+    finally { wait(false); }
+  }
+  useEffect(() => { void update(); }, []);
+  return <section className="sharing">
+    <p>共有先は本人用の Firebase です。監視中のプロジェクトごとに許可します。</p>
+    {error && <p role="alert">{error}</p>}
+    {data?.message && <p className="warning">{data.message}</p>}
+    {data?.enabled && <>
+      {data.bindings.map(b => <div key={b.slot}>
+        <strong>{projects.find(p => p.id === b.project)?.name}　{b.slot.slice(0, 8)}</strong>
+        <p>{{ waiting: "登録待ち", active: "共有中", retiring: "クラウドの解除待ち", blocked: "送信停止" }[b.status]}
+          {b.warning}　除外 {b.omitted} 件</p>
+        {b.status === "waiting" && <button className="primary" disabled={busy}
+          onClick={() => update({ kind: "start", slot: b.slot })}>本人用画面で許可済み・送信開始</button>}
+        {b.status !== "retiring" && <button className="danger" disabled={busy}
+          onClick={() => update({ kind: "stop", slot: b.slot })}>共有を解除</button>}
+      </div>)}
+      {data.pending && <label>本人用画面に貼り付ける登録情報
+        <textarea readOnly rows={5} onFocus={e => e.currentTarget.select()} value={JSON.stringify(data.pending)} />
+      </label>}
+      <label>共有するプロジェクト<select value={project} disabled={busy} onChange={e => {
+        choose(e.target.value); change([]); void update();
+      }}><option value="">選択してください</option>{projects.filter(p => !data.bindings.some(b => b.project === p.id))
+        .map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      <p>基本項目は別 ID、稼働、段階、検証結果、Git 判定と件数、所在、時刻です。秘密の自動検出には限界があります。任意項目は今後の変更も共有します。</p>
+      <div className="share-fields">{(Object.keys(fieldLabels) as Field[]).map(k => <label key={k}>
+        <input type="checkbox" checked={allow.includes(k)} disabled={busy} onChange={e => {
+          change(e.target.checked ? [...allow, k] : allow.filter(v => v !== k)); void update();
+        }} />{fieldLabels[k]}</label>)}</div>
+      <button className="secondary" disabled={busy || !project}
+        onClick={() => update({ kind: "preview", project, allow })}>送信内容を確認</button>
+      {data.preview && <>
+        <label>送信例 · {data.preview.rows.length} 行 · 除外 {data.preview.omitted} 件
+          <textarea readOnly rows={7} value={JSON.stringify(data.preview.rows, null, 2)} />
+        </label>
+        <button className="primary" disabled={busy} onClick={() => {
+          void update({ kind: "prepare", project, allow }); choose(""); change([]);
+        }}>登録情報を作る</button>
+      </>}
+      <button className="link" disabled={busy} onClick={() => update()}>状態を更新</button>
+    </>}
+  </section>;
+}
