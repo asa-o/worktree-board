@@ -2,7 +2,7 @@
 
 [実装の作業指示](firebase-handoff.md) ｜ [実設定の配置](firebase-environment.md) ｜ [全体設計](firebase.md) ｜ [データ契約](firebase-sync.md) ｜ [通知の条件](firebase-notifications.md) ｜ [全体の実装計画](implementation-plan.md)
 
-**F0〜F5 のローカル実装と試験を実施。** [検証記録](firebase-results.md)と[運用手順](firebase-operations.md)を参照。実プロジェクトへの接続、課金設定、デプロイ、実端末登録、実プッシュ送信は行っていない。
+**F0〜F5 のローカル実装と試験を実施。** [検証記録](firebase-results.md)と[運用手順](firebase-operations.md)を参照。次期の [F6〜F12 と C16〜C32](unified-board-plan.md) は未実装の計画として分ける。
 
 ## 1. 作成済みプロジェクトの準備
 

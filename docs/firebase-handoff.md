@@ -2,7 +2,9 @@
 
 [概要](../README.md) ｜ [設定ファイルと公開範囲](firebase-environment.md) ｜ [実装計画と受け入れ試験](firebase-plan.md)
 
-**再開時の現在地**　F0〜F5 のローカル実装と短時間試験を実施。[検証記録](firebase-results.md)と[導入・停止・復旧](firebase-operations.md)を参照。実配備、実機通知、24時間の測定は未実施。
+**再開時の現在地**　F0〜F5 のローカル実装と短時間試験を実施。[検証記録](firebase-results.md)と[導入・停止・復旧](firebase-operations.md)を参照。個別の環境の運用状況は公開文書に記録しない。
+
+**統合ボードの実装を依頼された場合**　[画面設計](unified-board.md)、[次期の通信契約案](unified-board-sync.md)、[F6〜F12 の実装計画](unified-board-plan.md)の順に読み、F6 から進める。既存の v1 の許可を維持する。以下の初回実装用の依頼文と手順は F0〜F5 の記録。
 
 ## 次のセッションに渡す依頼文
 
