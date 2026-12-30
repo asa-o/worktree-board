@@ -4,6 +4,12 @@
 
 **日常の入口は Firebase Hosting の `/`。** サイトを直接開くと「全 PC」で許可済みの作業と通知を読める。閲覧端末でボードの起動は不要。手元の Git やメモを操作するときは、同じサイトにこの PC を接続する。実環境の作業は配備先と作業内容を確認して行う。
 
+## 検索結果に載せないための設定
+
+Hosting から配信するボードと共有管理の HTML には `<meta name="robots" content="noindex, nofollow, nosnippet">` を入れる。公開ファイル全体にも [Hosting のヘッダー設定](../firebase/firebase.json)で同じ値の `X-Robots-Tag` を返す。配備ごとに自動で適用し、PC ごとの操作は不要。
+
+対応する検索エンジンに登録・リンクの追跡・抜粋の表示を控えるよう伝える。[Google の説明](https://developers.google.com/search/docs/crawling-indexing/block-indexing?hl=ja)のとおり、`robots.txt` で一律に巡回を止めると `noindex` を読み取れなくなるため、`Disallow: /` は加えない。既に掲載された URL の反映には再巡回が必要。ログイン画面の取得や指示に従わないクローラーの通信は防げないので、共有データには引き続きサーバーで認証と許可の確認を行う。
+
 ## 開発 PC で使う
 
 1. [設定の配置](firebase-environment.md)に従い `firebase-target.json` を置く。更新時は先に新しい Hosting を配備してから PC のボードを更新する。旧プロセスを終了し、永続 DB で `npm run board` を実行する。
