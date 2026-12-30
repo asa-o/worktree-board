@@ -138,7 +138,8 @@ export function localShare(file: string, board: () => Board,
       state?.dropped ? "期限・上限による通知除外 " + state.dropped + " 件" : ""].filter(Boolean).join(" · ");
     const auto = db && automatic(db);
     const excluded = db?.prepare("SELECT project FROM excluded").all().map(v => String(v.project)) ?? [];
-    const issues = db?.prepare("SELECT project,warning FROM autolink WHERE warning!=''").all() as LocalInfo["issues"];
+    const issues = (db?.prepare("SELECT project,warning FROM autolink WHERE warning!=''").all() as LocalInfo["issues"])
+      ?.filter(issue => !excluded.includes(issue.project) && board().projects.some(p => p.id === issue.project && p.monitoring && !p.localOnly));
     return { enabled: true, excluded, ...(issues && { issues }), ...(auto?.enabled && { automatic: true, paused: !!auto.paused }), message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
   };
   api.live = () => {

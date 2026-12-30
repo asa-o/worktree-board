@@ -102,7 +102,7 @@ export function Accounts({ info, data, recovery }: { info: PersonalInfo; data: S
       {(["text", "history"] as const).map(field => {
         const label = field === "text" ? "次の作業と検証詳細" : "Git ツリーと既存の履歴・件名・作者・参照・コミット ID";
         return <button key={field} disabled={busy || info.extra.includes(field)} onClick={() =>
-          confirm(label + " を全 PC の自動共有に追加しますか？ 元に戻すには共有の解除が必要です。") &&
+          confirm(label + " を全 PC の自動共有に追加しますか？ 今後の自動登録にも適用されます。追加後は標準の項目だけに戻せません。") &&
           run({ kind: "extend", field })}>{label} {info.extra.includes(field) ? "許可済み" : "を追加"}</button>;
       })}
     </details>}

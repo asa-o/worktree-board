@@ -8,6 +8,9 @@ import { settings } from "../src/board/settings.ts";
 import { join } from "node:path";
 import { openState, stop } from "../src/cloud/state.ts";
 import { reconcile } from "../src/cloud/queue.ts";
+import { projects } from "../src/cloud/automatic.ts";
+import { dpapi, identity } from "../src/cloud/credentials.ts";
+import { standard } from "../src/cloud-contract/automatic.ts";
 
 test("GitHub の所有者と名前だけを厳密に比較し、別ホストや曖昧な構文を拒否", () => {
   for (const url of ["git@github.com:Team/Trip.git", "https://GitHub.com:443/team/trip/",
@@ -58,4 +61,42 @@ test("一時 Git の URL 置換、取得と送信の相違、複数 URL、鍵の
   assert.equal(db.prepare("SELECT status FROM binding").get()?.status, "blocked");
   stop(db, slot);
   assert.ok(db.prepare("SELECT 1 FROM excluded WHERE project=?").get(project.id));
+});
+
+test("16枠使用中は新規登録を保留し、既存の同期を止めず空きが出たときだけ再開", { skip: process.platform !== "win32" }, async t => {
+  let store: ReturnType<typeof openState> | undefined;
+  t.after(() => store?.close());
+  const lab = gitLab(t), config = settings();
+  config.save(lab.configs({}));
+  const service = boardService(lab.db, config, lab.run);
+  await service.rescan({});
+  const project = service.confirmed().projects[0]!;
+  const deviceId = randomUUID(), db = store = openState(lab.data, deviceId, true);
+  db.prepare("UPDATE automatic SET enabled=1,protected=?").run(dpapi(randomBytes(32), true));
+  for (let n = 0; n < 16; n++) {
+    db.prepare("INSERT INTO binding(slot,project,allow,status) VALUES(?,?,'[]','active')").run(randomUUID(), "架空" + n);
+  }
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/scope")) return Response.json({ extra: [], slots: [] });
+    const slotId = JSON.parse(String(init.body)).slotId;
+    requests.push(slotId);
+    return Response.json({ slot: standard(slotId) });
+  });
+  const registration = projects(db, service.confirmed, lab.main, {
+    deviceId, fileId: identity(lab.main), secret: randomBytes(32).toString("base64url"),
+    target: { projectId: "fictional-board", region: "asia-northeast1" },
+  }, lab.run);
+  t.after(() => registration.close());
+  await registration.scan();
+  const pending = db.prepare("SELECT slot,warning FROM autolink WHERE project=?").get(project.id)!;
+  assert.match(String(pending.warning), /上限/);
+  await registration.scan();
+  assert.equal(registration.ready(), true);
+  assert.deepEqual(requests, []);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM binding WHERE status='active'").get()?.n, 16);
+  db.prepare("DELETE FROM binding WHERE project='架空0'").run();
+  await registration.scan();
+  assert.deepEqual(requests, [pending.slot]);
+  assert.equal(db.prepare("SELECT status FROM binding WHERE slot=?").get(pending.slot!)?.status, "active");
 });

@@ -69,6 +69,13 @@ export function projects(db: DatabaseSync, board: () => Board, file: string, key
       if (!valid(id)) continue;
       const b = existing.get(id);
       if (b && b.status !== "active" && b.warning !== "接続先を確認できません") continue;
+      // 上限超過分は枠が空くまでローカルで保留し、既存の同期を追加要求で待たせない。
+      if (!b && Number(db.prepare("SELECT count(*) AS n FROM binding").get()!.n) >= 16) {
+        db.prepare(`INSERT INTO autolink(project,slot,linked,warning) VALUES(?,?,0,'登録上限（16件）')
+          ON CONFLICT(project) DO UPDATE SET warning=excluded.warning WHERE autolink.warning NOT IN ('接続先が変わりました',excluded.warning)`)
+          .run(id, randomUUID());
+        continue;
+      }
       const previous = seen.get(id);
       if (previous?.scan === project.observedAt && Date.now() < previous.at + 30000) continue;
       let found;
