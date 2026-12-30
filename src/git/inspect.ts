@@ -167,6 +167,11 @@ async function inspectTree(git: Git, config: Repository, common: string, entry: 
     const issue = issueOf(error);
     if (issue === "unstable") row.changes = null;
     pending(row, issue);
+    // 初回から作業フォルダがなくても、登録先の Git で先端の件名だけ読める場合がある。
+    if (!row.identity && row.head && !row.bare) {
+      try { Object.assign(row, await describe(row.head)); }
+      catch { /* 先端のオブジェクトもなければ登録情報だけを残す。 */ }
+    }
   }
   return row;
 }

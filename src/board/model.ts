@@ -20,7 +20,8 @@ export interface BoardRow {
   id: string;
   projectId: RepositoryId;
   snapshot: Snapshot;
-  archived: "ended" | "stopped" | "task" | null;
+  archived: "ended" | "stopped" | "task" | "manual" | null;
+  archiveAction?: "archive" | "restore";
   progress?: Progress;
   stalledSince?: string;
   endedAt: string | null;

@@ -5,7 +5,7 @@ import { dpapi, paths } from "../src/cloud/credentials.ts";
 import { join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createLab } from "../src/probe/lab.ts";
-import { openBoard } from "../src/git/database.ts";
+import { databaseVersion, openBoard } from "../src/git/database.ts";
 import { localShare } from "../src/cloud/local.ts";
 import { extract } from "../src/cloud/extract.ts";
 import { samples } from "./board-fixture.ts";
@@ -123,6 +123,6 @@ test("C1・C3・C15 配置と再起動、接続先変更での送信停止、ロ
   assert.equal(connected, 2);
   switched.close();
   assert.equal(service.confirmed().rows.length, 104);
-  assert.equal(source.prepare("PRAGMA user_version").get()!.user_version, 4);
+  assert.equal(source.prepare("PRAGMA user_version").get()!.user_version, databaseVersion);
   assert.equal(source.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
 });

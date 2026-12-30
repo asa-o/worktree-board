@@ -52,6 +52,20 @@ CREATE TABLE memos (
 CREATE INDEX by_memo_scope ON memos(repo_id, pinned DESC, updated_at DESC);
 `;
 
+// 表示先だけを変える。初回から管理先を確認できない登録は観測を直接保管する。
+const archiveSchema = `
+CREATE TABLE place_archives (
+  worktree_id TEXT UNIQUE REFERENCES worktrees(id) ON DELETE CASCADE,
+  observation_id INTEGER UNIQUE REFERENCES observations(id) ON DELETE CASCADE,
+  archived_at TEXT NOT NULL,
+  CHECK ((worktree_id IS NULL) <> (observation_id IS NULL))
+) STRICT;
+CREATE TRIGGER restore_place AFTER UPDATE OF last_seen ON worktrees BEGIN
+  DELETE FROM place_archives WHERE worktree_id=NEW.id;
+END;
+`;
+
+export const databaseVersion = 5;
 export { StorageError };
 
 // ポートが違っても同じ保存先の集約は一つ。専用の空ファイルをロックし、異常終了時は OS に解放を任せる。
@@ -79,17 +93,19 @@ export function openBoard(path: string, readOnly = false) {
       db.exec(activitySchema);
       db.exec(progressSchema);
       db.exec(memoSchema);
-      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=4; COMMIT");
-    } else if (app !== application || (version !== 1 && version !== 2 && version !== 3 && version !== 4)) {
+      db.exec(archiveSchema);
+      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=" + databaseVersion + "; COMMIT");
+    } else if (app !== application || typeof version !== "number" || version < 1 || version > databaseVersion) {
       throw new StorageError("未対応のデータベースです");
-    } else if (version < 4 && !readOnly) {
+    } else if (version < databaseVersion && !readOnly) {
       // WAL を含む整合した控えができてから移行する。読み取り専用の履歴表示では移行しない。
       db.prepare("VACUUM INTO ?").run(path + ".v" + version + "-" + randomUUID() + ".sqlite");
       db.exec("BEGIN IMMEDIATE");
       if (version === 1) db.exec(activitySchema);
       if (version < 3) db.exec(progressSchema);
-      db.exec(memoSchema);
-      db.exec("PRAGMA user_version=4; COMMIT");
+      if (version < 4) db.exec(memoSchema);
+      db.exec(archiveSchema);
+      db.exec("PRAGMA user_version=" + databaseVersion + "; COMMIT");
     }
     if (!readOnly) db.exec("PRAGMA journal_mode=WAL");
     return db;

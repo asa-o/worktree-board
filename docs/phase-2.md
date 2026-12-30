@@ -50,6 +50,8 @@ npm run board -- --db :memory: --port 0
 
 ## 登録終了と監視停止
 
+作業フォルダだけを消すと、Git に登録が残り、自動で登録終了にならないことがある。詳細で最終確認日時と件名を確認し、[履歴へ移す](../README.md#フォルダを削除した後に一覧に残るとき)を押す。手動で保管した場所は「作業履歴」に「保管済み」と表示する。
+
 Git の登録一覧から消失した場所はまず「所在要確認」。30秒以上離れた2回の正常走査で消失を確認すると「登録終了」となり、履歴に移る。最後に作業場所を確認した時点のパス、比較先、先端、判定、変更数を終了日時と分けて表示する。プロジェクトの登録が残っていれば「現在の比較先と再照合」で、当時の先端と当時指定したブランチの現在の先端を比較できる。当時の判定は保持する。
 
 後から追加した[明示的な削除](specification.md#ワークツリーの削除)は、削除成功後の全件走査で管理先の消失を確認できたときに限り、30秒待たずに登録終了とする。
@@ -70,7 +72,8 @@ Git の登録一覧から消失した場所はまず「所在要確認」。30�
 | `POST /api/cleanup/remove` | `confirmation`、ブランチも削除する場所IDの配列 `branches`、無視ファイルへの同意 `includeIgnored`、候補外の確認 `allowNonCandidate` を指定。対象ごとの結果と再走査の成否を返す |
 | `POST /api/repositories` | `path` と任意の `name`、`target` で登録 |
 | `PATCH /api/repositories/{id}` | `target` と任意の `name` で既定値を変更。`worktreeId` と `target` で個別指定。`target` に `null` で解除。`monitoring` に `false` で監視停止 |
-| `POST /api/worktrees/{id}/recheck` | `{}` で登録終了後の再照合。結果はその場で表示 |
+| `POST /api/worktrees/{id}/archive` | `action` が `archive` で作業場所を保管、`restore` で一覧に戻す。詳細の `row.archiveAction` で現在可能な操作を確認できる |
+| `POST /api/worktrees/{id}/recheck` | `{}` で保管・登録終了後の再照合。結果はその場で表示 |
 | `POST /api/worktrees/{id}/question` | 詳細のセッションにある `questionId` と `handled` を指定。真で対応済み、偽で回答待ちに戻す。別の質問に切り替わっていれば409 |
 
 ## 2026年12月29日の確認結果

@@ -15,7 +15,7 @@ import { GitHistory, WorktreeGraph } from "./GitHistory.tsx";
 import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
   branchName, categories, changed, changes, changeText, clock, initial, isMain, isTargetBranch,
-  loadFilters, monthDay, orders, products, scopes, select, stages, stamp, type Filters,
+  loadFilters, monthDay, orders, products, scopes, select, stages, stamp, titleLabel, type Filters,
 } from "./view.ts";
 import "./style.css";
 import { MemoButton, Memos } from "./Memos.tsx";
@@ -204,7 +204,7 @@ function Row({ row, project, selected, choose }: {
   }} onKeyDown={move}>
     <span className="feature">
       <small className={task && !main ? "mobile" : "caption"}>
-        {main && <MainBadge />}{s.bare ? "管理用リポジトリ" : task ? "機能名" : "先端の件名"}
+        {main && <MainBadge />}{titleLabel(row)}
       </small>
       <strong>{value.title}</strong>
       <span className="branch"><ProjectMark project={project} />
@@ -242,7 +242,7 @@ function Empty({ board, filters, reset, register }: {
     <button className="primary" onClick={register}><Plus />プロジェクトを登録</button>
   </div>;
   if (!board.rows.length && filters.history) return <div className="empty"><History /><h2>履歴はまだありません</h2>
-    <p>完了・中止・保管した作業、登録が終了した場所や監視を停止したプロジェクトが表示されます。</p></div>;
+    <p>完了・中止した作業、保管した作業や場所、登録が終了した場所、監視を停止したプロジェクトが表示されます。</p></div>;
   return <div className="empty">
     <ListFilter /><h2>条件に一致する作業場所はありません</h2>
     {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
@@ -342,6 +342,7 @@ function App() {
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
       <div hidden={inTree}>
         <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+          moved={close}
           review={() => review({ mode: "single", ids: [detail.row.id] })}
           resumed={id => { choose(id); filter({ history: false, category: "すべて" }); }} />
       </div>

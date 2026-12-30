@@ -304,6 +304,8 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .pending { color: var(--warning); }
 .candidate { color: #7044a3; }
 .notice { color: #685022; background: #fff5df; padding: 11px 14px; font-size: 13px; border-radius: 8px; margin-bottom: 16px; }
+.place-notice { display: grid; justify-items: start; gap: 8px; margin-top: 10px; }
+.place-notice button { background: white; }
 .empty {
   display: flex;
   flex-direction: column;

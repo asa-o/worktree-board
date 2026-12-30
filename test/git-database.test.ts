@@ -33,7 +33,7 @@ test("CLI は相対パスの明示設定を読み、DB の再オープン後も�
   assert.deepEqual(JSON.parse(historic.stdout), [saved]);
   const reopened = openBoard(file, true);
   try {
-    assert.equal(reopened.prepare("PRAGMA user_version").get()!.user_version, 4);
+    assert.equal(reopened.prepare("PRAGMA user_version").get()!.user_version, 5);
     assert.equal(reopened.prepare("PRAGMA journal_mode").get()!.journal_mode, "wal");
     assert.equal(reopened.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
     assert.equal(sequence(reopened), 2);
@@ -75,7 +75,7 @@ test("CLI はリポジトリ内に保存先を作らず、不正な設定内容�
 
 test("初期化時に別用途や将来版の DB を更新しない", t => {
   const { data } = gitLab(t);
-  for (const version of [0, 5]) {
+  for (const version of [0, 6]) {
     const path = join(data, String(version) + ".sqlite");
     const db = new DatabaseSync(path);
     db.exec("CREATE TABLE other(value TEXT); PRAGMA user_version=" + version);
@@ -86,13 +86,15 @@ test("初期化時に別用途や将来版の DB を更新しない", t => {
   }
 });
 
-for (const version of [1, 2, 3]) test("版" + version + "の WAL を含む整合した控えを残し、作業場所IDと履歴を維持したまま版4に移行する", async t => {
+for (const version of [1, 2, 3, 4]) test("版" + version + "の WAL を含む整合した控えを残し、作業場所IDと履歴を維持したまま版5に移行する", async t => {
   const { data, run, configs } = gitLab(t);
   const path = join(data, "旧版.sqlite");
   const old = openBoard(path);
   try {
     const expected = await scan(old, configs({}), { git: run });
-    old.exec("DROP TABLE memos");
+    old.exec("DROP TRIGGER restore_place; DROP TABLE place_archives");
+    if (version < 4) old.exec("DROP TABLE memos");
+    else old.exec("INSERT INTO memos(id,body,updated_at) VALUES('memo_1','保存済みのメモ','2026-12-01T00:00:00.000Z')");
     if (version < 3) old.exec("DROP TRIGGER finish_link; DROP INDEX turn_origin; DROP TABLE reports; DROP TABLE task_worktrees; DROP TABLE tasks");
     if (version === 1) old.exec("DROP TABLE bindings; DROP TABLE events; DROP TABLE hook_namespace");
     else old.prepare(`INSERT INTO events(event_id,source,session_key,ordinal,worktree_id,kind,observed_at,received_at)
@@ -106,8 +108,9 @@ for (const version of [1, 2, 3]) test("版" + version + "の WAL を含む整合
     assert.ok(!readdirSync(data).some(file => file.includes(marker)));
     const current = openBoard(path);
     try {
-      assert.equal(current.prepare("PRAGMA user_version").get()!.user_version, 4);
-      assert.equal(current.prepare("SELECT count(*) n FROM memos").get()!.n, 0);
+      assert.equal(current.prepare("PRAGMA user_version").get()!.user_version, 5);
+      assert.equal(current.prepare("SELECT count(*) n FROM place_archives").get()!.n, 0);
+      assert.equal(current.prepare("SELECT count(*) n FROM memos").get()!.n, version === 4 ? 1 : 0);
       assert.deepEqual(history(current), [expected]);
       assert.equal(current.prepare("SELECT count(*) n FROM events").get()!.n, version === 1 ? 0 : 1);
       assert.equal(current.prepare("SELECT count(*) n FROM reports").get()!.n, 0);

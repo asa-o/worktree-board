@@ -2,7 +2,7 @@ import { Changes, GitResult } from "../board-view/Reading.tsx";
 export { MainBadge } from "../board-view/Reading.tsx";
 import { MainBadge } from "../board-view/Reading.tsx";
 import { useState, type ReactNode } from "react";
-import { FileText, GitBranch, GitCommitHorizontal, GitGraph, RefreshCw, X } from "lucide-react";
+import { Archive, ArchiveRestore, FileText, GitBranch, GitCommitHorizontal, GitGraph, RefreshCw, X } from "lucide-react";
 import { CopyValue } from "./CopyValue.tsx";
 import { cleanupBlocker } from "../board/cleanup.ts";
 import type { BoardRow, Detail, Project, Recheck, Snapshot } from "../board/model.ts";
@@ -13,7 +13,7 @@ import { Override } from "./Settings.tsx";
 import { ActivityHistory, Sessions } from "./Activity.tsx";
 import { Progress, ProgressHistory } from "./Progress.tsx";
 import {
-  activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, isMain, isTargetBranch, latest, stamp, title,
+  activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, isMain, isTargetBranch, latest, stamp, title, titleLabel,
 } from "./view.ts";
 
 export function ProjectMark({ project }: { project: Project }) {
@@ -59,6 +59,34 @@ function Recompare({ id }: { id: string }) {
 }
 
 const presence = { registered: "登録中", missing: "所在要確認", unavailable: "取得不可", ended: "登録終了" };
+
+function PlaceNotice({ row, save, moved }: { row: BoardRow; save: Save; moved: () => void }) {
+  const { archived, archiveAction: action, snapshot: s } = row;
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function change() {
+    setSaving(true);
+    setError("");
+    try {
+      await save("worktrees/" + row.id + "/archive", { action });
+      moved();
+    } catch (e) { setError((e as Error).message); }
+    finally { setSaving(false); }
+  }
+  if (!archived && s.presence === "registered") return null;
+  if (archived === "task") return <p className="notice">保管時点の作業と Git の記録です。</p>;
+  return <div className="notice place-notice">
+    {s.lastSeen ? <>
+      <p>{archived ? "Git の情報は最終確認時点の記録です。" : "現在の状態は取得できません。件名・先端・比較先は最終確認時点の記録です。"}</p>
+      <p>最終確認　{stamp(s.lastSeen)}</p>
+    </> : <p>作業場所を確認できません。Git の登録情報を表示しています。</p>}
+    {action === "archive" && <p>履歴へ移しても Git やファイルは変わりません。</p>}
+    {action && <button className="secondary" disabled={saving} onClick={change}>
+      {action === "archive" ? <><Archive />履歴へ移す</> : <><ArchiveRestore />一覧に戻す</>}
+    </button>}
+    {error && <p role="alert" className="warning">{error}</p>}
+  </div>;
+}
 
 function Timeline({ events }: { events: Snapshot[] }) {
   return <section>
@@ -125,9 +153,10 @@ function GitStatus({ row, project, busy, save }: {
         <dl><dt>既定の枝</dt><dd><code>{s.base.target}</code> {s.base.targetHead && <CopyValue value={s.base.targetHead} />}</dd>
           <dt>判定</dt><dd>{labels[s.base.integration.state]}</dd><Evidence integration={s.base.integration} /></dl>
       </>}
-      {!archived && project.monitoring && s.worktreeId && <Override project={project} id={s.worktreeId} busy={busy} save={save} />}
+      {!archived && s.presence === "registered" && project.monitoring && s.worktreeId &&
+        <Override project={project} id={s.worktreeId} busy={busy} save={save} />}
     </section>
-    {archived === "ended" && s.target && s.head && project.monitoring && <Recompare id={row.id} />}
+    {(archived === "ended" || archived === "manual") && s.target && s.head && project.monitoring && <Recompare id={row.id} />}
     <section>
       <h3>未コミット変更<span className={c && !c.tracked && !c.untracked ? "muted" : "warning"}>{changeText(s)}</span></h3>
       <Changes value={c} />
@@ -135,24 +164,25 @@ function GitStatus({ row, project, busy, save }: {
   </>;
 }
 
-export function Inspector({ detail, project, busy, save, resumed, review }: {
+export function Inspector({ detail, project, busy, save, resumed, review, moved }: {
   detail: Detail; project: Project; busy: boolean; save: Save; resumed: (id: string) => void; review: () => void;
+  moved: () => void;
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;
   const at = latest(row);
   const blocked = cleanupBlocker(row, project);
   return <>
-    {!s.bare && <small>{row.progress?.task ? "機能名" : "先端の件名"}</small>}
+    {!s.bare && <small>{titleLabel(row)}</small>}
     <h2>{title(row)}</h2>
     <div className="tags">
-      <span>{archived === "stopped" ? "監視停止" : archived === "task" ? "作業履歴" : archived ? "登録終了" : presence[s.presence]}</span>
+      <span>{archived === "stopped" ? "監視停止" : archived === "task" ? "作業履歴" :
+        archived === "manual" ? "保管済み" : archived ? "登録終了" : presence[s.presence]}</span>
       {isMain(s) && <MainBadge />}{s.locked && <span>ロック中</span>}
       {s.reachable === false && <span>ローカルの枝・タグから到達不可</span>}
     </div>
-    {row.endedAt && <p>{archived === "task" ? "保管　" : "登録終了　"}{stamp(row.endedAt)}</p>}
-    {archived && <p className="notice">{archived === "task" ? "保管時点の作業と Git の記録です。" : "以下は監視中の最終確認時点の記録です。"}</p>}
-    {s.presence !== "registered" && <p className="warning">現在値は取得できません。場所・先端・比較先は登録記録です。</p>}
+    {row.endedAt && <p>{archived === "ended" ? "登録終了　" : "保管　"}{stamp(row.endedAt)}</p>}
+    <PlaceNotice row={row} save={save} moved={moved} />
     {s.bare ? <p>作業ファイルを持たない Git リポジトリです。</p> : <>
       <Progress detail={detail} save={save} resumed={resumed} />
       {archived !== "task" && <Sessions row={row} save={save} />}
@@ -171,7 +201,7 @@ export function Inspector({ detail, project, busy, save, resumed, review }: {
           <dt>最終活動</dt><dd>{at ? <>{stamp(at)}<br />{activitySource(row, at)}</> : "不明"}</dd>
         </>}
       </dl>
-      {!archived && !s.main && !s.bare && project.monitoring && <>
+      {!archived && s.presence === "registered" && !s.main && !s.bare && project.monitoring && <>
         <button className="cleanup-open" disabled={!!blocked} onClick={review}>ワークツリーを削除</button>
         <p className="muted">{blocked ?? "次の画面で対象フォルダと容量を確認できます。"}</p>
       </>}
