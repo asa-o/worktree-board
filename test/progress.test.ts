@@ -119,6 +119,132 @@ for (const first of ["claude", "codex"] as const) {
   });
 }
 
+test("A4 同じターンの自己競合は次の受理で見送り、先端が変わっても履歴と最新の版を保つ", async t => {
+  const { service, start, context, send, id, create, linked, commit, file } = await prepare(t);
+  const { turnRef } = await start("codex", "work");
+  const taskId = (await send("codex", { ...create, turnRef })).taskId!;
+  const report = { taskId, turnRef, worktreeId: id, head: create.head, title: create.title,
+    expectedRevision: 1, stage: "implementing", requestId: "req_work" } as const;
+  assert.equal((await send("codex", report)).revision, 2);
+  const stale = { ...report, requestId: "req_stale", stage: "testing" } as const;
+  assert.equal((await send("codex", stale)).reason, "revision");
+  await send("codex", { ...stale, requestId: "req_stale2" });
+  assert.equal((await invoke(file, "codex", "board_report", report)).status, "duplicate");
+  assert.equal(service.detail(id).row.progress?.conflicts, 2);
+  assert.equal((await context("codex", { turnRef })).pending, 2);
+  const head = commit(linked, "検索.txt");
+  const next = { ...report, requestId: "req_after", expectedRevision: 2, stage: "awaiting_review" } as const;
+  assert.equal((await send("codex", { ...next, requestId: "req_old_head" })).status, "outdated");
+  assert.equal(service.diagnostics().reception.sources.codex.pendingReports, 2);
+  const accepted = await send("codex", { ...next, head });
+  const { row, reports } = service.detail(id);
+  assert.equal(row.progress?.conflicts, 0);
+  assert.equal(row.progress?.task?.revision, 3);
+  assert.equal(row.progress?.task?.head, head);
+  assert.equal(service.diagnostics().reception.sources.codex.pendingReports, 0);
+  const current = await context("codex", { turnRef });
+  assert.equal(current.pending, 0);
+  assert.equal(current.needsAssociation, false);
+  const conflicts = reports.filter(r => r.status === "conflict");
+  assert.equal(conflicts.length, 2);
+  assert.ok(conflicts.every(r => r.decision === "keep" && r.resolvedAt === accepted.reportedAt &&
+    r.revision === null && r.expectedRevision === 1 && r.stage === "testing" && r.head === create.head));
+  await assert.rejects(service.changeLink(taskId, { action: "keep", worktreeId: id,
+    requestId: stale.requestId, expectedRevision: 3, primary: { taskId, revision: 3 } }));
+});
+
+test("A4 更新前から残る自己競合を起動時に解消し、後のターンの完了報告は変更しない", async t => {
+  const { service, start, send, id, create, db, config, run } = await prepare(t);
+  const first = await start("claude", "work");
+  const taskId = (await send("claude", { ...create, turnRef: first.turnRef })).taskId!;
+  const report = { taskId, turnRef: first.turnRef, worktreeId: id, head: create.head, title: create.title,
+    expectedRevision: 1, stage: "testing" } as const;
+  await send("claude", { ...report, requestId: "req_test" });
+  await send("claude", { ...report, requestId: "req_stale" });
+  const follow = await send("claude", { ...report, requestId: "req_follow", expectedRevision: 2 });
+  await first.stop();
+  const second = await start("claude", "finish");
+  await send("claude", { ...report, requestId: "req_done", expectedRevision: 3, turnRef: second.turnRef, stage: "done" });
+  await service.close();
+  // 自動解消がない旧版で保存した状態を再現する。
+  db.exec("UPDATE reports SET decision=NULL,resolved_at=NULL WHERE request_id='req_stale'");
+  for (let i = 0; i < 2; i++) {
+    const reopened = boardService(db, config, run);
+    const { row, reports } = reopened.detail(id);
+    assert.equal(row.progress?.conflicts, 0);
+    assert.equal(row.progress?.task?.revision, 4);
+    assert.equal(row.progress?.task?.stage, "done");
+    assert.equal(reports.length, 5);
+    const stale = reports.find(r => r.requestId === "req_stale")!;
+    assert.equal(stale.decision, "keep");
+    assert.equal(stale.resolvedAt, follow.reportedAt);
+    assert.equal(reopened.diagnostics().reception.sources.claude.pendingReports, 0);
+    await reopened.close();
+  }
+});
+
+test("A4 自己競合と混在する別の報告者・場所・ターン、明示保留、未来の期待版は自動で見送らない", async t => {
+  const { db, config, run, start, flush, create, id, mainId, head } = await prepare(t);
+  const other = await start("codex", "before");
+  await other.stop();
+  const { turnRef } = await start("codex", "now");
+  const claude = await start("claude", "review");
+  await flush();
+  const at = "2026-12-29T01:00:00.000Z";
+  const taskId = applyReport(db, "codex", { ...create, turnRef }, at, head).taskId!;
+  const report = { taskId, worktreeId: id, turnRef, title: create.title, head, stage: "testing" } as const;
+  function write(key: string, expectedRevision: number, fields: Partial<BoardReport> = {}, source: Source | "user" = "codex") {
+    return applyReport(db, source, { ...report, requestId: "req_" + key, expectedRevision, ...fields }, at, head);
+  }
+  assert.equal(write("review", 1, { turnRef: claude.turnRef }, "claude").revision, 2);
+  assert.equal(write("work", 2).revision, 3);
+  assert.equal(write("mixed", 1).status, "conflict"); // 期待版の次に他の製品が更新
+  assert.equal(write("self", 2).status, "conflict");
+  assert.equal(write("place", 2, { worktreeId: mainId }).status, "conflict");
+  assert.equal(write("other", 2, { turnRef: other.turnRef }).status, "conflict");
+  assert.equal(write("unknown", 2, { turnRef: undefined }).status, "conflict");
+  assert.equal(write("manual", 2, { turnRef: undefined }, "user").status, "conflict");
+  assert.equal(write("future", 4).status, "conflict");
+  assert.equal(write("ask", 2, { defer: true }).status, "conflict");
+  assert.equal(write("pending", 3, { defer: true }).status, "pending");
+  assert.equal(write("next", 3).revision, 4);
+  assert.equal(write("waiting", 3).status, "conflict");
+  assert.equal(write("handover", 4, { turnRef: other.turnRef }).revision, 5);
+  assert.equal(write("later", 5).revision, 6);
+
+  const reopened = boardService(db, config, run);
+  const { row, reports } = reopened.detail(id);
+  assert.equal(row.progress?.conflicts, 7);
+  assert.equal(row.progress?.pending, 1);
+  assert.equal(reopened.detail(mainId).row.progress?.conflicts, 1);
+  assert.deepEqual(reports.filter(r => r.decision).map(r => r.requestId), ["req_self"]);
+  await reopened.close();
+});
+
+test("A4 自己競合の見送りに失敗したら後続の受理も取り消し、手動採用で他の競合を解消しない", async t => {
+  const { start, send, service, id, db, head, create, context } = await prepare(t);
+  const { turnRef } = await start("codex", "work");
+  const taskId = (await send("codex", { ...create, turnRef })).taskId!;
+  const report = { taskId, worktreeId: id, turnRef, title: create.title, head, stage: "testing", expectedRevision: 1 } as const;
+  await send("codex", { ...report, requestId: "req_test" });
+  await send("codex", { ...report, requestId: "req_left" });
+  await send("codex", { ...report, requestId: "req_right" });
+  const next = { ...report, requestId: "req_next", expectedRevision: 2 } as const;
+  db.exec("CREATE TEMP TRIGGER fail BEFORE UPDATE OF decision ON reports BEGIN SELECT RAISE(ABORT,'試験'); END");
+  assert.throws(() => applyReport(db, "codex", next, new Date().toISOString(), head), /試験/);
+  db.exec("DROP TRIGGER fail");
+  const after = await context("codex", { turnRef });
+  assert.equal(after.revision, 2);
+  assert.equal(after.pending, 2);
+  await service.changeLink(taskId, { action: "accept", requestId: "req_left", worktreeId: id,
+    expectedRevision: 2, primary: { taskId, revision: 2 } });
+  await send("codex", { ...next, expectedRevision: 3 });
+  const { row, reports } = service.detail(id);
+  assert.equal(row.progress?.conflicts, 1);
+  assert.equal(reports.find(r => r.requestId === "req_left")?.decision, "accept");
+  assert.equal(reports.find(r => r.requestId === "req_right")?.decision, null);
+});
+
 test("メインでの取り込み待ち報告を、自分自身との先端一致で完了報告待ちに変えない", async t => {
   const { main, mainId, service, start, send, create } = await prepare(t);
   const turn = await start("codex", "1", main);

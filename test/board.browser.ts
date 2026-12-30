@@ -1555,6 +1555,42 @@ test("D1 保存データの保持期間と削除対象を広幅・狭幅で確�
   assert.ok(service.list(true).rows.some(r => r.projectId === project.id));
 });
 
+test("A4・U2 自己競合を後続報告で要確認から外し、詳細に見送りの履歴を残す", async t => {
+  const { data, db, configs, run, head, linked } = gitLab(t);
+  const config = settings();
+  config.save(configs({}));
+  const root = join(data, "受信");
+  const service = boardService(db, config, run, { root });
+  await service.rescan({});
+  const start = await receive(root, "codex", { hook_event_name: "UserPromptSubmit", session_id: "sample", cwd: linked });
+  assert.ok(start?.turnRef);
+  const { worktreeId, turnRef } = start;
+  const send = async (report: object) => {
+    publish(join(root, "inbox", "trial.report.ready"), { source: "codex", at: new Date().toISOString(), observedHead: head,
+      report: { worktreeId, turnRef, head, title: "本棚の検索", stage: "implementing", ...report } });
+    service.tick();
+    await service.idle();
+  };
+  await send({ requestId: "req_first", create: true, expectedRevision: 0 });
+  const taskId = service.detail(worktreeId).row.progress!.task!.taskId;
+  await send({ requestId: "req_second", taskId, expectedRevision: 1 });
+  const page = await browser(t, service);
+  const detail = page.locator(".inspector");
+  const count = page.locator(".metrics b").nth(1);
+  await page.locator("#" + worktreeId).click();
+  await send({ requestId: "req_stale", taskId, expectedRevision: 1, stage: "testing" });
+  await detail.locator(".candidate-report").waitFor();
+  assert.equal(await count.innerText(), "1");
+  await checkWidths(page);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await send({ requestId: "req_third", taskId, expectedRevision: 2, stage: "testing" });
+  await detail.locator(".report-history").getByText("報告の競合 ・ 見送り").waitFor();
+  assert.equal(await detail.locator(".candidate-report").count(), 0);
+  assert.match(await detail.locator(".progress").innerText(), /版3/);
+  assert.equal(await count.innerText(), "0");
+  await checkWidths(page);
+});
+
 test("A4〜A6・U2 報告の差分・競合の採用、切断中の変更、訂正・再開と保管後の検索", async t => {
   const { data, db, configs, run, head, linked, commit } = gitLab(t);
   const config = settings();

@@ -5,7 +5,7 @@ import { boardReport, repositoryId, taskId, worktreeId, type BoardReport, type R
 import { inbox } from "../activity/inbox.ts";
 import { catalogFor } from "../activity/files.ts";
 import { liveHead } from "../progress/channel.ts";
-import { applyReport, associate, association, taskAt } from "../progress/store.ts";
+import { applyReport, associate, association, resolveSelfConflicts, taskAt } from "../progress/store.ts";
 import { activityHistory, attachSessions, setQuestionHandled, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
 import { readGraph } from "../git/graph.ts";
@@ -36,6 +36,7 @@ const update = z.union([
 export function boardService(db: DatabaseSync, config: Settings, git: Git = reader(),
   options: { root?: string; now?: () => number; pickFolder?: (signal: AbortSignal) => Promise<string | null> } = {}) {
   const now = options.now ?? Date.now;
+  resolveSelfConflicts(db);
   let state = readState(db, config.repositories);
   let initial: typeof state.rows = [];
   const receiver = inbox(db, options.root);
