@@ -342,8 +342,9 @@ function App() {
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
       <div hidden={inTree}>
         <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
-          review={() => review({ mode: "single", ids: [detail.row.id] })}
-          resumed={id => { choose(id); filter({ history: false, category: "すべて" }); }} />
+          review={() => review({ mode: "single", ids: [detail.row.snapshot.worktreeId!],
+            ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
+          resumed={id => { choose(id); showTree(false); filter({ history: false, category: "すべて" }); }} />
       </div>
       {inTree && <WorktreeGraph key={JSON.stringify([selected, snapshot.branch, snapshot.head, snapshot.presence])} snapshot={snapshot} />}
     </> : <p>詳細を読み込み中…</p>}
@@ -424,7 +425,7 @@ function App() {
     {memoScope !== null && <Memos initial={memoScope} projects={board.projects} close={() => openMemos(null)} />}
     {cleanup && <Cleanup selection={cleanup} close={() => review(null)} finished={result => {
       check([]);
-      if (!result || result.results.some(r => r.id === selected && r.removed)) choose(undefined);
+      if (!result || result.results.some(r => r.id === detail?.row.snapshot.worktreeId && r.removed)) choose(undefined);
       refresh();
     }} />}
   </div>;

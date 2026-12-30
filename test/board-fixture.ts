@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { TestContext } from "node:test";
 import { applyEvents } from "../src/activity/store.ts";
 import type { ActivityEvent, Source, Stage, WorktreeId } from "../src/contracts.ts";
-import { applyReport } from "../src/progress/store.ts";
+import { applyReport, associate } from "../src/progress/store.ts";
 import { createLab } from "../src/probe/lab.ts";
 import { openBoard, saveScan } from "../src/git/database.ts";
 import { parseConfig, type Discovery, type Inspection, type Integration } from "../src/git/model.ts";
@@ -53,7 +53,8 @@ function entry(i: number, path: string): Inspection {
   };
 }
 
-export function samples(t: TestContext, activity: boolean | "questions" = false, source?: ReturnType<typeof openBoard>, completed = false) {
+export function samples(t: TestContext, activity: boolean | "questions" = false, source?: ReturnType<typeof openBoard>,
+  completed: boolean | "archived" = false) {
   const db = source ?? openBoard(":memory:");
   if (!source) t.after(() => db.close());
   const config = settings();
@@ -120,6 +121,10 @@ export function samples(t: TestContext, activity: boolean | "questions" = false,
         stage === "awaiting_merge" ? { status: "passed", checked: "画面試験" } : { status: "not_run" },
     }, new Date(at - age * 1000).toISOString(), String(record.head));
     if (value.status !== "accepted") throw new Error("試験用の報告を保存できません");
+    if (completed === "archived" && index === 10) {
+      associate(db, value.taskId!, { action: "archive", worktreeId: record.id as WorktreeId, expectedRevision: 1 },
+        instant, String(record.head), { digest: null });
+    }
   }
   report(3, "claude", "本棚の並び順を記憶", "implementing", "並び替えの競合を解消し、保存した順序で開くか確認する", 60);
   report(1, "codex", "録音タイマーのずれを修正", "testing", "一時停止からの復帰を確認する", 95);

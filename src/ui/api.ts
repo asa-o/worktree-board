@@ -79,6 +79,13 @@ export function useBoard(history: boolean, selected: string | null) {
     setDetailError("");
     setDetail(old => old?.row.id === selected && old.sequence > value.sequence ? old : value);
   });
+  const refreshHistory = useEffectEvent((patch: Map<string, Detail>) => {
+    // 保管時の表示は固定でも、対応する現在の場所が変わると操作可否が変わる。
+    const place = detail?.row.snapshot.worktreeId;
+    if (detail?.row.id === selected && detail.row.archived === "task" && place && patch.has(place)) {
+      reloadDetail(n => n + 1);
+    }
+  });
   useEffect(() => {
     const controller = new AbortController();
     const path = history ? "history" : "overview";
@@ -122,6 +129,7 @@ export function useBoard(history: boolean, selected: string | null) {
         const patch = new Map(values.map(value => [value.row.id, value]));
         show({ ...current, ...status, rows: current.rows.map(row => patch.get(row.id)?.row ?? row) });
         for (const value of values) applyDetail(value);
+        if (history) refreshHistory(patch);
       } catch {
         if (!signal.aborted) await load(signal);
       }
@@ -144,7 +152,10 @@ export function useBoard(history: boolean, selected: string | null) {
   }, [history, revision]);
   useEffect(() => {
     setDetailError("");
-    if (!selected) return;
+    if (!selected) {
+      setDetail(undefined);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     api<Detail>("worktrees/" + selected, undefined, "GET", signal).then(value => {

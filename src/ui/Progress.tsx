@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ClipboardCheck, GitPullRequestArrow } from "lucide-react";
+import { ClipboardCheck, GitPullRequestArrow, Undo2 } from "lucide-react";
 import type { Detail } from "../board/model.ts";
 import type { Content, Reason, ReportRecord, Task } from "../progress/model.ts";
 import type { Save } from "./api.ts";
@@ -79,7 +79,7 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
   const [edit, setEdit] = useState<"resume" | "correct" | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const { row, reports } = detail;
+  const { row, reports, undoArchive } = detail;
   const task = row.progress?.task;
   const { worktreeId, head, presence } = row.snapshot;
   const available = !row.archived && presence === "registered" && head && worktreeId;
@@ -92,7 +92,7 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
     setMessage("");
     try {
       await save("tasks/" + path, input);
-      if (edit === "resume" && row.archived === "task" && worktreeId) resumed(worktreeId);
+      if (row.archived === "task" && worktreeId) resumed(worktreeId);
       setEdit(null);
       setMessage("記録しました。");
     } catch (e) { setMessage((e as Error).message); }
@@ -140,12 +140,21 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
             "採用して再開" : "この報告を採用"}</button>
       </div>}
     </div>)}
+    {undoArchive && worktreeId && !edit && <div className="undo-archive">
+      <p>{!row.archived && <>「{undoArchive.title}」を履歴に移しました。<br /></>}
+        段階と検証結果をそのまま戻せます。</p>
+      <button className="secondary" disabled={busy} onClick={() => void submit(undoArchive.taskId + "/links",
+        { action: "undoArchive", expectedRevision: undoArchive.revision, worktreeId, historyKey: undoArchive.key })}>
+        <Undo2 />履歴への移動を取り消す</button>
+    </div>}
+    {detail.historyActions?.undoBlocked && <p className="muted">
+      履歴への移動を取り消せません。{detail.historyActions.undoBlocked}</p>}
     {task && worktreeId && (available || detail.resumeHead) && (edit ?
       <Edit task={task} head={detail.resumeHead ?? head!} place={worktreeId}
         resume={edit === "resume"} busy={busy} submit={submit} cancel={() => setEdit(null)} /> :
       <div className="commands">
         {available && <button className="secondary" onClick={() => setEdit("correct")}>報告を訂正</button>}
-        {(task.closedAt || detail.resumeHead) && <button className="secondary" onClick={() => setEdit("resume")}>作業を再開</button>}
+        {(task.closedAt || detail.resumeHead) && <button className="secondary" disabled={busy} onClick={() => setEdit("resume")}>作業を再開</button>}
         {available && <button className="link" disabled={busy} onClick={() => void submit(task.taskId + "/links",
           { action: "archive", expectedRevision: task.revision, worktreeId })}>履歴へ移す</button>}
       </div>)}

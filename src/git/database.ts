@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { activitySchema } from "../activity/schema.ts";
-import { progressSchema } from "../progress/schema.ts";
+import { archiveSchema, progressSchema } from "../progress/schema.ts";
 import { databasePath, StorageError } from "./storage.ts";
 import type { RepositoryId, WorktreeId } from "../contracts.ts";
 import type { Discovery, Inspection, Observation, RepositoryResult, Scan } from "./model.ts";
 
 const application = 0x57544244;
+export const boardVersion = 5;
 const schema = `
 CREATE TABLE repositories (
   id TEXT PRIMARY KEY, common_dir TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
@@ -79,17 +80,19 @@ export function openBoard(path: string, readOnly = false) {
       db.exec(activitySchema);
       db.exec(progressSchema);
       db.exec(memoSchema);
-      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=4; COMMIT");
-    } else if (app !== application || (version !== 1 && version !== 2 && version !== 3 && version !== 4)) {
+      db.exec(archiveSchema);
+      db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=" + boardVersion + "; COMMIT");
+    } else if (app !== application || typeof version !== "number" || version < 1 || version > boardVersion) {
       throw new StorageError("未対応のデータベースです");
-    } else if (version < 4 && !readOnly) {
+    } else if (version < boardVersion && !readOnly) {
       // WAL を含む整合した控えができてから移行する。読み取り専用の履歴表示では移行しない。
       db.prepare("VACUUM INTO ?").run(path + ".v" + version + "-" + randomUUID() + ".sqlite");
       db.exec("BEGIN IMMEDIATE");
       if (version === 1) db.exec(activitySchema);
       if (version < 3) db.exec(progressSchema);
-      db.exec(memoSchema);
-      db.exec("PRAGMA user_version=4; COMMIT");
+      if (version < 4) db.exec(memoSchema);
+      db.exec(archiveSchema);
+      db.exec("PRAGMA user_version=" + boardVersion + "; COMMIT");
     }
     if (!readOnly) db.exec("PRAGMA journal_mode=WAL");
     return db;

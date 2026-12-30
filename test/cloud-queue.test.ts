@@ -3,7 +3,7 @@ import { eventBatch } from "../src/cloud/timeline.ts";
 import { postpone } from "../src/cloud/queue.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { openBoard } from "../src/git/database.ts";
+import { boardVersion, openBoard } from "../src/git/database.ts";
 import { randomUUID } from "node:crypto";
 import { createLab } from "../src/probe/lab.ts";
 import { samples } from "./board-fixture.ts";
@@ -143,7 +143,7 @@ test("C21・C22・C32 v2 の詳細と送信位置を別 DB に保存し、未対
   assert.equal(JSON.parse(resume.body).kind, "pulse");
   f.ack(resume);
   assert.equal(JSON.parse(f.send()!.body).v, 2);
-  assert.equal(f.source.prepare("PRAGMA user_version").get()!.user_version, 4);
+  assert.equal(f.source.prepare("PRAGMA user_version").get()!.user_version, boardVersion);
   f.board.projects[0]!.monitoring = false;
   assert.equal(JSON.parse(f.send()!.body).kind, "retire");
   assert.equal(f.current().prepare("SELECT count(*) AS n FROM milestones").get()!.n, 0);

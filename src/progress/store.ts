@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { boardReport, requestId, source, taskId, worktreeId, type BoardReport, type Source, type TaskId, type WorktreeId } from "../contracts.ts";
-import { oid } from "../git/model.ts";
+import { oid, type Observation } from "../git/model.ts";
 import type { Content, Outcome, Reason, Receipt, Reporter, Task } from "./model.ts";
 
 export const envelope = z.strictObject({
@@ -91,12 +91,31 @@ function atomic<T>(db: DatabaseSync, save: () => T): T {
   }
 }
 
-function detach(db: DatabaseSync, id: WorktreeId, at: string) {
+function detach(db: DatabaseSync, id: WorktreeId, at: string, archive?: { digest: string | null }) {
   db.prepare(`UPDATE task_worktrees SET ended_at=?, reason='archived',
     last_revision=(SELECT revision FROM tasks WHERE id=task_id),
+    archive_observation_id=CASE WHEN ? THEN (SELECT max(id) FROM observations WHERE worktree_id=?) END,
+    archive_digest=?,
     observation_id=coalesce(observation_id, (SELECT max(id) FROM observations WHERE worktree_id=?
       AND json_extract(payload,'$.presence')='registered'))
-    WHERE worktree_id=? AND ended_at IS NULL`).run(at, id, id);
+    WHERE worktree_id=? AND ended_at IS NULL`).run(at, +!!archive, id, archive?.digest ?? null, id, id);
+}
+
+// 同じ場所を使い回しても、操作できるのは最後の関連だけ。版4以前の保管は当時の観測を使う。
+export function latestLink(db: DatabaseSync, place: WorktreeId) {
+  const link = db.prepare(`SELECT l.*,t.revision,t.closed_at,o.payload FROM task_worktrees l
+    JOIN tasks t ON t.id=l.task_id
+    LEFT JOIN observations o ON o.id=coalesce(l.archive_observation_id,l.observation_id) AND o.worktree_id=l.worktree_id
+    WHERE l.worktree_id=? ORDER BY l.id DESC LIMIT 1`).get(place);
+  if (!link || (link.reason !== "archived" && (link.ended_at || !link.closed_at))) return null;
+  const archived = link.reason === "archived";
+  const id = "history_" + link.id;
+  return { id, archived, taskId: link.task_id as TaskId, revision: link.revision as number,
+    // 再度保管した同一版に、取り消し前の画面から操作を適用しない。
+    key: id + "_" + link.revision + "_" + (archived ? link.archive_observation_id ?? "old" : "active"),
+    digest: link.archive_digest as string | null,
+    snapshot: link.payload ? JSON.parse(String(link.payload)) as Observation : null,
+    stale: archived && link.last_revision !== link.revision };
 }
 
 function link(db: DatabaseSync, task: TaskId, place: WorktreeId, stage: BoardReport["stage"], at: string) {
@@ -163,14 +182,17 @@ export function applyReport(db: DatabaseSync, source: Reporter, input: unknown, 
 
 const revision = z.int().nonnegative();
 const place = { worktreeId, expectedRevision: revision };
+export const historyKey = z.string().max(80).regex(/^history_\d+_\d+_(?:\d+|old|active)$/);
 export const association = z.union([
   z.strictObject({ ...place, action: z.enum(["link", "archive"]) }),
+  z.strictObject({ ...place, action: z.literal("undoArchive"), historyKey }),
   z.strictObject({ ...place, action: z.enum(["accept", "attach", "keep"]), requestId,
     primary: z.strictObject({ taskId, revision }).nullable(), resume: z.literal(true).optional() }),
 ]);
 
 // 選択肢を表示した後で作業や版が変わっていれば、古い画面からの決定を適用しない。
-export function associate(db: DatabaseSync, id: TaskId | null, input: z.infer<typeof association>, at: string, head: string | null) {
+export function associate(db: DatabaseSync, id: TaskId | null, input: z.infer<typeof association>, at: string,
+  head: string | null, archive?: { digest: string | null }) {
   return atomic(db, () => {
     const place = input.worktreeId;
     const primary = primaryTask(db, place);
@@ -178,8 +200,18 @@ export function associate(db: DatabaseSync, id: TaskId | null, input: z.infer<ty
     if ((id && !sameProject(db, place, id)) || (task?.revision ?? 0) !== input.expectedRevision) return false;
     if (input.action === "archive") {
       if (!id || primary !== id) return false;
-      detach(db, place, at);
+      detach(db, place, at, archive);
       return true;
+    }
+    if (input.action === "undoArchive") {
+      const link = latestLink(db, place);
+      if (!task || primary || !link?.archived || link.taskId !== id || link.stale ||
+          link.key !== input.historyKey || !head || link.snapshot?.head !== head || !archive || link.digest !== archive.digest) return false;
+      // 元の関連を開き直す。報告、検証、終了時刻、完了時に固定した観測には触れない。
+      return db.prepare(`UPDATE task_worktrees SET ended_at=NULL,reason=NULL,last_revision=NULL,
+        archive_observation_id=NULL,archive_digest=NULL,observation_id=CASE WHEN ? THEN observation_id END
+        WHERE id=(SELECT max(id) FROM task_worktrees WHERE worktree_id=?) AND task_id=? AND reason='archived'`)
+        .run(+!!task.closedAt, place, task.taskId).changes === 1;
     }
     if (input.action === "link") {
       if (!task || task.closedAt || primary || !head) return false;

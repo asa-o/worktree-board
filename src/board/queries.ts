@@ -121,7 +121,7 @@ export function readRows(db: DatabaseSync, projects: Project[]) {
 function attachTasks(db: DatabaseSync, rows: BoardRow[]) {
   const places = new Map(rows.map(row => [row.id, row]));
   for (const link of db.prepare(`SELECT l.*,t.closed_at,o.payload FROM task_worktrees l
-    JOIN tasks t ON t.id=l.task_id LEFT JOIN observations o ON o.id=l.observation_id
+    JOIN tasks t ON t.id=l.task_id LEFT JOIN observations o ON o.id=coalesce(l.archive_observation_id,l.observation_id)
     WHERE l.id IN (SELECT max(id) FROM task_worktrees GROUP BY task_id,worktree_id)
     ORDER BY l.id`).iterate()) {
     const row = places.get(String(link.worktree_id));
@@ -132,7 +132,9 @@ function attachTasks(db: DatabaseSync, rows: BoardRow[]) {
     // 完了と登録終了が重なっても同じ組は一度だけ。再利用後の行とは別のIDで選択できる。
     if (link.reason === "archived" || (!link.ended_at && link.closed_at && !row.archived)) {
       rows.push({ ...row, id: "history_" + link.id, archived: "task", sessions: [], progress: { ...progress },
-        endedAt: (task?.closedAt ?? link.ended_at) as string, snapshot: link.payload ? snapshot(String(link.payload)) : row.snapshot });
+        ...(!link.ended_at && { alsoCurrent: true }),
+        endedAt: (link.archive_observation_id ? link.ended_at : task?.closedAt ?? link.ended_at) as string,
+        snapshot: link.payload ? snapshot(String(link.payload)) : row.snapshot });
     }
   }
   for (const r of db.prepare(`SELECT worktree_id,status,count(*) n FROM reports r
@@ -173,7 +175,8 @@ export function progressHistory(db: DatabaseSync, row: BoardRow) {
   }
   if (task) {
     for (const link of db.prepare(`SELECT l.*, (SELECT json_extract(payload,'$.branch') FROM observations o
-      WHERE o.worktree_id=l.worktree_id AND o.id<=coalesce(l.observation_id,o.id) ORDER BY id DESC LIMIT 1) branch
+      WHERE o.worktree_id=l.worktree_id AND o.id<=coalesce(l.archive_observation_id,l.observation_id,o.id)
+      ORDER BY id DESC LIMIT 1) branch
       FROM task_worktrees l WHERE task_id=? ORDER BY id`).iterate(task.taskId)) {
       if (frozen && row.endedAt && String(link.started_at) > row.endedAt) continue;
       links.push({ worktreeId: link.worktree_id as WorktreeId, role: link.role as Link["role"],
