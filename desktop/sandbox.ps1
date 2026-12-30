@@ -70,7 +70,8 @@ exit $LASTEXITCODE
         $standard = $standard.Replace('Worktree Board 試験', 'Worktree Board W1')
     }
     if ($integration) {
-        $standard = $standard.Replace('C:\Tests\guest.mjs', 'C:\Tests\guest.mjs --integration')
+        Copy-Item -LiteralPath "$PSScriptRoot\uninstall-guest.mjs" -Destination "$tests\remove.mjs"
+        $standard = $standard.Replace('& $node --disable-warning=ExperimentalWarning C:\Tests\guest.mjs', '$copy=Join-Path $env:TEMP node.exe; Copy-Item -LiteralPath $node -Destination $copy; & $copy C:\Tests\remove.mjs')
     }
     $bootstrap = {
 $ErrorActionPreference='Stop'
@@ -98,6 +99,7 @@ exit $LASTEXITCODE
     try {
         Invoke-GuestCommand ('powershell.exe -NoProfile -NonInteractive -Command "' + $command.Replace('START_PROBE', $body.Replace("'", "''")) + '"')
     } finally {
+        if (Test-Path -LiteralPath "$result\uninstalled.txt") { Get-Content -LiteralPath "$result\uninstalled.txt" -Encoding UTF8 }
         if (Test-Path -LiteralPath "$result\os.txt") { Get-Content -LiteralPath "$result\os.txt" }
         if (Test-Path -LiteralPath "$result\metrics.json") {
             $metrics = Get-Content -Raw -Encoding UTF8 -LiteralPath "$result\metrics.json" | ConvertFrom-Json
@@ -106,6 +108,8 @@ exit $LASTEXITCODE
     }
     if ($metrics.phase -ne '完了') { throw '試験が完了していません。' }
     Invoke-GuestCommand 'powershell.exe -NoProfile -NonInteractive -Command "$left=@(Get-Process -Name board-probe,node,verify,BoardProbe-x64,worktree-board,worktree-board-bridge,resident-test -ErrorAction SilentlyContinue).Count; exit $left"'
+    if ($integration -and (Get-Content -LiteralPath "$result\uninstalled.txt" -Raw) -ne 'ok') { throw '解除の確認が未完了です。' }
+    if ($integration) { Write-Output 'アンインストール後に試験データ5件を保持' }
     Write-Output '残留プロセス 0 件'
 } finally {
     Invoke-SandboxTool @('stop')

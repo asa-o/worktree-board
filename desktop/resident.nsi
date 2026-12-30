@@ -23,6 +23,8 @@ Section
 !ifdef INTEGRATION
   File "${PAYLOAD}\..\worktree-board-bridge.exe"
   IfErrors failed
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  IfErrors failed
   FileOpen $0 "$INSTDIR\active-version.txt" w
   IfErrors failed
   FileWrite $0 "${VERSION}"
@@ -38,3 +40,7 @@ failed:
   SetErrorLevel 1
   Quit
 SectionEnd
+
+!ifdef INTEGRATION
+!include "uninstall.nsh"
+!endif

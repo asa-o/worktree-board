@@ -198,6 +198,11 @@ async function exercise() {
   }
   if (integration) {
     assert.throws(() => closeSync(openSync(bridge, "r+")), { code: /^(EBUSY|EACCES|EPERM)$/ });
+    step("使用中の解除を保留");
+    const cleanup = spawnSync(join(root, "Uninstall.exe"), ["/S", "_?=" + root],
+      { ...opts, windowsVerbatimArguments: true });
+    assert.equal(cleanup.status, 1);
+    assert.ok(existsSync(bridge) && existsSync(join(old, "resident.mjs")));
     step("固定コマンドの使用中に新版を追加");
   } else step("新版展開の強制終了");
   const update = mode => execFileSync("C:/Input/verify.exe", ["0.0.2", mode], opts);

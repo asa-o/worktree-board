@@ -88,6 +88,17 @@ try {
   }
 } finally { await bundle.close(); }
 
+if (integration) {
+  const owned = ["!macro RemoveOwned tag"];
+  for (const name of readdirSync(payload, { recursive: true })) {
+    if (statSync(join(payload, name)).isDirectory()) continue;
+    assert.match(name, /^(?:node\.exe|NODE-LICENSE|[\w-]+\.mjs|dist\\index\.html|dist\\assets\\[\w.-]+\.(?:js|css))$/);
+    const path = '"$INSTDIR\\versions\\${tag}\\' + name + '"';
+    owned.push("  IfFileExists " + path + " 0 +2", "  Delete " + path);
+  }
+  writeFileSync(join(build, "owned.nsh"), [...owned, "!macroend", ""].join("\n"));
+}
+
 const bin = resolve(cwd, env.CARGO_TARGET_DIR ?? "target", "release");
 const verify = join(vm, "verify.exe");
 const temp = mkdtempSync(join(tmpdir(), "board-w0-"));
