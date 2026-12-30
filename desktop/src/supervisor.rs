@@ -25,7 +25,7 @@ enum Outcome {
 
 fn spawn() -> io::Result<(Child, Receiver<String>)> {
     let exe = env::current_exe()?;
-    let dir = exe.parent().unwrap().join("versions").join(env!("CARGO_PKG_VERSION"));
+    let dir = exe.parent().unwrap().join("versions").join(option_env!("WTB_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")));
     let mut child = Command::new(dir.join("node.exe"))
         .current_dir(&dir)
         .args(["--disable-warning=ExperimentalWarning", "resident.mjs"])

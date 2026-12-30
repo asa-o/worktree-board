@@ -13,7 +13,7 @@ use tauri::{App, Wry, menu::{MenuItem, Submenu}};
 static OPEN: AtomicBool = AtomicBool::new(false);
 
 fn directory() -> io::Result<PathBuf> {
-    Ok(env::current_exe()?.parent().unwrap().join("versions").join(env!("CARGO_PKG_VERSION")))
+    Ok(env::current_exe()?.parent().unwrap().join("versions").join(option_env!("WTB_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))))
 }
 
 pub fn menu(app: &App<Wry>) -> tauri::Result<Option<Submenu<Wry>>> {

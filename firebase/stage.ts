@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { createInterface } from "node:readline/promises";
 import { deploySettings } from "./config.ts";
 import { databasePath } from "../src/git/storage.ts";
+import { addWindows } from "./windows.ts";
 import { buildWeb } from "./web.ts";
 
 const source = [
@@ -15,7 +16,7 @@ const source = [
     "cloud-contract/automatic", "cloud-contract/connect", "cloud-contract/personal", "cloud-contract/graph", "cloud-contract/progress", "cloud-contract/view", "cloud-contract/viewers", "cloud-contract/push", "cloud-contract/sync"].map(k => "functions/lib/src/" + k + ".js"),
 ];
 
-export async function stage(root: string, project: string, inspect: (path: string) => Promise<void>) {
+export async function stage(root: string, project: string, inspect: (path: string) => Promise<void>, channel: "test" | "production" = "production") {
   const config = (name: string) => JSON.parse(
     readFileSync(join(root, "production", "firebase-" + name + ".json"), "utf8").replace(/^\uFEFF/, ""),
   );
@@ -35,6 +36,13 @@ export async function stage(root: string, project: string, inspect: (path: strin
     const env = Object.entries(values.env).map(([k, v]) => k + "=" + v).join("\n") + "\n";
     writeFileSync(join(path, "functions", ".env." + project), env, { flag: "wx" });
     await buildWeb(join(path, "hosting/dist"), values.client);
+    const out = join(path, "hosting/dist");
+    const headers = JSON.parse(readFileSync(join(path, "firebase.json"), "utf8")).hosting.headers;
+    if (!headers.some((rule: { source: string; headers: {key: string; value: string}[] }) =>
+      rule.source === "/updates/**" && rule.headers.some(h => h.key === "Cache-Control" && h.value === "no-cache, must-revalidate"))) {
+      throw new Error("更新情報の再検証が必要です。");
+    }
+    addWindows(join(root, "production"), values.target, out, values.windowsRequired, channel);
     await inspect(path);
   } finally {
     if (existsSync(path) && dirname(path) === parent && basename(path) === name && realpathSync.native(path) === path) {

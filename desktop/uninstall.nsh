@@ -46,7 +46,11 @@ Section "Uninstall"
 approved:
   System::Call 'kernel32::SetEnvironmentVariableW(w "NODE_OPTIONS", p 0)'
   System::Call 'kernel32::SetEnvironmentVariableW(w "NODE_PATH", p 0)'
+!ifdef BINDING
+  nsExec::ExecToStack /TIMEOUT=30000 '"$INSTDIR\versions\${VERSION}\node.exe" --disable-warning=ExperimentalWarning "$INSTDIR\versions\${VERSION}\configure.mjs" uninstall'
+!else
   nsExec::ExecToStack /TIMEOUT=30000 '"$INSTDIR\versions\0.0.1\node.exe" --disable-warning=ExperimentalWarning "$INSTDIR\versions\0.0.1\configure.mjs" uninstall'
+!endif
   Pop $0
   Pop $1
   StrCmp $0 "0" 0 blocked

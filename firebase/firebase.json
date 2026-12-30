@@ -46,6 +46,10 @@
             "value": "no-cache"
           }
         ]
+      },
+      {
+        "source": "/updates/**",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }]
       }
     ]
   },

@@ -4,6 +4,7 @@ import { boardOrigin, boardTarget, web } from "../src/cloud-contract/environment
 const account = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\.iam\.gserviceaccount\.com$/);
 export const server = z.strictObject({
   ownerUid: z.string().regex(/^[\w-]{0,128}$/), pushEnabled: z.boolean(),
+  windowsRequired: z.boolean().default(false),
   v2Enabled: z.boolean().default(true), historyEnabled: z.boolean().default(true), managementEnabled: z.boolean().default(true),
   serviceAccounts: z.strictObject({ ingest: account, owner: account, delivery: account, maintenance: account }),
 });
@@ -20,6 +21,7 @@ export function deploySettings(project: string, input: unknown, client: unknown,
     accounts.some(a => !a.endsWith("@" + project + ".iam.gserviceaccount.com")) || new Set(accounts).size !== 4 ||
     s.data.pushEnabled && (!s.data.ownerUid || !w.data.vapidPublicKey)) throw invalid;
   return {
+    windowsRequired: s.data.windowsRequired, target: t.data,
     client: { ...w.data, region },
     env: {
       BOARD_REGION: region, BOARD_OWNER_UID: s.data.ownerUid, BOARD_WEB_ORIGIN: boardOrigin(boardDomain),

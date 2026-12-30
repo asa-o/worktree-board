@@ -7,7 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { rolldown } from "rolldown";
 
-const integration = process.argv[2] === "--integration";
+const distribution = process.argv[2] === "--distribution";
+const integration = distribution || process.argv[2] === "--integration";
 const setup = integration || process.argv[2] === "--setup";
 const resident = setup || process.argv[2] === "--resident";
 const sample = boardTarget.parse({
@@ -18,7 +19,7 @@ const cwd = import.meta.dirname;
 const root = dirname(cwd);
 const env = { ...process.env };
 for (const key of Object.keys(env)) {
-  if (/^(TAURI_|W0_|NODE_OPTIONS|NODE_PATH)/i.test(key)) delete env[key];
+  if (/^(TAURI_|W0_|WTB_RELEASE_|NODE_OPTIONS|NODE_PATH)/i.test(key)) delete env[key];
 }
 function run(program, args, silent = false) {
   const result = spawnSync(program, args, { cwd, env, windowsHide: true,
@@ -42,9 +43,13 @@ const cli = join(cwd, "node_modules/@tauri-apps/cli/tauri.js");
 check(process.execPath, [cli, "--version"], "tauri-cli 2.13.1");
 const out = join(cwd, "out");
 mkdirSync(out, { recursive: true });
-const build = mkdtempSync(join(out, integration ? "w4-" : setup ? "w3-" : resident ? "w1-" : "w0-"));
+const build = mkdtempSync(join(out, distribution ? "w5-" : integration ? "w4-" : setup ? "w3-" : resident ? "w1-" : "w0-"));
 const vm = join(build, "input");
 const payload = join(build, "payload");
+const archive = join(build, "windows");
+const releases = [];
+const binding = createHash("sha256").update(JSON.stringify(sample)).digest("hex");
+if (distribution) mkdirSync(archive);
 mkdirSync(vm);
 mkdirSync(payload);
 copyFileSync(process.execPath, join(payload, "node.exe"));
@@ -108,7 +113,12 @@ try {
   signer("generate", "--ci", "-w", key);
   env.W0_PUBLIC_KEY = readFileSync(key + ".pub", "utf8").trim();
   for (const version of resident && !integration ? ["0.0.1"] : ["0.0.1", "0.0.2"]) {
-    const dest = join(vm, version);
+    const dest = join(distribution ? archive : vm, version);
+    if (distribution) {
+      env.WTB_RELEASE_ORIGIN = "https://" + sample.boardDomain;
+      env.WTB_RELEASE_BINDING = binding;
+      env.WTB_RELEASE_VERSION = version;
+    }
     mkdirSync(dest);
     env.TAURI_CONFIG = JSON.stringify({ version });
     const features = resident ? ["--features", "resident", "--bin", "worktree-board", "--bin", "verify"] : [];
@@ -126,9 +136,14 @@ try {
     }
     if (version === "0.0.1") copyFileSync(join(bin, "verify.exe"), verify);
     run("makensis.exe", ["/V2", "/INPUTCHARSET", "UTF8", "/DVERSION=" + version,
-      ...(integration ? ["/DINTEGRATION"] : []), "/DDEST=" + dest, "/DPAYLOAD=" + payload, resident && version === "0.0.1" ? "resident.nsi" : "probe.nsi"]);
-    const file = join(dest, "BoardProbe-x64.exe");
+      ...(integration ? ["/DINTEGRATION"] : []), ...(distribution ? ["/DBINDING=" + binding] : []), "/DDEST=" + dest, "/DPAYLOAD=" + payload, distribution || resident && version === "0.0.1" ? "resident.nsi" : "probe.nsi"]);
+    const file = join(dest, distribution ? "WorktreeBoard-x64-setup.exe" : "BoardProbe-x64.exe");
     signer("sign", "-f", key, "-p", "", "--app-version", version, file);
+    if (distribution) {
+      releases.push({ version, sha256: hash(file) });
+      mkdirSync(join(vm, version));
+      for (const ext of ["", ".sig"]) copyFileSync(file + ext, join(vm, version, "BoardProbe-x64.exe" + ext));
+    }
     run(verify, [version, "check"]);
     console.log(version, statSync(file).size, "バイト");
   }
@@ -137,6 +152,13 @@ try {
     try { unlinkSync(file); } catch (error) { if (error.code !== "ENOENT") throw error; }
   }
   rmdirSync(temp);
+}
+
+if (distribution) {
+  const policy = { target: sample, channel: "test", publicKey: env.W0_PUBLIC_KEY, current: "0.0.2", releases };
+  writeFileSync(join(build, "windows.json"), JSON.stringify(policy));
+  const { inspectArchive } = await import("../firebase/windows.ts");
+  inspectArchive(build, sample, "test");
 }
 
 if (resident) {

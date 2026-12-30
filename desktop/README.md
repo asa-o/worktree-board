@@ -85,6 +85,18 @@ node firebase/emulate.ts --browser w3-ABC123
 - [取得の試験](../firebase/test/browser.ts)は Hosting エミュレーターの一時ディレクトリにだけ配布物を置き、本人が取得した内容を元の試験版と照合する。版情報がない通常の試験では、取得できない旨を案内する。[登録の試験](../firebase/test/setup.ts)は一時 Git の登録から共有承認までを操作し、承認後の応答を1回失わせる。
 - 架空ドメインとエミュレーターは別環境。試験用の PC を実ユーザーのサイトに登録しない。サイト全体の配備と署名鍵の管理、互換版を保持する手順は W5 以降で扱う。
 
+## W5 の配布試験
+
+```powershell
+npm --prefix desktop run build:distribution
+npm run build:functions
+node firebase/test/windows.ts w5-ABC123
+```
+
+最後の引数はビルドのフォルダー名。発行元署名のない試験専用。2版とも単独で導入できる NSIS に Tauri CLI の一時鍵で署名する。試験先は架空の1組に限定し、秘密鍵を破棄してから再検査する。配布元の `windows.json`（公開鍵、環境、保持する版と SHA-256、現在版）と `windows/<版>/` を区別する。公開するのは各版の実行形式と署名、生成した更新情報だけ。公開鍵と保持一覧は承認済みの管理元に保管し、配備先から取り直さない。
+
+[配備試験](../firebase/test/windows.ts)は架空の設定と一時領域で実行する。配備担当が Windows 版を扱う場合は、サーバー設定の `windowsRequired` を true に固定する。これ以後は Web 単独更新にも全版の一式が必要。初回公開前は省略可。通常の配備準備コマンドは試験版を受け付けない。公開判定まで実環境では有効にしない。
+
 ## W4 の固定コマンドの試験
 
 ```powershell
