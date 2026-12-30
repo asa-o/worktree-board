@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][ValidatePattern('^w[013]-[A-Za-z0-9_-]{6}$')][string]$Build)
+﻿param([Parameter(Mandatory)][ValidatePattern('^w[0134]-[A-Za-z0-9_-]{6}$')][string]$Build)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot "out\$Build"
 $inputDir = (Resolve-Path -LiteralPath (Join-Path $dir 'input')).Path
@@ -6,9 +6,10 @@ $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).S
 $gitDir = Split-Path (Split-Path $git)
 if ((Split-Path $git -Leaf) -ne 'git.exe' -or !(Test-Path -LiteralPath "$gitDir\cmd\git.exe") -or
     !(Test-Path -LiteralPath "$gitDir\mingw64\bin\git.exe")) { throw 'Git for Windows を確認してください。' }
-$setup = $Build.StartsWith('w3-')
+$integration = $Build.StartsWith('w4-')
+$setup = $integration -or $Build.StartsWith('w3-')
 $resident = $setup -or $Build.StartsWith('w1-')
-$versions = if ($resident) { @('0.0.1') } else { @('0.0.1', '0.0.2') }
+$versions = if ($resident -and !$integration) { @('0.0.1') } else { @('0.0.1', '0.0.2') }
 foreach ($version in $versions) {
     $installer = Get-Item -LiteralPath "$inputDir\$version\BoardProbe-x64.exe"
     if ($installer.VersionInfo.FileVersion -ne $version -or !(Test-Path -LiteralPath "$($installer.FullName).sig")) {
@@ -18,7 +19,7 @@ foreach ($version in $versions) {
 $id = [guid]::NewGuid().ToString()
 $tests = New-Item -ItemType Directory -Path "$dir\tests-$id"
 $result = New-Item -ItemType Directory -Path "$dir\result-$id"
-$guest = if ($setup) { 'setup-guest.mjs' } elseif ($resident) { 'resident-guest.mjs' } else { 'guest.mjs' }
+$guest = if ($integration) { 'guest.mjs' } elseif ($setup) { 'setup-guest.mjs' } elseif ($resident) { 'resident-guest.mjs' } else { 'guest.mjs' }
 Copy-Item -LiteralPath "$PSScriptRoot\$guest" -Destination "$tests\guest.mjs"
 
 function Invoke-SandboxTool([string[]]$Options) {
@@ -68,6 +69,9 @@ exit $LASTEXITCODE
     if ($resident) {
         $standard = $standard.Replace('Worktree Board 試験', 'Worktree Board W1')
     }
+    if ($integration) {
+        $standard = $standard.Replace('C:\Tests\guest.mjs', 'C:\Tests\guest.mjs --integration')
+    }
     $bootstrap = {
 $ErrorActionPreference='Stop'
 if (!(Test-Path C:\Input\verify.exe) -or !(Test-Path C:\Tests\guest.mjs)) { exit 11 }
@@ -101,7 +105,7 @@ exit $LASTEXITCODE
         }
     }
     if ($metrics.phase -ne '完了') { throw '試験が完了していません。' }
-    Invoke-GuestCommand 'powershell.exe -NoProfile -NonInteractive -Command "$left=@(Get-Process -Name board-probe,node,verify,BoardProbe-x64,worktree-board,resident-test -ErrorAction SilentlyContinue).Count; exit $left"'
+    Invoke-GuestCommand 'powershell.exe -NoProfile -NonInteractive -Command "$left=@(Get-Process -Name board-probe,node,verify,BoardProbe-x64,worktree-board,worktree-board-bridge,resident-test -ErrorAction SilentlyContinue).Count; exit $left"'
     Write-Output '残留プロセス 0 件'
 } finally {
     Invoke-SandboxTool @('stop')

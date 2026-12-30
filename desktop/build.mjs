@@ -7,7 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { rolldown } from "rolldown";
 
-const setup = process.argv[2] === "--setup";
+const integration = process.argv[2] === "--integration";
+const setup = integration || process.argv[2] === "--setup";
 const resident = setup || process.argv[2] === "--resident";
 const sample = boardTarget.parse({
   projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com",
@@ -41,7 +42,7 @@ const cli = join(cwd, "node_modules/@tauri-apps/cli/tauri.js");
 check(process.execPath, [cli, "--version"], "tauri-cli 2.13.1");
 const out = join(cwd, "out");
 mkdirSync(out, { recursive: true });
-const build = mkdtempSync(join(out, setup ? "w3-" : resident ? "w1-" : "w0-"));
+const build = mkdtempSync(join(out, integration ? "w4-" : setup ? "w3-" : resident ? "w1-" : "w0-"));
 const vm = join(build, "input");
 const payload = join(build, "payload");
 mkdirSync(vm);
@@ -56,7 +57,8 @@ for (const name of readdirSync(assets)) {
   if (!/^[\w.-]+\.(?:js|css)$/.test(name)) throw new Error("未確認の画面資源です。");
   copyFileSync(join(assets, name), join(payload, "dist/assets", name));
 }
-const bundle = await rolldown({ input: join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node",
+const bundle = await rolldown({ input: integration ?
+  { resident: join(cwd, "resident.ts"), bridge: join(cwd, "bridge.ts") } : join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node",
   transform: { define: { __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(sample) : "") } },
   onwarn(warning, warn) {
   if (warning.code === "UNRESOLVED_IMPORT") throw new Error("未解決の依存があります。");
@@ -64,7 +66,7 @@ const bundle = await rolldown({ input: join(cwd, resident ? "resident.ts" : "ent
 } });
 try {
   const result = await bundle.write({ dir: payload, format: "esm",
-    entryFileNames: resident ? "resident.mjs" : "board.mjs", chunkFileNames: "lib-[hash].mjs" });
+    entryFileNames: integration ? "[name].mjs" : resident ? "resident.mjs" : "board.mjs", chunkFileNames: "lib-[hash].mjs" });
   if (!resident) assert.ok(result.output.some(item => item.type === "chunk" && item.isDynamicEntry));
   if (resident) {
     const bundled = readFileSync(join(payload, "resident.mjs"), "utf8");
@@ -84,15 +86,17 @@ const signer = (...args) => run(process.execPath, [cli, "signer", ...args], true
 try {
   signer("generate", "--ci", "-w", key);
   env.W0_PUBLIC_KEY = readFileSync(key + ".pub", "utf8").trim();
-  for (const version of resident ? ["0.0.1"] : ["0.0.1", "0.0.2"]) {
+  for (const version of resident && !integration ? ["0.0.1"] : ["0.0.1", "0.0.2"]) {
     const dest = join(vm, version);
     mkdirSync(dest);
     env.TAURI_CONFIG = JSON.stringify({ version });
     const features = resident ? ["--features", "resident", "--bin", "worktree-board", "--bin", "verify"] : [];
+    if (integration) features.push("--bin", "worktree-board-bridge");
     run("cargo", ["build", "--release", "--locked", ...features]);
     const loader = join(bin, "WebView2Loader.dll");
     assert.equal(hash(loader), "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5");
     if (resident) {
+      if (integration) copyFileSync(join(bin, "worktree-board-bridge.exe"), join(build, "worktree-board-bridge.exe"));
       copyFileSync(loader, join(build, "WebView2Loader.dll"));
       copyFileSync(join(bin, "worktree-board.exe"), join(build, "worktree-board.exe"));
     } else {
@@ -101,7 +105,7 @@ try {
     }
     if (version === "0.0.1") copyFileSync(join(bin, "verify.exe"), verify);
     run("makensis.exe", ["/V2", "/INPUTCHARSET", "UTF8", "/DVERSION=" + version,
-      "/DDEST=" + dest, "/DPAYLOAD=" + payload, resident ? "resident.nsi" : "probe.nsi"]);
+      ...(integration ? ["/DINTEGRATION"] : []), "/DDEST=" + dest, "/DPAYLOAD=" + payload, resident && version === "0.0.1" ? "resident.nsi" : "probe.nsi"]);
     const file = join(dest, "BoardProbe-x64.exe");
     signer("sign", "-f", key, "-p", "", "--app-version", version, file);
     run(verify, [version, "check"]);

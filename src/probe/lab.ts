@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { ProbeError, trees } from "./layout.ts";
@@ -60,7 +60,23 @@ export function createLab() {
     git("worktree", "add", "-q", "-b", "probe", linked);
     mkdirSync(cwd);
     const head = git("rev-parse", "HEAD");
-    return { root, main, linked, cwd, data, env, head, close };
+    // 試験用のビルド名だけ受け取る。導入・ログオン登録は行わず、一時ホームの内側で実行する。
+    let bridge: string | undefined;
+    let board: string | undefined;
+    const build = process.env.WTB_PROBE_BUILD;
+    if (build) {
+      if (process.platform !== "win32" || !/^w4-[a-zA-Z0-9_-]{6}$/.test(build)) throw new ProbeError("W4 の試験版を指定してください");
+      const src = join(import.meta.dirname, "../../desktop/out", build);
+      const dir = join(env.LOCALAPPDATA, "連携 試験");
+      bridge = join(dir, "worktree-board-bridge.exe");
+      board = join(env.LOCALAPPDATA, "WorktreeBoard", "board.sqlite");
+      mkdirSync(dirname(board));
+      mkdirSync(dir);
+      copyFileSync(join(src, basename(bridge)), bridge);
+      cpSync(join(src, "payload"), join(dir, "versions", "0.0.1"), { recursive: true });
+      writeFileSync(join(dir, "active-version.txt"), "0.0.1");
+    }
+    return { root, main, linked, cwd, data, env, head, close, bridge, board };
   } catch {
     close();
     throw new ProbeError("試験環境を作成できません");

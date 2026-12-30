@@ -9,6 +9,7 @@
   "scripts": {
     "check": "tsc -p . && node --check build.mjs && node --check guest.mjs && node --check resident-guest.mjs && node --check setup-guest.mjs && node --test browser.test.ts",
     "build": "npm --prefix .. run build && node build.mjs",
+    "build:integration": "npm --prefix .. run build && node build.mjs --integration",
     "build:setup": "npm --prefix .. run build && node build.mjs --setup",
     "build:resident": "npm --prefix .. run build && node build.mjs --resident"
   }

@@ -44,12 +44,12 @@ function hooks(product: Source, lab: Lab, activity?: string, progress = false) {
   if (!activity) return { file, commands, count };
   if (!activity.endsWith(".hooks")) throw new ProbeError("試験用の保存先を確認できません");
   const db = activity.slice(0, -6);
-  const plan = integration(product, "hooks", file, db);
+  const plan = integration(product, "hooks", file, db, undefined, lab.bridge);
   const backup = join(dirname(file), plan.apply(plan.preview.code!));
-  commands.push(boardHandler(product, activity).command);
+  commands.push(boardHandler(product, activity, lab.bridge).command);
   count += plan.preview.changed.length;
   return { file, commands, count, remove() {
-    const undo = integration(product, "hooks", file, db, backup);
+    const undo = integration(product, "hooks", file, db, backup, lab.bridge);
     undo.apply(undo.preview.code!);
     if (!isDeepStrictEqual(JSON.parse(readFileSync(file, "utf8")), { hooks: settings })) {
       throw new ProbeError("解除後のフック設定が一致しません");
@@ -59,6 +59,7 @@ function hooks(product: Source, lab: Lab, activity?: string, progress = false) {
 }
 
 function codexConfig(lab: Lab, base: string, scenario: Scenario, file?: string) {
+  const server = file ? progressServer("codex", file, lab.bridge) : { command: process.execPath, args: mcpArgs(lab) };
   const config = join(lab.env.CODEX_HOME, "config.toml");
   writeFileSync(config, [
     'model_provider = "probe"', 'model = ' + quote(scenario === "async-question" ? "gpt-6-sol" : "gpt-5.4"),
@@ -68,8 +69,8 @@ function codexConfig(lab: Lab, base: string, scenario: Scenario, file?: string) 
     '[model_providers.probe]', 'name = "probe"', 'wire_api = "responses"', 'base_url = ' + quote(base),
     "requires_openai_auth = false", "request_max_retries = 0", "stream_max_retries = 0",
     ...(scenario === "unsupported" ? [] : [
-      '[mcp_servers.board]', 'command = ' + quote(process.execPath),
-      'args = ' + quote(file ? progressServer("codex", file).args : mcpArgs(lab)),
+      '[mcp_servers.board]', 'command = ' + quote(server.command),
+      'args = ' + quote(server.args),
       ...(file ? ['[mcp_servers.board.tools.board_context]', 'approval_mode = "approve"'] : []),
       '[mcp_servers.board.tools.board_report]', 'approval_mode = ' + quote(scenario === "denied" ? "prompt" : "approve"),
     ]),
@@ -118,7 +119,7 @@ export async function probe(product: Source, lab: Lab, api: Awaited<ReturnType<t
   const interactive = interrupt || (product === "codex" && (scenario === "question" || scenario === "async-question"));
   if (product === "claude") {
     const mcpServers = scenario === "unsupported" ? {} : {
-      board: { type: "stdio", command: process.execPath, args: file ? progressServer(product, file).args : mcpArgs(lab) },
+      board: { type: "stdio", ...file ? progressServer(product, file, lab.bridge) : { command: process.execPath, args: mcpArgs(lab) } },
     };
     Object.assign(options.env, { ANTHROPIC_BASE_URL: api.base, ANTHROPIC_API_KEY: "local-test", ENABLE_TOOL_SEARCH: "false" });
     args.push("-p", "--no-session-persistence", "--setting-sources", "user", "--strict-mcp-config",

@@ -84,3 +84,22 @@ node firebase/emulate.ts --browser w3-ABC123
 - [インストール試験](setup-guest.mjs)は使い捨ての標準ユーザーで署名済み NSIS を導入し、空の設定、旧形式、同じ接続先、リージョン・プロジェクト・ドメインがそれぞれ異なる設定で、同梱の子を2回ずつ起動する。既存の接続先が異なる場合はボードを開かない。
 - [取得の試験](../firebase/test/browser.ts)は Hosting エミュレーターの一時ディレクトリにだけ配布物を置き、本人が取得した内容を元の試験版と照合する。版情報がない通常の試験では、取得できない旨を案内する。[登録の試験](../firebase/test/setup.ts)は一時 Git の登録から共有承認までを操作し、承認後の応答を1回失わせる。
 - 架空ドメインとエミュレーターは別環境。試験用の PC を実ユーザーのサイトに登録しない。サイト全体の配備と署名鍵の管理、互換版を保持する手順は W5 以降で扱う。
+
+## W4 の固定コマンドの試験
+
+```powershell
+npm --prefix desktop run build:integration
+.\desktop\sandbox.ps1 -Build w4-ABC123
+$env:WTB_PROBE_BUILD = 'w4-ABC123'
+try {
+    npm run probe:activity -- codex denied
+    npm run probe:activity -- codex untrusted
+    npm run probe:activity -- claude denied
+    npm run probe:progress
+} finally { Remove-Item Env:\WTB_PROBE_BUILD }
+```
+
+- ビルド出力名に置き換える。W4 は W3 の試験用接続先を使い、初回用の常駐版に加えて2版目の実行領域を別に署名する。どちらも試験用のため通常の PC にインストールしない。
+- [試験用コマンド](src/bridge.rs)はインストール直下の `worktree-board-bridge.exe`。引数は製品名と用途だけ。版情報は同じ場所の `active-version.txt` から読み、[同梱コード](bridge.ts)で既定の DB を使う。新旧のコマンドの重複は[設定差分](../src/activity/install.ts)で検出する。
+- Sandbox では実際のインストーラーを使う。常駐側の次版への切り替えは[試験コード](guest.mjs)から行う。配布後の自動切り替えは W6。実行中の固定コマンドや旧版の Node.js が開いている間は上書き・削除しない。
+- 製品試験ではローカルで構築した実行領域を[試験用ホーム](../src/probe/lab.ts)に複製する。実製品の CLI に対して試験専用の固定応答を返し、信頼設定の変更を含めて一時ホームだけで行う。普段の設定と DB は使わない。環境変数を省略すると従来どおりソースから起動する。

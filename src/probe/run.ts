@@ -36,8 +36,8 @@ async function run(product: Source, scenario: Scenario) {
       const { boardService } = await import("../board/service.ts");
       const { settings } = await import("../board/settings.ts");
       const { reader } = await import("../git/read.ts");
-      root = join(lab.root, "受信 試験.sqlite.hooks");
-      const db = openBoard(":memory:");
+      root = lab.board ? lab.board + ".hooks" : join(lab.root, "受信 試験.sqlite.hooks");
+      const db = openBoard(lab.board ?? ":memory:");
       const service = boardService(db, settings(), reader(10000, lab.env), { root });
       close = async () => {
         // 長いシナリオで tick が開始した登録確認も、DB や一時 Git を閉じる前に待つ。

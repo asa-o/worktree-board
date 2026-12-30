@@ -33,11 +33,11 @@ function edit(text: string, path: (string | number)[], value: unknown) {
   } }));
 }
 
-function hookPatch(product: Source, root: string, text: string, original?: string) {
+function hookPatch(product: Source, root: string, text: string, original?: string, bridge?: string) {
   const current = json(text);
   const before = original === undefined ? current : json(original);
-  const diff = additions(product, root, before);
-  const now = additions(product, root, current);
+  const diff = additions(product, root, before, bridge);
+  const now = additions(product, root, current, bridge);
   const changed: string[] = [];
   const review = original === undefined ? [...diff.review] : [];
   for (const [event, groups] of Object.entries(diff.append)) {
@@ -60,12 +60,12 @@ function hookPatch(product: Source, root: string, text: string, original?: strin
   if (changed.length && original !== undefined && !before.hooks && !Object.keys(result.hooks).length) {
     text = edit(text, ["hooks"], undefined);
   }
-  additions(product, root, json(text));
-  return { text, changed, review, disabled: now.disabled, definition: { hooks: [handler(product, root)] } };
+  additions(product, root, json(text), bridge);
+  return { text, changed, review, disabled: now.disabled, definition: { hooks: [handler(product, root, bridge)] } };
 }
 
-function serverPatch(product: Source, db: string, text: string, original?: string) {
-  const server = progressServer(product, db);
+function serverPatch(product: Source, db: string, text: string, original?: string, bridge?: string) {
+  const server = progressServer(product, db, bridge);
   const claude = product === "claude";
   const key = claude ? "mcpServers" : "mcp_servers";
   const definition = claude ? { type: "stdio", ...server } : server;
@@ -80,9 +80,11 @@ function serverPatch(product: Source, db: string, text: string, original?: strin
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const block = body.replaceAll("\n", eol);
   if (original === undefined) {
+    if (bridge && isDeepStrictEqual({ ...servers?.board }, definition)) return { ...skip, review: [] };
     if (servers?.board !== undefined || Object.values(servers ?? {}).some((s: any) =>
+      /\bworktree-board-bridge\.exe$/i.test(s?.command ?? "") ||
       Array.isArray(s?.args) && s.args.some((v: unknown) => typeof v === "string" &&
-        v.replaceAll("\\", "/").endsWith("/progress/cli.ts")))) return skip;
+        v.replaceAll("\\", "/").toLowerCase().endsWith("/progress/cli.ts")))) return skip;
     text = claude ? edit(text, [key, "board"], definition) : text + block;
     if (!isDeepStrictEqual({ ...parse(text)[key]?.board }, definition)) throw new Error();
   } else {
@@ -105,7 +107,7 @@ function serverPatch(product: Source, db: string, text: string, original?: strin
 }
 
 // 既存の本文は表示しない。控えは明示的な適用時だけ設定の隣に作る。
-export function integration(product: Source, kind: "hooks" | "mcp", file: string, db: string, remove?: string) {
+export function integration(product: Source, kind: "hooks" | "mcp", file: string, db: string, remove?: string, bridge?: string) {
   const toml = product === "codex" && kind === "mcp";
   if (!localPath(file) || extname(file).toLowerCase() !== (toml ? ".toml" : ".json") ||
       db === ":memory:" || resolve(file) === resolve(db)) throw new Error();
@@ -117,10 +119,11 @@ export function integration(product: Source, kind: "hooks" | "mcp", file: string
   const prior = read(file);
   const blank = toml ? "" : "{}\n";
   const strip = (s: string) => s.replace(/^\uFEFF/, "");
-  const change = kind === "hooks" ? hookPatch : serverPatch;
+  const patcher = kind === "hooks" ? hookPatch : serverPatch;
   const target = kind === "hooks" ? db + ".hooks" : db;
+  const change = (text: string, base?: string) => patcher(product, target, text, base, bridge);
   const initial = prior ?? blank;
-  const signature = (base: string) => hash(product, kind, file, db, base, change(product, target, strip(base)).definition);
+  const signature = (base: string) => hash(product, kind, file, db, base, change(strip(base)).definition);
   let original: string | undefined;
   if (remove) {
     if (prior === null || !remove.startsWith(file + ".wtb-") || dirname(remove) !== dirname(file) ||
@@ -129,8 +132,8 @@ export function integration(product: Source, kind: "hooks" | "mcp", file: string
     if (saved === null || !remove.startsWith(file + ".wtb-" + signature(saved) + "-")) throw new Error();
     original = strip(saved);
   }
-  const patch = change(product, target, strip(initial), original);
-  const unchanged = original !== undefined && change(product, target, original).text === strip(initial);
+  const patch = change(strip(initial), original);
+  const unchanged = original !== undefined && change(original).text === strip(initial);
   const next = (initial.startsWith("\uFEFF") ? "\uFEFF" : "") + (unchanged ? original : patch.text);
   const code = hash(file, prior, next, remove);
   return {

@@ -26,6 +26,11 @@ name = "worktree-board"
 path = "src/resident.rs"
 required-features = ["resident"]
 
+[[bin]]
+name = "worktree-board-bridge"
+path = "src/bridge.rs"
+required-features = ["resident"]
+
 [profile.release]
 opt-level = 1
 strip = true

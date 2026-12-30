@@ -2,7 +2,7 @@
 
 [設計書](windows-setup.md) ｜ [全体計画](implementation-plan.md) ｜ [現在の運用](firebase-operations.md) ｜ [Firebase の作業指針](firebase-handoff.md)
 
-**W3 の初回導入まで隔離環境で実装。** [検証結果と未確認事項](windows-results.md)と[試験手順](../desktop/README.md#w3-の初回導入試験)を参照。W0〜W3 で新規 PC の導入と次回の自動接続、W4 で製品連携と既存 PC の移行、W5〜W7 で署名付き配布と更新・復旧を完成させる。作業単位ごとに試験、結果、未確認事項を添えてコミットする。
+**W3 の初回導入までと W4 の固定コマンドを隔離環境で実装。** [検証結果と未確認事項](windows-results.md)と[試験手順](../desktop/README.md#w4-の固定コマンドの試験)を参照。W0〜W3 で新規 PC の導入と次回の自動接続、W4 で製品連携と既存 PC の移行、W5〜W7 で署名付き配布と更新・復旧を完成させる。作業単位ごとに試験、結果、未確認事項を添えてコミットする。
 
 ## 完成時の通し試験
 

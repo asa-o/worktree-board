@@ -108,3 +108,56 @@ test("D1 CLI の確認番号による新規作成と解除、リポジトリ内�
   assert.ok(!(bad.stdout + bad.stderr).includes(secret));
   assert.throws(() => integration("codex", "hooks", join(linked, "設定.json"), join(data, "例.sqlite")));
 });
+
+for (const product of ["claude", "codex"] as const) {
+  for (const kind of ["hooks", "mcp"] as const) {
+    test("T14 " + product + " " + kind + " 固定コマンドの差分・競合・部分解除", t => {
+      const { data } = gitLab(t);
+      const toml = product === "codex" && kind === "mcp";
+      const file = join(data, toml ? "config.toml" : "settings.json");
+      const db = join(data, "秘密の保存先.sqlite");
+      const bridge = join(data, "日本語 空白", "worktree-board-bridge.exe");
+      const draft = (remove?: string) => integration(product, kind, file, db, remove, bridge);
+      const original = toml ? "# probe\n" : '{"other":"private"}';
+      writeFileSync(file, original);
+      const plan = draft();
+      const preview = JSON.stringify(plan.preview);
+      assert.ok(preview.includes("worktree-board-bridge.exe"));
+      for (const hidden of ["秘密の保存先", "node.exe", "private", "cli.ts", "hook.ts", "versions"]) {
+        assert.ok(!preview.includes(hidden));
+      }
+      assert.throws(() => integration(product, kind, file, db, undefined, join(data, "script.exe")));
+      assert.throws(() => integration(product, kind, file, db, undefined, join(data, "$unsafe", "worktree-board-bridge.exe")));
+      writeFileSync(file, original + "\n");
+      assert.throws(() => plan.apply(plan.preview.code!));
+      const latest = draft();
+      const backup = join(data, latest.apply(latest.preview.code!));
+      assert.equal(readFileSync(backup, "utf8"), original + "\n");
+      assert.equal(draft().preview.code, null);
+      assert.deepEqual(draft().preview.review, []);
+      assert.equal(integration(product, kind, file, db).preview.code, null);
+      assert.ok(integration(product, kind, file, db).preview.review.length);
+      const installed = readFileSync(file, "utf8");
+      const dataAfter = toml ? parse(installed) : JSON.parse(installed);
+      if (kind === "mcp") {
+        const value = dataAfter[toml ? "mcp_servers" : "mcpServers"].board;
+        assert.equal(value.command, bridge);
+        assert.deepEqual(value.args, [product, "mcp"]);
+      } else {
+        const cmd = dataAfter.hooks.Stop[0].hooks[0].command;
+        assert.ok(cmd.endsWith('worktree-board-bridge.exe" "' + product + '" "hook"'));
+      }
+      const updated = toml ? installed + "\n[other]\nvalue = 7" : JSON.stringify({ ...dataAfter, later: 7 });
+      writeFileSync(file, updated);
+      const undo = draft(backup);
+      undo.apply(undo.preview.code!);
+      const final = readFileSync(file, "utf8");
+      if (toml) assert.deepEqual(parse(final), parse("[other]\nvalue = 7"));
+      else assert.deepEqual(JSON.parse(final), { other: "private", later: 7 });
+      const legacy = integration(product, kind, file, db);
+      legacy.apply(legacy.preview.code!);
+      assert.ok(draft().preview.review.length);
+      assert.equal(draft().preview.code, null);
+    });
+  }
+}

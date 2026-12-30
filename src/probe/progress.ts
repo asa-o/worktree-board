@@ -12,7 +12,7 @@ import { ProbeError } from "./layout.ts";
 // 外部モデルを使わず、フックと MCP の戻り値だけで次のツール入力を組み立てる。
 async function handoff(first: Source, second: Source) {
   const lab = createLab();
-  const file = join(lab.data, "進捗 試験.sqlite");
+  const file = lab.board ?? join(lab.data, "進捗 試験.sqlite");
   const root = file + ".hooks";
   const db = openBoard(file);
   const service = boardService(db, settings(), reader(10000, lab.env), { root });

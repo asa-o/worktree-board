@@ -2,7 +2,11 @@ Unicode true
 RequestExecutionLevel user
 Name "Worktree Board 試験版"
 OutFile "${DEST}\BoardProbe-x64.exe"
+!ifdef INTEGRATION
+InstallDir "$LOCALAPPDATA\Worktree Board W1\versions"
+!else
 InstallDir "$LOCALAPPDATA\Worktree Board 試験\versions"
+!endif
 SetCompressor /SOLID lzma
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Worktree Board Probe"

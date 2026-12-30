@@ -1,18 +1,21 @@
 // 通信を切った新しい Windows Sandbox の中だけで実行する。
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, openSync, closeSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
-const root = join(process.env.LOCALAPPDATA, "Worktree Board 試験");
+const integration = process.argv[2] === "--integration";
+const root = join(process.env.LOCALAPPDATA, integration ? "Worktree Board W1" : "Worktree Board 試験");
+const bridge = join(root, "worktree-board-bridge.exe");
+const marker = join(root, "active-version.txt");
 const versions = join(root, "versions");
 const old = join(versions, "0.0.1"), next = join(versions, "0.0.2");
 const repo = join(root, "架空の 開発");
-const file = join(root, "試験.sqlite");
+const file = integration ? join(process.env.LOCALAPPDATA, "WorktreeBoard/board.sqlite") : join(root, "試験.sqlite");
 const result = {};
 const opts = { windowsHide: true, timeout: 90000, stdio: ["ignore", "pipe", "pipe"] };
 let phase = "開始";
@@ -42,8 +45,9 @@ const start = (exe, args) => {
 };
 const board = async dir => {
   const begin = performance.now();
-  const app = start(join(dir, "board-probe.exe"), []);
-  assert.equal(await app.read(), "ready");
+  const app = integration ? start(join(dir, "node.exe"), [join(dir, "resident.mjs"), "--local", "--port", "0"]) :
+    start(join(dir, "board-probe.exe"), []);
+  assert.equal(await app.read(), integration ? "local" : "ready");
   result[dir === old ? "startMs" : "restartMs"] = Math.round(performance.now() - begin);
   return app;
 };
@@ -59,11 +63,18 @@ async function exercise() {
   git("init", "-q", "-b", "main", "--template=");
   git("-c", "user.name=Board", "-c", "user.email=board@example.invalid", "commit", "--allow-empty", "-qm", "試験");
   const head = git("rev-parse", "HEAD");
+  if (integration) {
+    mkdirSync(join(process.env.LOCALAPPDATA, "WorktreeBoard"));
+    assert.equal(readFileSync(marker, "utf8"), "0.0.1");
+    for (const args of [["codex", "hook", "--db", file], ["other", "mcp"], ["claude", "bridge.mjs"]]) {
+      assert.equal(spawnSync(bridge, args, opts).status, 2);
+    }
+  }
   writeFileSync(file + ".json", JSON.stringify({ repositories: [{ path: repo }] }));
   step("旧版起動");
   const first = await board(old);
   step("旧版 MCP");
-  const mcp = start(join(old, "node.exe"), [join(old, "board.mjs"), "mcp"]);
+  const mcp = integration ? start(bridge, ["codex", "mcp"]) : start(join(old, "node.exe"), [join(old, "board.mjs"), "mcp"]);
   let id = 0;
   const request = async (method, params) => {
     mcp.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) + "\n");
@@ -79,7 +90,11 @@ async function exercise() {
   assert.deepEqual(tools.tools.map(tool => tool.name), ["board_context", "board_report"]);
   const call = async (name, args) => JSON.parse((await request("tools/call", { name, arguments: args })).content[0].text);
   const context = () => call("board_context", { worktreePath: repo });
-  const before = await context();
+  let before = await context();
+  for (let i = 0; integration && before.head !== head && i < 30; i++) {
+    await delay(250);
+    before = await context();
+  }
   assert.equal(before.head, head);
   assert.equal(before.revision, 0);
   try {
@@ -89,10 +104,15 @@ async function exercise() {
     if (!["EBUSY", "EPERM", "EACCES"].includes(e.code)) throw e;
     result.locked = true;
   }
-  step("新版展開の強制終了");
+  if (integration) {
+    assert.throws(() => closeSync(openSync(bridge, "r+")), { code: /^(EBUSY|EACCES|EPERM)$/ });
+    step("固定コマンドの使用中に新版を追加");
+  } else step("新版展開の強制終了");
   const update = mode => execFileSync("C:/Input/verify.exe", ["0.0.2", mode], opts);
-  update("interrupt");
-  assert.ok(existsSync(next + ".new") && !existsSync(next));
+  if (!integration) {
+    update("interrupt");
+    assert.ok(existsSync(next + ".new") && !existsSync(next));
+  }
   assert.equal((await context()).head, head);
   step("新版を再展開");
   const begin = performance.now();
@@ -103,15 +123,35 @@ async function exercise() {
   step("切り替えと停止中の受信");
   const stop = performance.now();
   await first.stop();
+  if (integration) {
+    // W6 の切り替え動作を代替。壊れた指定で既定版を勝手に採用しない。
+    writeFileSync(marker, "../0.0.1");
+    assert.equal(spawnSync(bridge, ["codex", "hook"], opts).status, 1);
+    writeFileSync(marker + ".next", "0.0.2");
+    renameSync(marker + ".next", marker);
+  }
   const hook = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "sample-session",
     turn_id: "sample-turn", cwd: repo });
   // 同じ入力を二度送っても取り込みは一度だけ。
   for (let i = 0; i < 2; i++) {
-    execFileSync(join(old, "node.exe"), ["board.mjs", "hook"], { ...opts, cwd: old, input: hook,
-      stdio: ["pipe", "pipe", "pipe"] });
+    const output = execFileSync(integration ? bridge : join(old, "node.exe"),
+      integration ? ["codex", "hook"] : ["board.mjs", "hook"], { ...opts, cwd: old, input: hook,
+        stdio: ["pipe", "pipe", "pipe"] });
+    if (integration && !i) assert.match(output.toString(), /turnRef=turn_/);
   }
   const inbox = file + ".hooks/inbox";
   assert.equal(readdirSync(inbox).filter(name => name.endsWith(".ready")).length, 2);
+  if (integration) {
+    step("新版の会話と旧版の並行動作");
+    const fresh = start(bridge, ["claude", "mcp"]);
+    fresh.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {
+      protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fresh", version: "1" },
+    } }) + "\n");
+    assert.equal(JSON.parse(await fresh.read()).result.serverInfo.name, "worktree-board");
+    assert.throws(() => closeSync(openSync(join(next, "node.exe"), "r+")), { code: /^(EBUSY|EACCES|EPERM)$/ });
+    assert.equal((await context()).head, head);
+    await fresh.stop();
+  }
   const report = { worktreeId: before.worktreeId, head, requestId: "req_sample_board_update", expectedRevision: 0,
     create: true, title: "試験", stage: "testing" };
   assert.equal((await call("board_report", report)).status, "pending");
@@ -130,6 +170,7 @@ async function exercise() {
   assert.equal((await call("board_report", report)).status, "duplicate");
   assert.equal((await context()).revision, 1);
   await mcp.stop();
+  if (integration) closeSync(openSync(bridge, "r+"));
   await second.stop();
   using db = new DatabaseSync(file, { readOnly: true });
   result.events = db.prepare("SELECT count(*) AS n FROM events WHERE kind='turn.started'").get().n;

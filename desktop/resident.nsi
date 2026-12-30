@@ -20,6 +20,15 @@ Section
   File "${PAYLOAD}\..\WebView2Loader.dll"
   File "${PAYLOAD}\..\worktree-board.exe"
   IfErrors failed
+!ifdef INTEGRATION
+  File "${PAYLOAD}\..\worktree-board-bridge.exe"
+  IfErrors failed
+  FileOpen $0 "$INSTDIR\active-version.txt" w
+  IfErrors failed
+  FileWrite $0 "${VERSION}"
+  FileClose $0
+  IfErrors failed
+!endif
   IfSilent done
   Exec '"$INSTDIR\worktree-board.exe" --setup'
 done:
