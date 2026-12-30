@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { history, openBoard, sequence, StorageError } from "../src/git/database.ts";
+import { boardVersion, history, openBoard, sequence, StorageError } from "../src/git/database.ts";
 import { scan } from "../src/git/scan.ts";
 import { gitLab } from "./git-lab.ts";
 
@@ -33,7 +33,7 @@ test("CLI は相対パスの明示設定を読み、DB の再オープン後も�
   assert.deepEqual(JSON.parse(historic.stdout), [saved]);
   const reopened = openBoard(file, true);
   try {
-    assert.equal(reopened.prepare("PRAGMA user_version").get()!.user_version, 5);
+    assert.equal(reopened.prepare("PRAGMA user_version").get()!.user_version, boardVersion);
     assert.equal(reopened.prepare("PRAGMA journal_mode").get()!.journal_mode, "wal");
     assert.equal(reopened.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
     assert.equal(sequence(reopened), 2);
@@ -75,7 +75,7 @@ test("CLI はリポジトリ内に保存先を作らず、不正な設定内容�
 
 test("初期化時に別用途や将来版の DB を更新しない", t => {
   const { data } = gitLab(t);
-  for (const version of [0, 6]) {
+  for (const version of [0, boardVersion + 1]) {
     const path = join(data, String(version) + ".sqlite");
     const db = new DatabaseSync(path);
     db.exec("CREATE TABLE other(value TEXT); PRAGMA user_version=" + version);
@@ -86,20 +86,26 @@ test("初期化時に別用途や将来版の DB を更新しない", t => {
   }
 });
 
-for (const version of [1, 2, 3, 4]) test("版" + version + "の WAL を含む整合した控えを残し、作業場所IDと履歴を維持したまま版5に移行する", async t => {
+for (const version of [1, 2, 3, 4, 5]) test("版" + version + "の WAL を含む整合した控えを残し、作業場所IDと履歴を維持したまま版6に移行する", async t => {
   const { data, run, configs } = gitLab(t);
   const path = join(data, "旧版.sqlite");
   const old = openBoard(path);
   try {
     const expected = await scan(old, configs({}), { git: run });
-    old.exec("DROP INDEX place_links; ALTER TABLE task_worktrees DROP COLUMN archive_digest; ALTER TABLE task_worktrees DROP COLUMN archive_observation_id");
+    old.exec("ALTER TABLE bindings DROP COLUMN hook_worktree_id; ALTER TABLE bindings DROP COLUMN target_at");
+    if (version < 5) old.exec("DROP INDEX place_links; ALTER TABLE task_worktrees DROP COLUMN archive_digest; ALTER TABLE task_worktrees DROP COLUMN archive_observation_id");
     if (version < 4) old.exec("DROP TABLE memos");
     else old.exec("INSERT INTO memos(id,body,updated_at) VALUES('memo_1','移行前のメモ','2026-12-01')");
     if (version < 3) old.exec("DROP TRIGGER finish_link; DROP INDEX turn_origin; DROP TABLE reports; DROP TABLE task_worktrees; DROP TABLE tasks");
     if (version === 1) old.exec("DROP TABLE bindings; DROP TABLE events; DROP TABLE hook_namespace");
-    else old.prepare(`INSERT INTO events(event_id,source,session_key,ordinal,worktree_id,kind,observed_at,received_at)
-      VALUES('evt_1','claude','session_1',1,?,'session.started',?,?)`)
-      .run(expected.repositories[0]!.worktrees[0]!.worktreeId, expected.observedAt, expected.observedAt);
+    else {
+      const place = expected.repositories[0]!.worktrees[0]!.worktreeId;
+      old.prepare(`INSERT INTO events(event_id,source,session_key,ordinal,worktree_id,kind,observed_at,received_at)
+        VALUES('evt_1','claude','session_1',1,?,'session.started',?,?)`)
+        .run(place, expected.observedAt, expected.observedAt);
+      old.prepare(`INSERT INTO bindings(source,session_key,worktree_id,started_at,last_at,ordinal,state)
+        VALUES('claude','session_1',?,?,?,1,'idle')`).run(place, expected.observedAt, expected.observedAt);
+    }
     old.exec("PRAGMA user_version=" + version);
     const read = openBoard(path, true);
     assert.equal(read.prepare("PRAGMA user_version").get()!.user_version, version);
@@ -108,7 +114,11 @@ for (const version of [1, 2, 3, 4]) test("版" + version + "の WAL を含む整
     assert.ok(!readdirSync(data).some(file => file.includes(marker)));
     const current = openBoard(path);
     try {
-      assert.equal(current.prepare("PRAGMA user_version").get()!.user_version, 5);
+      assert.equal(current.prepare("PRAGMA user_version").get()!.user_version, boardVersion);
+      const saved = current.prepare("SELECT worktree_id,state,hook_worktree_id,target_at FROM bindings").get();
+      if (version === 1) assert.equal(saved, undefined);
+      else assert.deepEqual({ ...saved }, { worktree_id: expected.repositories[0]!.worktrees[0]!.worktreeId,
+        state: "idle", hook_worktree_id: null, target_at: null });
       assert.equal(current.prepare("SELECT count(*) n FROM memos").get()!.n, version < 4 ? 0 : 1);
       assert.ok(current.prepare("SELECT archive_observation_id,archive_digest FROM task_worktrees"));
       assert.deepEqual(history(current), [expected]);

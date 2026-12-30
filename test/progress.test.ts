@@ -257,6 +257,147 @@ test("メインでの取り込み待ち報告を、自分自身との先端一�
   assert.equal(view.rows[0]?.progress?.task?.verification?.status, "partial");
 });
 
+test("A5 main で始めた Codex の稼働を設計書のあるツリーに移し、Claude の作業を引き継ぐ", async t => {
+  const { service, start, context, send, flush, id, mainId, create, main, linked, commit, root, folder } = await prepare(t);
+  const head = commit(linked, "検索の設計.md", "検索候補の表示設計");
+  const design = await start("claude", "design");
+  const taskId = (await send("claude", { ...create, head, turnRef: design.turnRef, stage: "designing" })).taskId!;
+  await design.stop();
+  const turn = await start("codex", "implement", main);
+  const raw = { cwd: main, session_id: "架空の会話", turn_id: "implement" };
+  const notify = async (hook_event_name: string, fields = {}) => {
+    await receive(root, "codex", { ...raw, hook_event_name, ...fields });
+    await flush();
+  };
+  const active = () => select(service.list(false), { ...initial, category: "稼働中" }).rows.map(r => r.id);
+  const detail = () => service.detail(id);
+  const codex = () => detail().row.sessions.find(s => s.source === "codex");
+  await notify("PostToolUse", { tool_use_id: "initial" });
+  assert.deepEqual(active(), [mainId]);
+  const worktreePath = join(linked, "検索の設計.md");
+  await context("codex", { worktreePath }); // 場所だけの参照では移動しない。
+  await flush();
+  assert.deepEqual(active(), [mainId]);
+  const c = await context("codex", { turnRef: turn.turnRef, worktreePath });
+  assert.equal(c.worktreeId, id);
+  assert.equal(c.head, head);
+  assert.equal(c.taskId, taskId);
+  assert.equal(c.revision, 1);
+  for (const file of readdirSync(folder)) assert.doesNotMatch(readFileSync(join(folder, file), "utf8"), /検索の設計|架空の会話/);
+  await flush();
+  assert.deepEqual(active(), [id]);
+  assert.equal(detail().row.snapshot.subject, "試験 検索候補の表示設計");
+  assert.equal(detail().row.progress?.task?.source, "claude");
+  assert.equal(detail().row.progress?.task?.stage, "designing");
+  assert.equal(detail().reports.length, 1);
+  assert.equal((await context("codex", { turnRef: turn.turnRef })).worktreeId, id);
+  assert.equal(service.detail(mainId).row.sessions.length, 0);
+  assert.equal(detail().activity.filter(e => e.source === "codex").length, 2);
+  const { create: unused, ...fields } = create;
+  await send("codex", { ...fields, head, turnRef: turn.turnRef, taskId, expectedRevision: 1,
+    requestId: "req_implement", stage: "implementing" });
+  assert.equal(detail().row.progress?.task?.revision, 2);
+  await notify("PostToolUse", { tool_use_id: "ask", tool_name: "request_user_input_async" });
+  assert.ok(codex()?.awaitingReply);
+  await notify("PermissionRequest");
+  await notify("SessionStart", { turn_id: undefined });
+  assert.deepEqual(active(), [id]);
+  await turn.stop();
+  assert.equal(codex()?.state, "awaiting_answer");
+  assert.equal(codex()?.missingReport, false);
+  assert.equal(service.detail(mainId).row.progress, undefined);
+  assert.ok(detail().activity.every(e => !e.held));
+  await notify("SessionEnd", { turn_id: undefined });
+  assert.equal(codex()?.state, "ended");
+  const next = await start("codex", "new", main);
+  await flush();
+  assert.deepEqual(active(), [mainId]);
+  assert.equal((await context("codex", { turnRef: next.turnRef })).worktreeId, mainId);
+});
+
+test("A5 報告がなくても指定した応答だけが移り、再起動を挟んだ停止と新しい応答を区別する", async t => {
+  const { service, start, context, flush, id, mainId, main, cwd, db, config, run, root, folder } = await prepare(t);
+  const { turnRef } = await start("codex", "work", main);
+  await receive(root, "codex", { hook_event_name: "UserPromptSubmit", session_id: "並行", turn_id: "work", cwd: main });
+  await context("codex", { turnRef, worktreePath: cwd });
+  const file = readdirSync(folder).find(name => name.endsWith(".report.ready"))!;
+  const target = readFileSync(join(folder, file));
+  await flush();
+  assert.equal(service.detail(mainId).row.sessions.length, 1);
+  assert.equal(service.detail(id).row.sessions[0]?.state, "running");
+  assert.equal(service.detail(id).row.progress, undefined);
+  await service.close();
+  const reopened = boardService(db, config, run, { root });
+  try {
+    const tick = async () => { reopened.tick(); await reopened.idle(); };
+    const raw = { session_id: "架空の会話", turn_id: "work", cwd: main };
+    await receive(root, "codex", { ...raw, hook_event_name: "Stop" });
+    await tick();
+    const session = reopened.detail(id).row.sessions[0]!;
+    assert.equal(session.state, "stopped");
+    assert.ok(session.missingReport);
+    assert.equal(reopened.detail(mainId).row.sessions[0]?.state, "running");
+    assert.equal(reopened.diagnostics().reception.sources.codex.missingReports, 1);
+    await receive(root, "codex", { ...raw, hook_event_name: "UserPromptSubmit", turn_id: "new" });
+    writeFileSync(join(folder, file), target);
+    await tick();
+    assert.deepEqual(reopened.detail(mainId).row.sessions.map(s => s.state), ["running", "running"]);
+    assert.equal(reopened.detail(id).row.sessions[0]?.state, "moved");
+    assert.equal(reopened.detail(id).row.progress, undefined);
+  } finally { await reopened.close(); }
+});
+
+test("A5 受理した直接報告でも稼働を移し、保留や旧版の報告では移さない", async t => {
+  const { service, start, send, create, context, id, mainId, main } = await prepare(t);
+  const turn = await start("codex", "work", main);
+  const report = { ...create, turnRef: turn.turnRef };
+  assert.equal((await send("codex", { ...report, requestId: "req_deferred", defer: true })).reason, "deferred");
+  assert.equal(service.detail(mainId).row.sessions[0]?.state, "running");
+  const accepted = await send("codex", report);
+  assert.equal(accepted.status, "accepted");
+  assert.equal((await context("codex", { turnRef: turn.turnRef })).worktreeId, id);
+  const { create: unused, ...fields } = report;
+  const update = { ...fields, taskId: accepted.taskId!, expectedRevision: 1, requestId: "req_update" } as const;
+  await send("codex", update);
+  assert.equal((await send("codex", { ...update, requestId: "req_conflict", worktreeId: mainId })).status, "conflict");
+  assert.equal((await send("codex", { ...update, expectedRevision: 2, requestId: "req_old", worktreeId: mainId,
+    head: "0".repeat(40) })).status, "outdated");
+  assert.equal(service.detail(mainId).row.sessions.length, 0);
+  assert.equal(service.detail(id).row.sessions[0]?.state, "running");
+  await turn.stop();
+  assert.equal(service.detail(id).row.sessions[0]?.state, "stopped");
+});
+
+test("A5 メイン配下の追加ツリーも区別し、同じ応答の古い指定を再送しても作業先を巻き戻さない", async t => {
+  const { service, start, context, flush, mainId, main, linked, id, root, folder, git } = await prepare(t);
+  const nested = join(main, ".claude", "worktrees", "読書 記録");
+  git(main, "worktree", "add", "-q", "-b", "feature/book", nested);
+  await service.rescan({});
+  const nestedId = service.list(false).rows.find(r => r.snapshot.path === nested)!.id;
+  const { turnRef } = await start("codex", "implement", main);
+  await context("codex", { turnRef, worktreePath: linked });
+  const file = readdirSync(folder).find(name => name.endsWith(".report.ready"))!;
+  const old = readFileSync(join(folder, file));
+  await flush();
+  assert.equal(service.detail(id).row.sessions[0]?.state, "running");
+  const c = await context("codex", { turnRef, worktreePath: join(nested, "sample.txt") });
+  assert.equal(c.worktreeId, nestedId);
+  // 終了までのフックと指定を一括で取り込む。一部の通知には応答IDがない。
+  const raw = { session_id: "架空の会話", cwd: main };
+  await receive(root, "codex", { ...raw, hook_event_name: "Stop", turn_id: "implement" });
+  await receive(root, "codex", { ...raw, hook_event_name: "SessionEnd" });
+  await flush();
+  writeFileSync(join(folder, file), old);
+  await flush();
+  assert.deepEqual(service.detail(mainId).row.sessions, []);
+  assert.deepEqual(service.detail(id).row.sessions, []);
+  const { row, activity } = service.detail(nestedId);
+  assert.equal(row.sessions[0]?.state, "ended");
+  assert.ok(row.sessions[0]?.missingReport);
+  assert.deepEqual(activity.map(e => e.kind), ["session.ended", "turn.stopped", "turn.started"]);
+  assert.equal((await context("codex", { turnRef })).worktreeId, nestedId);
+});
+
 test("A5 未報告、別の編集先、検証の省略、報告後の変更と古い先端を混同しない", async t => {
   const { service, start, context, send, id, mainId, create, main, linked, commit, file, data, head } = await prepare(t);
   const detail = () => service.detail(id);
@@ -272,8 +413,9 @@ test("A5 未報告、別の編集先、検証の省略、報告後の変更と�
   const item = await send("codex", { ...create, turnRef: turn.turnRef });
   await turn.stop();
   assert.equal(service.detail(mainId).row.progress, undefined);
-  assert.equal(service.detail(mainId).row.sessions[0]?.missingReport, false);
-  assert.equal(detail().row.sessions[0]?.source, "claude");
+  assert.equal(service.detail(mainId).row.sessions.length, 0);
+  assert.equal(detail().row.sessions.find(s => s.source === "codex")?.missingReport, false);
+  assert.equal(detail().row.sessions.find(s => s.source === "claude")?.state, "stopped");
   assert.equal(detail().row.progress?.task?.verification?.remaining, create.verification?.remaining);
   const changed = commit(linked, "変更.txt");
   const c = await context("codex", { worktreePath: linked });
@@ -459,8 +601,8 @@ test("A4 保留した報告を主作業に関連付け、採用後の再送に�
   assert.deepEqual(await invoke(file, "codex", "board_report", candidate), { status: "duplicate", taskId, revision: 2 });
 });
 
-test("A5 別の登録リポジトリの作業IDと同名再作成した旧世代への報告は受け付けない", async t => {
-  const { file, service, send, id, create, root, linked, main, git, head, folder } = await prepare(t);
+test("A5 別の登録リポジトリの作業ID・応答の指定と同名再作成した旧世代への報告は受け付けない", async t => {
+  const { file, service, send, start, flush, id, create, root, linked, main, git, head, folder } = await prepare(t);
   const taskId = (await send("claude", create)).taskId!;
   const other = join(root, "..", "別プロジェクト");
   git(main, "init", "--quiet", "--initial-branch=main", "--template=", other);
@@ -471,14 +613,22 @@ test("A5 別の登録リポジトリの作業IDと同名再作成した旧世代
   const report = { ...fields, requestId: "req_incorrect", expectedRevision: 1, taskId };
   assert.equal((await invoke(file, "codex", "board_context", { worktreePath: other, taskId })).status, "invalid");
   assert.equal((await invoke(file, "codex", "board_report", { ...report, worktreeId: otherId })).status, "invalid");
+  const { turnRef } = await start("codex", "work", main);
+  await flush();
+  assert.equal((await invoke(file, "codex", "board_context", { worktreePath: other, turnRef })).status, "invalid");
+  assert.equal((await invoke(file, "codex", "board_report", { ...create, requestId: "req_cross", worktreeId: otherId, turnRef })).status, "invalid");
+  assert.equal((await invoke(file, "codex", "board_context", { worktreePath: linked, turnRef })).status, "ok");
   git(main, "worktree", "remove", linked);
   git(main, "worktree", "add", "--quiet", "--detach", linked, head);
   assert.equal((await invoke(file, "codex", "board_report", report)).status, "invalid");
+  await flush();
   assert.deepEqual(readdirSync(folder), []);
   await service.rescan({});
   assert.equal(service.detail(id).row.progress?.task?.revision, 1);
   const replacement = service.list(false).rows.find(r => r.id !== id && r.snapshot.path === linked)!;
   assert.equal(replacement.progress, undefined);
+  assert.deepEqual(replacement.sessions, []);
+  assert.equal(service.list(false).rows.find(r => r.snapshot.path === main)?.sessions[0]?.state, "running");
 });
 
 test("長期停滞は7日で要確認になり、定期走査では延長せず実際の変更・報告・活動で解除する", async t => {

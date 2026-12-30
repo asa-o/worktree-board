@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { directory, failure, loadCatalog, readFile } from "../activity/files.ts";
 import { activityEvent } from "../contracts.ts";
-import { envelope } from "../progress/store.ts";
+import { destination, envelope } from "../progress/store.ts";
 import type { Erasure, Project, Retention } from "./model.ts";
 import { RequestError } from "./settings.ts";
 
@@ -45,7 +45,7 @@ function ownedFiles(db: DatabaseSync, root: string, id: string) {
     const file = join(folder, name);
     const input = readFile(file, 16384);
     if (name.endsWith(".report.ready")) {
-      if (trees.has(envelope.parse(input).report.worktreeId)) pending.push(file);
+      if (trees.has(destination(envelope.parse(input)))) pending.push(file);
     } else {
       const event = activityEvent.parse(input);
       if (event.pendingRepository === id || trees.has(event.worktreeId)) {

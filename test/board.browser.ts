@@ -1436,6 +1436,58 @@ test("U2 Claude の設計中の質問を要確認に出し、次の依頼で回�
   assert.match(await row.innerText(), /設計中/);
 });
 
+test("A5・U2 main で始めた Codex の稼働を設計書のある行に移し、先端の件名と停止を反映する", async t => {
+  const { data, main, linked, db, configs, run, git } = gitLab(t);
+  git(main, "commit", "--allow-empty", "-qm", "本の登録画面を統合する");
+  git(linked, "branch", "-m", "feature/reading-order");
+  writeFileSync(join(linked, "設計.md"), "並び順を本棚ごとに記憶する。");
+  git(linked, "add", "設計.md");
+  git(linked, "commit", "-qm", "本棚の並び順の設計を追加");
+  const head = git(linked, "rev-parse", "HEAD");
+  const config = settings();
+  config.save(configs({ name: "読書ノート" }));
+  const root = join(data, "連携");
+  const service = boardService(db, config, run, { root });
+  await service.rescan({});
+  const id = service.list(false).rows.find(r => !r.snapshot.main)!.id;
+  const design = { session_id: "設計", cwd: linked };
+  await receive(root, "claude", { ...design, hook_event_name: "UserPromptSubmit" });
+  await receive(root, "claude", { ...design, hook_event_name: "Stop" });
+  service.tick();
+  await service.idle();
+  const page = await browser(t, service);
+  const mainRow = page.locator(".row.main-tree");
+  const row = page.locator("#" + id);
+  const raw = { session_id: "例", turn_id: "実装", cwd: main };
+  const flush = async () => { service.tick(); await service.idle(); };
+  const start = await receive(root, "codex", { ...raw, hook_event_name: "UserPromptSubmit" });
+  await flush();
+  await mainRow.locator(".working").waitFor();
+  assert.match(await mainRow.innerText(), /本の登録画面/);
+  publish(join(root, "inbox", "target.report.ready"), {
+    source: "codex", at: new Date().toISOString(), observedHead: head, target: { worktreeId: id, turnRef: start!.turnRef },
+  });
+  await flush();
+  await row.locator(".working").waitFor();
+  await mainRow.locator(".working").waitFor({ state: "detached" });
+  assert.match(await row.innerText(), /本棚の並び順の設計/);
+  await row.click();
+  await page.locator(".inspector .session .working").waitFor();
+  assert.equal(await page.locator(".inspector .session").count(), 2);
+  await checkWidths(page);
+  await capture(page, "worktree-handoff");
+  await page.locator(".metrics").getByText("稼働中").click();
+  await mainRow.waitFor({ state: "detached" });
+  assert.equal(await page.locator(".row").count(), 1);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.locator(".inspector .session .working").waitFor();
+  await checkWidths(page);
+  await receive(root, "codex", { ...raw, hook_event_name: "Stop" });
+  await flush();
+  await row.waitFor({ state: "detached" });
+  assert.equal(await page.locator(".metrics b").nth(2).innerText(), "0");
+});
+
 test("U2 メインの稼働の差分だけを取得し、短い承認照会・承認待ち・停止・再開を区別する", async t => {
   const { data, main, db, configs, run } = gitLab(t);
   const config = settings();

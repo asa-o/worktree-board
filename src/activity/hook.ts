@@ -13,7 +13,8 @@ try {
     const event = await receive(root, product.data, await readJson(process.stdin), observedAt);
     if (event?.kind === "turn.started" && event.turnRef && !event.uncertain && !event.parentKey) {
       const additionalContext = "Worktree Board が利用できる場合、開始時に board_context で turnRef=" + event.turnRef +
-        " の作業を確認。編集先が異なる場合は worktreePath に絶対パスを指定。" +
+        " の作業を確認。開始場所と異なるワークツリーで作業する場合は、作業先が分かった時点で必ず同じ turnRef と" +
+        " worktreePath（実際の作業先のフォルダまたはその中の設計書の絶対パス）を一緒に board_context に指定し、その結果で報告。参照だけの場所には移さない。" +
         "段階変更・検証・中断・引き継ぎ・終了時に board_report で同じ turnRef、機能名、段階、次の作業、確認・未確認範囲を報告。" +
         "同じ内容や秘密、会話の引用は送らない。利用できない場合も本来の作業を続ける。";
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } }));

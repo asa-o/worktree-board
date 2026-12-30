@@ -1,11 +1,11 @@
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { activityEvent, type ActivityEvent, type RepositoryId, type Source, type WorktreeId } from "../contracts.ts";
+import { activityEvent, type ActivityEvent, type BoardReport, type RepositoryId, type Source, type WorktreeId } from "../contracts.ts";
 import type { Project, Reception } from "../board/model.ts";
 import { directory, failure, pendingId, readFile, writeCatalog, type Catalog } from "./files.ts";
 import { applyEvents } from "./store.ts";
-import { applyReport, envelope, receipt, type Envelope } from "../progress/store.ts";
+import { applyReport, applyTarget, destination, envelope, receipt, type Envelope } from "../progress/store.ts";
 
 const incoming = activityEvent.required({ ordinal: true }).refine(e =>
   (e.kind !== "turn.question" || (e.source === "claude" && !e.parentKey && !!e.turnRef)) &&
@@ -104,7 +104,7 @@ export function inbox(db: DatabaseSync, root?: string) {
           const file = join(folder, name);
           if (owner) {
             try {
-              const id = envelope.parse(readFile(file, 16384)).report.worktreeId;
+              const id = destination(envelope.parse(readFile(file, 16384)));
               if (stopped.has(owner.get(id)?.repo_id as RepositoryId)) continue;
             } catch { /* 検証と診断は報告処理で行う。 */ }
           }
@@ -181,7 +181,7 @@ export function inbox(db: DatabaseSync, root?: string) {
     }
   }
   async function collectReports(files: string[], now: number,
-    verify: (id: WorktreeId, observed: string, report: Envelope["report"]) => Promise<string | null>, updated: (id: string) => void) {
+    verify: (id: WorktreeId, observed: string, report?: BoardReport) => Promise<string | null>, updated: (id: string) => void) {
     if (!catalog) return;
     const batch: { file: string; message: Envelope }[] = [];
     for (const file of files) {
@@ -197,17 +197,23 @@ export function inbox(db: DatabaseSync, root?: string) {
     }
     batch.sort((a, b) => a.message.at.localeCompare(b.message.at));
     for (const { file, message } of batch.slice(0, 64)) {
-      const { report, at, source, observedHead } = message;
+      const { at, source, observedHead } = message;
       try {
-        if (!receipt(db, source, report)) {
-          const id = report.worktreeId;
-          const head = await verify(id, observedHead, report);
+        if ("target" in message || !receipt(db, source, message.report)) {
+          const id = destination(message);
+          const head = await verify(id, observedHead, "report" in message ? message.report : undefined);
           if (!catalog) return;
           const registered = catalog.repos.some(r => r.trees.some(t => t.id === id));
-          const result = applyReport(db, source, report, at, registered && head ?
-            (observedHead === report.head ? head : observedHead) : null);
-          if (result.status === "invalid") status.invalid++;
-          else updated(id);
+          if ("target" in message) {
+            // 編集中に先端が進んでも、同じ世代の作業場所なら稼働は追従する。
+            if (registered && head && applyTarget(db, source, message.target, at)) updated(id);
+          } else {
+            const { report } = message;
+            const result = applyReport(db, source, report, at, registered && head ?
+              (observedHead === report.head ? head : observedHead) : null);
+            if (result.status === "invalid") status.invalid++;
+            else updated(id);
+          }
         }
       } catch {
         status.failure = "database";

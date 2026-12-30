@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ActivityEvent, Source } from "../contracts.ts";
+import type { ActivityEvent, Source, WorktreeId } from "../contracts.ts";
 import { isAction, isFollowUp, type Activity, type ActivityRecord, type BoardRow, type Session } from "../board/model.ts";
 import { digest } from "./files.ts";
 import { pendingPermission, permissionDelay } from "./permission.ts";
@@ -21,12 +21,42 @@ const latestQuestion = `(SELECT e.kind FROM events e WHERE e.source=b.source AND
 
 interface Binding {
   id: number;
-  worktree_id: string;
+  worktree_id: WorktreeId;
+  hook_worktree_id: WorktreeId | null;
   last_at: string;
   ordinal: number;
   state: Activity;
-  turn_ref: string | null;
+  turn_ref: NonNullable<ActivityEvent["turnRef"]> | null;
   ended_at: string | null;
+}
+
+// 開始を照合した親の応答だけを、進捗と同じトランザクションで付け替える。
+// 遅れて届いた指定で次の応答や別の会話を移さない。稼働状態や時刻・連番も進めない。
+export function targetTurn(db: DatabaseSync, source: Source, session: string, ref: string, place: WorktreeId, at: string) {
+  const current = db.prepare(`SELECT b.id,b.worktree_id FROM bindings b
+    JOIN worktrees w ON w.id=b.worktree_id JOIN worktrees t ON t.id=? AND t.repo_id=w.repo_id
+    WHERE b.id=(SELECT max(id) FROM bindings WHERE source=? AND session_key=?)
+      AND b.turn_ref=? AND b.parent_key IS NULL AND (b.target_at IS NULL OR b.target_at<?)
+      AND t.ended_at IS NULL AND t.missing_since IS NULL`).get(place, source, session, ref, at);
+  if (!current) return false;
+  db.prepare(`UPDATE bindings SET hook_worktree_id=coalesce(hook_worktree_id,worktree_id),worktree_id=?,target_at=?
+    WHERE id=?`).run(place, at, current.id!);
+  if (current.worktree_id === place) return false;
+  db.prepare(`UPDATE events SET worktree_id=? WHERE source=? AND session_key=? AND turn_ref=?
+    AND worktree_id=? AND parent_key IS NULL AND held IS NULL`).run(place, source, session, ref, current.worktree_id!);
+  return true;
+}
+
+function atTarget(event: ActivityEvent, prior: Binding | undefined): ActivityEvent {
+  if (!prior?.turn_ref || event.parentKey || event.uncertain ||
+      (event.worktreeId !== prior.worktree_id && event.worktreeId !== prior.hook_worktree_id)) return event;
+  // 圧縮時の再開とセッション終了は応答IDがなくても、今の応答を維持する。
+  // 作業先指定と同じ巡回で先に取り込んだ場合も、同じ参照で照合できるようにする。
+  const session = event.kind === "session.ended" || (event.kind === "session.started" &&
+    (prior.state === "running" || prior.state === "permission" || isAction(prior.state)));
+  if (event.turnRef ? event.turnRef !== prior.turn_ref : !session) return event;
+  if (event.worktreeId === prior.worktree_id && event.turnRef) return event;
+  return { ...event, worktreeId: prior.worktree_id, turnRef: prior.turn_ref };
 }
 
 function hold(event: ActivityEvent, prior: Binding | undefined): ActivityRecord["held"] {
@@ -55,9 +85,10 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
     worktree_id,kind,observed_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING`);
   db.exec("BEGIN IMMEDIATE");
   try {
-    for (const e of events.toSorted((a, b) => a.observedAt.localeCompare(b.observedAt) ||
+    for (const event of events.toSorted((a, b) => a.observedAt.localeCompare(b.observedAt) ||
         (a.ordinal ?? 0) - (b.ordinal ?? 0))) {
-      const prior = current.get(e.source, e.sessionKey) as unknown as Binding | undefined;
+      const prior = current.get(event.source, event.sessionKey) as unknown as Binding | undefined;
+      const e = atTarget(event, prior);
       const held = hold(e, prior);
       const kind = !held && e.source === "codex" && e.kind === "turn.stopped" && prior &&
         question.get(prior.id)?.kind === "question.asked" ? "turn.question" : e.kind;
@@ -92,8 +123,10 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
       const turn = keep ? prior.turn_ref : e.turnRef ??
         (active && !moved && !e.kind.endsWith(".started") ? prior.turn_ref : null);
       if (active && !moved) {
-        db.prepare("UPDATE bindings SET last_at=?, ordinal=?, state=?, turn_ref=?, ended_at=? WHERE id=?")
-          .run(e.observedAt, e.ordinal ?? 0, state, turn, end, prior.id);
+        db.prepare(`UPDATE bindings SET last_at=?, ordinal=?, state=?, turn_ref=?, ended_at=?,
+          hook_worktree_id=CASE WHEN turn_ref=? THEN hook_worktree_id END,
+          target_at=CASE WHEN turn_ref=? THEN target_at END WHERE id=?`)
+          .run(e.observedAt, e.ordinal ?? 0, state, turn, end, turn, turn, prior.id);
       } else {
         db.prepare(`INSERT INTO bindings(source,session_key,parent_key,worktree_id,started_at,last_at,
           ordinal,state,turn_ref,ended_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)

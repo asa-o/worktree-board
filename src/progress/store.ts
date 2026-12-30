@@ -1,14 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { boardReport, requestId, source, taskId, worktreeId, type BoardReport, type Source, type TaskId, type WorktreeId } from "../contracts.ts";
+import { targetTurn } from "../activity/store.ts";
+import { boardReport, requestId, source, taskId, turnRef, worktreeId, type BoardReport, type Source, type TaskId, type WorktreeId } from "../contracts.ts";
 import { oid, type Observation } from "../git/model.ts";
 import type { Content, Outcome, Reason, Receipt, Reporter, Task } from "./model.ts";
 
-export const envelope = z.strictObject({
-  source, report: boardReport, at: z.iso.datetime({ precision: 3 }), observedHead: oid,
+const message = z.strictObject({
+  source, at: z.iso.datetime({ precision: 3 }), observedHead: oid,
 });
+const target = z.strictObject({ turnRef, worktreeId });
+export const envelope = z.union([message.extend({ report: boardReport }), message.extend({ target })]);
 export type Envelope = z.infer<typeof envelope>;
+
+export function destination(message: Envelope) {
+  return ("report" in message ? message.report : message.target).worktreeId;
+}
 
 export interface StoredReport {
   seq: number;
@@ -52,8 +59,9 @@ export function primaryTask(db: DatabaseSync, id: WorktreeId) {
 }
 
 export function turnOrigin(db: DatabaseSync, source: Source, ref: string) {
-  return db.prepare(`SELECT worktree_id, session_key FROM events WHERE source=? AND turn_ref=?
-    AND kind='turn.started' AND held IS NULL`).get(source, ref);
+  return db.prepare(`SELECT e.worktree_id,e.session_key,w.repo_id FROM events e JOIN worktrees w ON w.id=e.worktree_id
+    WHERE e.source=? AND e.turn_ref=? AND e.kind='turn.started' AND e.held IS NULL AND e.parent_key IS NULL`)
+    .get(source, ref);
 }
 
 export function sameProject(db: DatabaseSync, worktree: WorktreeId, task: TaskId) {
@@ -89,6 +97,13 @@ function atomic<T>(db: DatabaseSync, save: () => T): T {
     if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
+}
+
+export function applyTarget(db: DatabaseSync, source: Source, input: z.infer<typeof target>, at: string) {
+  return atomic(db, () => {
+    const turn = turnOrigin(db, source, input.turnRef);
+    return !!turn && targetTurn(db, source, String(turn.session_key), input.turnRef, input.worktreeId, at);
+  });
 }
 
 function detach(db: DatabaseSync, id: WorktreeId, at: string, archive?: { digest: string | null }) {
@@ -153,6 +168,7 @@ function record(db: DatabaseSync, source: Reporter, report: BoardReport, at: str
   const tree = db.prepare("SELECT repo_id,ended_at,missing_since FROM worktrees WHERE id=?").get(place);
   if (!tree || (id && !sameProject(db, place, id))) return { status: "invalid" };
   const turn = report.turnRef && source !== "user" ? turnOrigin(db, source, report.turnRef) : undefined;
+  if (turn && turn.repo_id !== tree.repo_id) return { status: "invalid" };
   const current = primaryTask(db, place);
   const target = id ? taskAt(db, id) : null;
   const active = id && db.prepare("SELECT 1 FROM task_worktrees WHERE task_id=? AND ended_at IS NULL").get(id);
@@ -194,7 +210,10 @@ function record(db: DatabaseSync, source: Reporter, report: BoardReport, at: str
     .run(report.requestId, id ?? null, place, source, adoption?.session_key ?? turn?.session_key ?? null,
       report.turnRef ?? null, adoption?.reported_at ?? at, JSON.stringify(report), revision, status, reason,
       adoption ? (JSON.parse(adoption.payload) as BoardReport).requestId : null);
-  if (status === "accepted" && report.taskId && turn && !adoption) resolveSelfConflicts(db, report.taskId);
+  if (status === "accepted" && turn && report.turnRef && source !== "user" && !adoption) {
+    targetTurn(db, source, String(turn.session_key), report.turnRef, place, at);
+    if (report.taskId) resolveSelfConflicts(db, report.taskId);
+  }
   return receipt(db, source, report, false)!;
 }
 
