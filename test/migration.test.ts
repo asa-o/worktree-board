@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFil
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { checkpoint, validateCheckpoint } from "../src/board/update.ts";
 import { migration, newLocation, savedLocation } from "../src/board/migration.ts";
 import { applyTarget, shortcuts } from "../src/board/startup.ts";
 import { credentials, identity, paths } from "../src/cloud/credentials.ts";
@@ -34,6 +35,37 @@ function fixture(t: TestContext) {
   writeFileSync(join(inbox, "sample.ready"), "sample");
   return { exe, file, config, local, options, folders, inbox, standard };
 }
+
+test("T22・T23 更新直前の2つの DB と設定を控え、資格・受信箱は復元せず形式不一致で停止", windows, t => {
+  const { exe, file, config, local, options, folders, inbox } = fixture(t);
+  applyTarget(bundled, local);
+  const { state, target, fileId } = paths(file, local);
+  const key = credentials(state, target, fileId, true)!;
+  using sync = openState(state, key.deviceId, true);
+  sync.exec("INSERT INTO packet VALUES(9,'slot','{}','sample')");
+  migration(local, bundled, folders, options)!.apply(exe);
+  using writer = lockWriter(file);
+  using source = openBoard(file);
+  source.exec("PRAGMA journal_mode=WAL; UPDATE memos SET body='更新直前'");
+  const id = checkpoint(local, bundled, file);
+  const dir = join(local, "WorktreeBoard", "before-update-" + id);
+  using board = openBoard(join(dir, "board.sqlite"), true);
+  using copy = new DatabaseSync(join(dir, "sync.sqlite"), { readOnly: true });
+  assert.equal(board.prepare("SELECT body FROM memos").get()?.body, "更新直前");
+  assert.equal(copy.prepare("SELECT seq FROM packet").get()?.seq, 9);
+  assert.ok(readFileSync(join(dir, "settings.json")).equals(readFileSync(config)));
+  assert.ok(!existsSync(join(dir, "sender.dpapi")));
+  writeFileSync(join(inbox, "next.ready"), "受信待ち");
+  validateCheckpoint(local, bundled, file, id);
+  assert.throws(() => validateCheckpoint(local, bundled, file, "../"));
+  sync.exec("PRAGMA user_version=2");
+  assert.throws(() => validateCheckpoint(local, bundled, file, id));
+  sync.exec("PRAGMA user_version=1");
+  source.exec("PRAGMA user_version=99");
+  assert.throws(() => validateCheckpoint(local, bundled, file, id));
+  assert.ok(existsSync(join(inbox, "next.ready")));
+  assert.equal(identity(file), fileId);
+});
 
 test("T15 手動指定の移行時に稼働中・設定変更・同名の別 DB を拒否する", windows, t => {
   const { exe, file, config, local, options, folders, standard } = fixture(t);

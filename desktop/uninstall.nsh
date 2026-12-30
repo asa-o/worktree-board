@@ -66,6 +66,10 @@ approved:
   Delete "$INSTDIR\worktree-board.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\active-version.txt"
+!ifdef BINDING
+  IfFileExists "$INSTDIR\update.json" 0 +2
+  Delete "$INSTDIR\update.json"
+!endif
   IfErrors blocked
   !insertmacro EmptyVersion "0.0.1"
   !insertmacro EmptyVersion "0.0.2"

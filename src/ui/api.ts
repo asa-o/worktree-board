@@ -58,12 +58,61 @@ const authorization = "Bearer " + key;
 const unauthorized = "起動時に表示された URL を開き直してください。";
 export type Save = (path: string, input: object, method?: "POST" | "PATCH") => Promise<void>;
 
+let writes = 0;
+let preparing = "", restarting = false;
+let selectedForUpdate: string | null | undefined;
+export function rememberSelection(id: string | null | undefined) { selectedForUpdate = id; }
+export function restoreSelection() {
+  if (!embedded) return;
+  try {
+    const id = sessionStorage.getItem("board.after-update");
+    sessionStorage.removeItem("board.after-update");
+    if (id && /^wt_[\w-]{1,80}$/.test(id)) return id;
+  } catch { /* 保存不可なら通常の初期選択 */ }
+}
+function resume() {
+  preparing = "";
+  document.body.inert = false;
+}
+async function updateEvent(name: string, id: string) {
+  if (!embedded || !hosting || !key || !/^[\w-]{43}$/.test(id)) return;
+  if (name === "prepare") {
+    const ready = !writes && !document.querySelector("dialog[open], [role=dialog], details[open] form, textarea, [contenteditable=true]");
+    if (ready) { preparing = id; document.body.inert = true; }
+    try { await api("update", { id, ready }); }
+    catch { if (preparing === id && !restarting) resume(); }
+  } else if (preparing === id && name === "resume") resume();
+  else if (preparing === id && name === "restart") {
+    restarting = true;
+    if (selectedForUpdate) {
+      try { sessionStorage.setItem("board.after-update", selectedForUpdate); } catch { /* 保存不可 */ }
+    }
+    // 古いフレームからの書き込みは禁止したまま、同じ待ち受け先での復帰を待つ。
+    for (let attempt = 0; attempt < 60; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      try {
+        const response = await fetch("/pc/info", { method: "POST", mode: "same-origin", redirect: "error",
+          signal: AbortSignal.timeout(1500) });
+        if (response.ok && (await response.json()).hosting === hosting) break;
+      } catch { /* 再起動中 */ }
+    }
+    window.parent.postMessage({ board: "restarted" }, hosting);
+  }
+}
+
 export async function api<T>(path: string, input?: object, method = input ? "POST" : "GET", signal?: AbortSignal): Promise<T> {
+  const writing = input && path !== "update";
+  if (writing) writes++;
+  try { return await request<T>(path, input, method, signal); }
+  finally { if (writing) writes--; }
+}
+
+async function request<T>(path: string, input: object | undefined, method: string, signal?: AbortSignal) {
   const response = await fetch("/api/" + path, {
     method, headers: { authorization, "Content-Type": "application/json" }, ...(signal ? { signal } : {}),
     ...(input ? { body: JSON.stringify(input) } : {}),
   }).catch(() => { throw new Error("サーバーに接続できません。"); });
-  if (response.status === 401) expired();
+  if (response.status === 401 && !restarting) expired();
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? "読み込めませんでした。");
   return data as T;
@@ -132,6 +181,9 @@ function subscribe(update: (message: Update, signal: AbortSignal) => Promise<voi
         const events = buffer.split("\n\n");
         buffer = events.pop()!;
         for (const event of events) {
+          if (restarting) return;
+          const message = /^event: (prepare|resume|restart)\ndata: ([\w-]+)$/.exec(event);
+          if (message) { void updateEvent(message[1]!, message[2]!); continue; }
           if (event.startsWith("event: disconnected")) { expired(); return; }
           const line = event.split("\n").find(line => line.startsWith("data: "));
           if (!line || signal.aborted) continue;
@@ -140,6 +192,8 @@ function subscribe(update: (message: Update, signal: AbortSignal) => Promise<voi
         }
       }
     } catch { /* 接続が戻ったら再取得する。 */ }
+    if (restarting) return;
+    if (preparing) resume();
     if (!signal.aborted) {
       status("更新通知に再接続中です。表示は前回の取得時点です。");
       retry = window.setTimeout(connect, 1500);

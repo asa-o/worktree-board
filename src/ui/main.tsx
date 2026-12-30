@@ -9,7 +9,7 @@ import {
 import type { Board, BoardRow, Project } from "../board/model.ts";
 import { reasons } from "../git/labels.ts";
 import { permitLabel } from "./session.ts";
-import { animateOnOpen, embedded, notifyHost, useBoard } from "./api.ts";
+import { animateOnOpen, embedded, notifyHost, useBoard, rememberSelection, restoreSelection } from "./api.ts";
 import { ShareControl } from "./Sharing.tsx";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, MainBadge, ProjectMark, Result } from "./Detail.tsx";
@@ -183,7 +183,8 @@ function App() {
   const [filters, setFilters] = useState(loadFilters);
   const [graphId, showGraph] = useState<string | null>(null);
   // undefined は選べる行を待っている状態。明示的に閉じた場合は null のままにする。
-  const [selected, choose] = useState<string | null>();
+  const [selected, choose] = useState<string | null | undefined>(restoreSelection);
+  useLayoutEffect(() => rememberSelection(selected), [selected]);
   const [tree, showTree] = useState(false);
   const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
   const [dialog, setDialog] = useState<"register" | "settings" | "sharing" | null>(null);

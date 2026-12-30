@@ -16,7 +16,7 @@ import { login } from "./client.ts";
 const clientKey = () => generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey
   .export({ format: "der", type: "spki" }).toString("base64url");
 
-test("T07〜T11 Chrome と PC の再起動、別タブ、個別取消、ログアウト", async t => {
+test("T07〜T11・T20〜T21 Chrome と PC の再起動、2タブでの更新保留・再接続、個別取消、ログアウト", async t => {
   await login();
   const lab = createLab();
   const home = userInfo().homedir;
@@ -28,7 +28,8 @@ test("T07〜T11 Chrome と PC の再起動、別タブ、個別取消、ログ�
   });
   let browser = await launch();
   let ids: string[] = [], prompts = 0, code = "", pending = "", requests = 0;
-  const start = () => serve(samples(t), 0, undefined, undefined, origin, undefined, {
+  const service = samples(t);
+  const start = () => serve(service, 0, undefined, undefined, origin, undefined, {
     store: permissionStore(file, origin, lab.data),
     list(_port, current) { ids = current; },
     prompt(id, number) { pending = id; code = number; prompts++; },
@@ -131,6 +132,33 @@ test("T07〜T11 Chrome と PC の再起動、別タブ、個別取消、ログ�
   const other = await open();
   const last = await open();
   assert.equal(prompts, 1);
+  // T20・T21 一方の未保存メモで2タブとも保留。両方が応答してから同じポートで新規セッションを得る。
+  const frame = last.frameLocator(".computer-frame");
+  await frame.locator(".rows .row").nth(2).click();
+  const selected = await frame.locator(".rows .row").nth(2).getAttribute("id");
+  await frame.getByRole("button", { name: "メモ", exact: true }).click();
+  const draft = frame.getByLabel("新しいメモ");
+  await draft.fill("切り替え前の編集");
+  assert.equal(await server.access!.prepare(), false);
+  assert.equal(await draft.inputValue(), "切り替え前の編集");
+  await frame.getByRole("button", { name: "追加", exact: true }).click();
+  await frame.getByText("切り替え前の編集", { exact: true }).waitFor();
+  await frame.getByRole("button", { name: "メモを閉じる" }).click();
+  assert.equal(await server.access!.prepare(), true);
+  const reconnected = [last, other].map(tab => tab.waitForResponse(res =>
+    res.url() === local + "/pc/finish" && res.status() === 200, { timeout: 30000 }));
+  server.access!.restart();
+  await server.close();
+  server = await start();
+  assert.equal(server.origin, local);
+  await Promise.all(reconnected);
+  for (const tab of [other, last]) await disconnect(tab).waitFor();
+  assert.ok(selected);
+  assert.equal(await frame.locator(".rows .row[aria-pressed=true]").getAttribute("id"), selected);
+  await frame.getByRole("button", { name: "メモ", exact: true }).click();
+  await frame.getByText("切り替え前の編集", { exact: true }).waitFor();
+  await frame.getByRole("button", { name: "メモを閉じる" }).click();
+  assert.equal(prompts, 1);
   server.access!.revoke(ids[0]!);
   for (const tab of [last, other]) {
     await tab.bringToFront();
@@ -174,7 +202,8 @@ async function verifySetup(page: Page, watch: (page: Page) => void) {
   watch(page);
   let downloads = 0, metadata = 0;
   page.on("download", () => { downloads++; });
-  const installer = "/downloads/0.0.1/WorktreeBoard-x64-setup.exe";
+  const second = existsSync(join(process.cwd(), "hosting/dist/downloads/0.0.2"));
+  const installer = "/downloads/" + (second ? "0.0.2" : "0.0.1") + "/WorktreeBoard-x64-setup.exe";
   const sample = join(process.cwd(), "hosting/dist", installer);
   page.on("request", request => {
     if (request.url().endsWith("/updates/stable/latest.json")) metadata++;
@@ -201,6 +230,13 @@ async function verifySetup(page: Page, watch: (page: Page) => void) {
   await page.evaluate(() => sessionStorage.setItem("sample.arch", "x86"));
   await show();
   if (existsSync(sample)) {
+    if (second) {
+      const latest = await page.request.get(origin + "/updates/stable/latest.json");
+      assert.match(latest.headers()["cache-control"] ?? "", /no-cache/);
+      assert.equal((await latest.json()).version, "0.0.2");
+      const prior = await page.request.get(origin + installer.replace("0.0.2", "0.0.1") + ".sig");
+      assert.ok(prior.ok());
+    }
     const link = page.getByRole("link", { name: /Windows 版を取得/ });
     await link.waitFor();
     const dialog = page.getByRole("dialog");
@@ -213,8 +249,14 @@ async function verifySetup(page: Page, watch: (page: Page) => void) {
     }
     assert.equal(await link.getAttribute("href"), installer);
     assert.equal(downloads, 0);
+    // 200% 相当の CSS 拡大とキーボード操作。実際の OS・ブラウザ倍率は別途 VM で確認する。
+    await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
+    await link.focus();
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.ok(await link.evaluate(node => document.activeElement === node &&
+      node.getBoundingClientRect().left >= 0 && node.getBoundingClientRect().right <= innerWidth));
     const event = page.waitForEvent("download");
-    await link.click();
+    await page.keyboard.press("Enter");
     const download = await event;
     const copy = await download.path();
     assert.ok(copy && readFileSync(copy).equals(readFileSync(sample)));

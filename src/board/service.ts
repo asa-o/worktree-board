@@ -647,6 +647,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   return { changes, diagnostics, list, confirmed, detail, rescan, configure, recheck, commits, worktreeCommits, historyVersions, correct, changeLink,
     changeQuestion, changeArchive, cleanup, memos: memoStore(db, now),
     pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, setInactivity, removal,
+    busy: () => !!(listing || running || reporting || cleaning || editing),
     idle: async () => { await reporting; await running; } };
 }
 export type BoardService = ReturnType<typeof boardService>;

@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][ValidatePattern('^w[0134]-[A-Za-z0-9_-]{6}$')][string]$Build)
+﻿param([Parameter(Mandatory)][ValidatePattern('^w[01345]-[A-Za-z0-9_-]{6}$')][string]$Build)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot "out\$Build"
 $inputDir = (Resolve-Path -LiteralPath (Join-Path $dir 'input')).Path
@@ -6,7 +6,8 @@ $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).S
 $gitDir = Split-Path (Split-Path $git)
 if ((Split-Path $git -Leaf) -ne 'git.exe' -or !(Test-Path -LiteralPath "$gitDir\cmd\git.exe") -or
     !(Test-Path -LiteralPath "$gitDir\mingw64\bin\git.exe")) { throw 'Git for Windows を確認してください。' }
-$integration = $Build.StartsWith('w4-')
+$distribution = $Build.StartsWith('w5-')
+$integration = $distribution -or $Build.StartsWith('w4-')
 $setup = $integration -or $Build.StartsWith('w3-')
 $resident = $setup -or $Build.StartsWith('w1-')
 $versions = if ($resident -and !$integration) { @('0.0.1') } else { @('0.0.1', '0.0.2') }
@@ -21,6 +22,7 @@ $tests = New-Item -ItemType Directory -Path "$dir\tests-$id"
 $result = New-Item -ItemType Directory -Path "$dir\result-$id"
 $guest = if ($integration) { 'guest.mjs' } elseif ($setup) { 'setup-guest.mjs' } elseif ($resident) { 'resident-guest.mjs' } else { 'guest.mjs' }
 Copy-Item -LiteralPath "$PSScriptRoot\$guest" -Destination "$tests\guest.mjs"
+if ($distribution) { Copy-Item -LiteralPath "$dir\offline-test" -Destination "$tests\offline-test" -Recurse }
 
 function Invoke-SandboxTool([string[]]$Options) {
     $output = wsb.exe @Options --id $id --raw 2>&1
@@ -70,6 +72,7 @@ exit $LASTEXITCODE
         $standard = $standard.Replace('Worktree Board 試験', 'Worktree Board W1')
     }
     if ($integration) {
+        if ($distribution) { Set-Content -LiteralPath "$tests\distribution" -Value 'test' }
         Copy-Item -LiteralPath "$PSScriptRoot\uninstall-guest.mjs" -Destination "$tests\remove.mjs"
         $standard = $standard.Replace('& $node --disable-warning=ExperimentalWarning C:\Tests\guest.mjs', '$copy=Join-Path $env:TEMP node.exe; Copy-Item -LiteralPath $node -Destination $copy; & $copy C:\Tests\remove.mjs')
     }
@@ -99,6 +102,7 @@ exit $LASTEXITCODE
     try {
         Invoke-GuestCommand ('powershell.exe -NoProfile -NonInteractive -Command "' + $command.Replace('START_PROBE', $body.Replace("'", "''")) + '"')
     } finally {
+        if (Test-Path -LiteralPath "$result\update.txt") { Get-Content -LiteralPath "$result\update.txt" -Encoding UTF8 }
         if (Test-Path -LiteralPath "$result\uninstalled.txt") { Get-Content -LiteralPath "$result\uninstalled.txt" -Encoding UTF8 }
         if (Test-Path -LiteralPath "$result\os.txt") { Get-Content -LiteralPath "$result\os.txt" }
         if (Test-Path -LiteralPath "$result\metrics.json") {
@@ -108,6 +112,7 @@ exit $LASTEXITCODE
     }
     if ($metrics.phase -ne '完了') { throw '試験が完了していません。' }
     Invoke-GuestCommand 'powershell.exe -NoProfile -NonInteractive -Command "$left=@(Get-Process -Name board-probe,node,verify,BoardProbe-x64,worktree-board,worktree-board-bridge,resident-test -ErrorAction SilentlyContinue).Count; exit $left"'
+    if ($distribution -and (Get-Content -LiteralPath "$result\update.txt" -Raw) -ne 'ok') { throw '更新試験が未完了です。' }
     if ($integration -and (Get-Content -LiteralPath "$result\uninstalled.txt" -Raw) -ne 'ok') { throw '解除の確認が未完了です。' }
     if ($integration) { Write-Output 'アンインストール後に試験データ5件を保持' }
     Write-Output '残留プロセス 0 件'

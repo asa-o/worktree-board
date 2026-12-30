@@ -40,7 +40,8 @@ async function body(request: IncomingMessage, response?: ServerResponse) {
 }
 
 function stream(service: BoardService, res: ServerResponse) {
-  res.writeHead(200, { "Content-Type": "text/event-stream", "Connection": "keep-alive" });
+  res.setHeader("Content-Type", "text/event-stream");
+  res.writeHead(200, { "Connection": "keep-alive" });
   const notify = (changed?: string[]) => {
     const status = { ...service.diagnostics(), changed };
     res.write("id: " + status.sequence + "\ndata: " + JSON.stringify(status) + "\n\n");
@@ -119,8 +120,9 @@ async function route(service: BoardService, request: IncomingMessage, response: 
 }
 
 export async function serve(service: BoardService, port: number, files = assets(), sharing?: import("../cloud/local.ts").LocalApi,
-  hosting?: string, launcher?: Launcher, tray?: Tray) {
+  hosting?: string, launcher?: Launcher, tray?: Tray, testing = false) {
   let access: ReturnType<typeof browserAccess> | undefined;
+  let writes = 0;
   const token = randomBytes(32).toString("base64url");
   const invitation = randomBytes(32).toString("base64url");
   const server = createServer(async (request, response) => {
@@ -144,6 +146,7 @@ export async function serve(service: BoardService, port: number, files = assets(
           (method !== "GET" && headers.origin !== origin)) {
         throw new RequestError(403, "許可されていない接続です。");
       }
+      if (testing && (url !== "/pc/info" || headers.authorization !== "Bearer " + token)) return json(503, {});
       if (hosting && launcher && url === "/pc/open" && method === "POST") {
         if (headers.authorization !== "Bearer " + launcher.proof) throw new RequestError(401, "呼び出し資格を確認してください。");
         launcher.open();
@@ -179,14 +182,25 @@ export async function serve(service: BoardService, port: number, files = assets(
       }
       if (!url?.startsWith("/api/")) throw new RequestError(404, "ページが見つかりません。");
       if (!bearer || (access ? !access.admit(bearer, response) : bearer !== token)) throw new RequestError(401, "起動時の URL を開き直してください。");
+      if (access && url === "/api/update" && method === "POST") {
+        const { id, ready } = z.strictObject({ id: z.string().length(43), ready: z.boolean() }).parse(await body(request, response));
+        return json(access.reply(bearer, id, ready) ? 200 : 409, {});
+      }
+      if (access?.switching() && (method !== "GET" || url === "/api/live")) {
+        throw new RequestError(503, "Windows 版を更新中です。");
+      }
       if (url === "/api/shortcuts" && method === "POST" && hosting && launcher && sharing?.().automatic) {
         const options = shortcutOptions.parse(await body(request, response));
         try { launcher.shortcuts(options); }
         catch { throw new RequestError(409, "接続済みです。ショートカットを作成できません。既存のリンクと保存先を確認してください。"); }
         return json(200, { ok: true });
       }
-      const result = await route(service, request, response, sharing);
-      if (!response.headersSent) json(200, result);
+      const writing = method !== "GET";
+      if (writing) writes++;
+      try {
+        const result = await route(service, request, response, sharing);
+        if (!response.headersSent) json(200, result);
+      } finally { if (writing) writes--; }
     } catch (error) {
       if (response.destroyed) return;
       if (response.headersSent) return response.end();
@@ -222,7 +236,8 @@ export async function serve(service: BoardService, port: number, files = assets(
   }
   const launch = tray ? hosting + "/" : hosting ? hosting + "/#pc=" + address.port + "." + invitation : origin + "/#" + token;
   return {
-    origin, token, launch, access,
+    activate(api?: import("../cloud/local.ts").LocalApi) { sharing = api; testing = false; },
+    origin, token, launch, access, updatingBlocked: () => writes > 0,
     async close() {
       access?.stop();
       const stopped = new Promise<void>(resolve => server.close(() => resolve()));

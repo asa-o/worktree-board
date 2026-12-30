@@ -2,6 +2,7 @@ Unicode true
 RequestExecutionLevel user
 Name "Worktree Board 試験版"
 !ifdef BINDING
+AutoCloseWindow true
 OutFile "${DEST}\WorktreeBoard-x64-setup.exe"
 VIAddVersionKey "Comments" "test-x64-${BINDING}"
 !include "FileFunc.nsh"

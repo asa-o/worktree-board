@@ -1,5 +1,5 @@
+use super::{configure, update};
 use std::{
-    env,
     io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
     process::{Child, Command, Stdio},
@@ -13,6 +13,8 @@ pub enum Action {
     Setup,
     Respond(String, bool),
     Revoke(String),
+    Install(std::sync::Arc<update::Package>, Sender<bool>),
+    Unavailable,
     Retry,
     Quit,
 }
@@ -21,14 +23,15 @@ enum Outcome {
     Quit,
     Blocked,
     Crashed,
+    Restart,
 }
 
-fn spawn() -> io::Result<(Child, Receiver<String>)> {
-    let exe = env::current_exe()?;
-    let dir = exe.parent().unwrap().join("versions").join(option_env!("WTB_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")));
+fn spawn(dir: std::path::PathBuf, trial: &Option<update::Journal>) -> io::Result<(Child, Receiver<String>)> {
+    let args = trial.as_ref().map(|j| ["--trial", &j.check]).into_iter().flatten();
     let mut child = Command::new(dir.join("node.exe"))
         .current_dir(&dir)
         .args(["--disable-warning=ExperimentalWarning", "resident.mjs"])
+        .args(args)
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
         .creation_flags(0x08000000)
@@ -49,14 +52,37 @@ fn spawn() -> io::Result<(Child, Receiver<String>)> {
 }
 
 fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut Option<Action>) -> Outcome {
-    let Ok((mut child, signals)) = spawn() else {
+    let Ok((dir, mut trial)) = update::launch() else {
+        notify("版と更新記録が一致しません。修復が必要です");
+        return Outcome::Blocked;
+    };
+    let Ok((mut child, signals)) = spawn(dir, &trial) else {
+        if update::returning(&trial) { return Outcome::Restart; }
         notify("実行ファイルを確認してください");
         return Outcome::Blocked;
     };
+    let mut installing = None;
     let mut ready = false;
+    let started = Instant::now();
     let mut blocked = false;
     loop {
+        if trial.is_some() && started.elapsed() > Duration::from_secs(45) {
+            drop(child.stdin.take());
+            let _ = child.wait();
+            if update::returning(&trial) { return Outcome::Restart; }
+            notify("更新後の照合を完了できません。修復が必要です");
+            return Outcome::Blocked;
+        }
         match actions.recv_timeout(Duration::from_millis(100)) {
+            Ok(Action::Install(package, reply)) if ready && installing.is_none() => {
+                if let Some(lock) = configure::reserve() {
+                    notify("更新前に編集中の画面と送信を確認しています");
+                    if child.stdin.as_mut().unwrap().write_all(b"prepare\n").is_ok() {
+                        installing = Some((package, reply, lock));
+                    }
+                }
+            }
+            Ok(Action::Unavailable) if ready => notify("更新を確認できません。現在の版で続けます"),
             Ok(Action::Quit) | Err(RecvTimeoutError::Disconnected) => {
                 notify("終了しています");
                 drop(child.stdin.take());
@@ -83,8 +109,38 @@ fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut Optio
         } else {
             signals.try_iter().collect()
         };
+        let stopped = pending.iter().any(|line| line == "stopped");
         for signal in pending {
             let text = match signal.as_str() {
+                "connected" => { notify("connected"); continue; }
+                "deferred" => {
+                    installing = None;
+                    notify("更新を保留しました。編集・送信・空き容量を確認してください");
+                    continue;
+                }
+                "healthy" if trial.is_some() => {
+                    let mut check = trial.take().unwrap();
+                    if update::root().and_then(|root| check.confirm(&root)).is_err() ||
+                        child.stdin.as_mut().unwrap().write_all(b"activate\n").is_err() {
+                        drop(child.stdin.take());
+                        let _ = child.wait();
+                        notify("更新の確定に失敗しました。再検査してください");
+                        return Outcome::Blocked;
+                    }
+                    continue;
+                }
+                s if s.starts_with("checkpoint ") && installing.is_some() => {
+                    let (package, reply, _lock) = installing.take().unwrap();
+                    let check = &s[11..];
+                    drop(child.stdin.take());
+                    let closed = child.wait().is_ok_and(|code| code.success()) &&
+                        (stopped || signals.iter().any(|line| line == "stopped"));
+                    if closed {
+                        notify("Windows 版を更新しています");
+                        let _ = reply.send(package.install(check.to_owned()).is_ok());
+                    }
+                    return Outcome::Restart;
+                }
                 "ready" | "local" => {
                     ready = true;
                     if signal == "ready" { "起動済み" } else { "起動済み（この PC のみ）" }
@@ -109,6 +165,7 @@ fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut Optio
         if blocked {
             drop(child.stdin.take());
             let _ = child.wait();
+            if update::returning(&trial) { return Outcome::Restart; }
             return Outcome::Blocked;
         }
         if ready && let Some(action) = open.take() && let Some(pipe) = child.stdin.as_mut() {
@@ -136,6 +193,7 @@ pub fn supervise(actions: Receiver<Action>, notify: impl Fn(&str)) {
         }
         match outcome {
             Outcome::Quit => return,
+            Outcome::Restart => continue,
             Outcome::Crashed => {
                 if let Some(wait) = backoff(failures) {
                     failures += 1;
@@ -144,7 +202,7 @@ pub fn supervise(actions: Receiver<Action>, notify: impl Fn(&str)) {
                     loop {
                         match actions.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                             Ok(action @ (Action::Open | Action::Setup)) => open = Some(action),
-                            Ok(Action::Respond(..) | Action::Revoke(_)) => continue,
+                            Ok(Action::Respond(..) | Action::Revoke(_) | Action::Install(..) | Action::Unavailable) => continue,
                             Ok(Action::Retry) | Err(RecvTimeoutError::Timeout) => break,
                             _ => return,
                         }
@@ -159,7 +217,7 @@ pub fn supervise(actions: Receiver<Action>, notify: impl Fn(&str)) {
         loop {
             match actions.recv() {
                 Ok(Action::Retry) => break,
-                Ok(Action::Open | Action::Setup | Action::Respond(..) | Action::Revoke(_)) => continue,
+                Ok(Action::Open | Action::Setup | Action::Respond(..) | Action::Revoke(_) | Action::Install(..) | Action::Unavailable) => continue,
                 _ => return,
             }
         }

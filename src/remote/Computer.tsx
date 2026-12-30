@@ -205,6 +205,11 @@ export function ComputerFrame({ link, nav, leave, disconnect, retry, enterUrl, l
         return;
       }
       if (!frame.current?.contentWindow || event.origin !== link.origin || event.source !== frame.current.contentWindow) return;
+      if (ready && link.desktop?.saved && event.data?.board === "restarted") {
+        live(undefined);
+        retry();
+        return;
+      }
       if (!link.desktop && event.data?.board === "ready") {
         invitation = undefined;
         try { sessionStorage.setItem(storage, link.fragment); } catch { /* 再読み込み時は起動 URL を使う */ }

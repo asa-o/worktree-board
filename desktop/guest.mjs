@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, cpSync, copyFileSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -220,14 +220,27 @@ async function exercise() {
   assert.equal((await context()).head, head);
   step("新版を再展開");
   const begin = performance.now();
-  update("install");
+  const distribution = integration && existsSync("C:/Tests/distribution");
+  if (distribution) {
+    await first.stop();
+    step("常駐側で署名検証、控え、適用、起動検査");
+    cpSync("C:/Tests/offline-test", join(root, "offline-test"), { recursive: true });
+    const runner = join(root, "resident-test.exe");
+    copyFileSync("C:/Input/resident-test.exe", runner);
+    execFileSync(runner, ["--ignored", "--exact", "update::tests::install_in_guest"], { ...opts, timeout: 130000 });
+    assert.equal(readFileSync("C:/Result/update.txt", "utf8"), "ok");
+    assert.equal(readFileSync(marker, "utf8"), "0.0.2");
+    const dirs = readdirSync(join(process.env.LOCALAPPDATA, "WorktreeBoard")).filter(n => n.startsWith("before-update-"));
+    assert.equal(dirs.length, 1);
+    result.activated = true;
+  } else update("install");
   result.installMs = Math.round(performance.now() - begin);
   assert.ok(!existsSync(next + ".new") && existsSync(next));
   assert.equal((await context()).worktreeId, before.worktreeId);
   step("切り替えと停止中の受信");
   const stop = performance.now();
-  await first.stop();
-  if (integration) {
+  if (!distribution) await first.stop();
+  if (integration && !distribution) {
     // W6 の切り替え動作を代替。壊れた指定で既定版を勝手に採用しない。
     writeFileSync(marker, "../0.0.1");
     assert.equal(spawnSync(bridge, ["codex", "hook"], opts).status, 1);

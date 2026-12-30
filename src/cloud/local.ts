@@ -34,7 +34,7 @@ const action = z.union([
 ]);
 
 export function localShare(file: string, board: () => Board,
-  connect: (db: DatabaseSync, value: Credentials) => Omit<ReturnType<typeof sender>, "ready"> & { ready?: () => boolean }, local?: string) {
+  connect: (db: DatabaseSync, value: Credentials) => Omit<ReturnType<typeof sender>, "ready" | "busy"> & { busy?: () => boolean; ready?: () => boolean }, local?: string) {
   let db: DatabaseSync | undefined;
   let key: Credentials | undefined;
   let worker: ReturnType<typeof connect> | undefined;
@@ -166,5 +166,5 @@ export function localShare(file: string, board: () => Board,
     if (!pairing) throw new RequestError(409, "未接続です。");
     return pairing.run(input);
   };
-  return { api, close() { pairing?.close(); worker?.close(); db?.close(); } };
+  return { api, busy: () => !!(worker?.busy?.() || pairing?.busy()), close() { pairing?.close(); worker?.close(); db?.close(); } };
 }

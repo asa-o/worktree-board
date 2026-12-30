@@ -66,7 +66,7 @@ const bundle = await rolldown({ input: integration ?
   { resident: join(cwd, "resident.ts"), bridge: join(cwd, "bridge.ts"), configure: join(cwd, "configure.ts") } : join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node",
   // UMD 版の内部 require は静的にたどれないため、配布元の ESM をまとめる。
   resolve: { alias: { "jsonc-parser": join(root, "node_modules/jsonc-parser/lib/esm/main.js") } },
-  transform: { define: { __WITH_PROFILE__: JSON.stringify(integration), __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(sample) : "") } },
+  transform: { define: { __DISTRIBUTION__: JSON.stringify(distribution), __WITH_PROFILE__: JSON.stringify(integration), __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(sample) : "") } },
   onwarn(warning, warn) {
   if (warning.code === "UNRESOLVED_IMPORT") throw new Error("未解決の依存があります。");
   warn(warning);
@@ -158,16 +158,35 @@ if (distribution) {
   const policy = { target: sample, channel: "test", publicKey: env.W0_PUBLIC_KEY, current: "0.0.2", releases };
   writeFileSync(join(build, "windows.json"), JSON.stringify(policy));
   const { inspectArchive } = await import("../firebase/windows.ts");
-  inspectArchive(build, sample, "test");
+  const latest = inspectArchive(build, sample, "test");
+  const updates = join(build, "offline-test/updates/stable");
+  mkdirSync(updates, { recursive: true });
+  writeFileSync(join(updates, "latest.json"), JSON.stringify(latest));
+  const downloads = join(build, "offline-test/downloads", latest.version);
+  mkdirSync(downloads, { recursive: true });
+  for (const ext of ["", ".sig"]) {
+    const name = "WorktreeBoard-x64-setup.exe" + ext;
+    copyFileSync(join(archive, latest.version, name), join(downloads, name));
+  }
 }
 
 if (resident) {
   // 試験バイナリは NSIS に含めず、Sandbox の検査にだけ使う。
+  if (distribution) {
+    env.WTB_RELEASE_VERSION = "0.0.1";
+    env.TAURI_CONFIG = JSON.stringify({ version: "0.0.1" });
+  }
   const report = execFileSync("cargo", ["test", "--locked", "--release", "--features", "resident",
     "--bin", "worktree-board", "--no-run", "--message-format=json"], { cwd, env, encoding: "utf8" });
   const binary = report.trim().split("\n").map(line => JSON.parse(line)).find(
     entry => entry.target?.name === "worktree-board" && entry.profile?.test && entry.executable);
   assert.ok(binary);
+  if (distribution) {
+    env.WTB_PROBE_BUILD = build.split("\\").at(-1);
+    // Cargo が用意する試験用 DLL の検索先を利用する。
+    run("cargo", ["test", "--locked", "--release", "--features", "resident", "--bin", "worktree-board",
+      "--", "--ignored", "--exact", "update::tests::verify_fixture"]);
+  }
   copyFileSync(binary.executable, join(vm, "resident-test.exe"));
   console.log("常駐試験版の署名を確認しました。", build);
   process.exit(0);

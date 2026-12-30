@@ -76,5 +76,5 @@ export function connection(db: DatabaseSync, file: string, key: Credentials, cha
       throw e;
     } finally { running = false; }
   }
-  return { run, close() { closed = true; clearTimeout(retry); controller.abort(); } };
+  return { run, busy: () => running, close() { closed = true; clearTimeout(retry); controller.abort(); } };
 }

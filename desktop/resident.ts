@@ -6,6 +6,12 @@ import { resident } from "../src/board/resident.ts";
 declare const __WITH_PROFILE__: boolean;
 declare const __BOARD_TARGET__: string;
 const bundled = __BOARD_TARGET__;
+declare const __DISTRIBUTION__: boolean;
+const update: { check?: string } | undefined = __DISTRIBUTION__ ? {} : undefined;
+if (update && process.argv.length === 4 && process.argv[2] === "--trial") {
+  update.check = process.argv[3]!;
+  process.argv.length = 2;
+}
 if (__WITH_PROFILE__ && process.argv.length === 2) {
   try {
     const options = savedLocation(process.env.LOCALAPPDATA!);
@@ -17,4 +23,4 @@ if (__WITH_PROFILE__ && process.argv.length === 2) {
     process.exit(1);
   }
 }
-await resident(join(import.meta.dirname, "dist"), bundled ? JSON.parse(bundled) : undefined);
+await resident(join(import.meta.dirname, "dist"), bundled ? JSON.parse(bundled) : undefined, update);

@@ -8,6 +8,7 @@ import { permitLimit, serializeKey, type PermissionStore } from "./permissions.t
 
 export type Tray = {
   store: PermissionStore;
+  connected?: () => void;
   prompt: (request: string, code: string, temporary: boolean) => void;
   list: (port: number, ids: string[]) => void;
 };
@@ -28,6 +29,19 @@ export function browserAccess(tray: Tray, site: string, port: number, now = Date
   const report = () => tray.list(port, permits.map(p => p.id));
   report();
   const sessions = new Map<string, Session>();
+  // 各セッションの SSE で照会し、同じ鍵の応答だけをその回に数える。
+  let switching: { id: string; waiting: Set<string>; finish: (ok: boolean) => void } | undefined;
+  function broadcast(event: string) {
+    for (const session of sessions.values()) for (const res of session.responses) {
+      if (!res.destroyed && !res.writableEnded && res.getHeader("Content-Type") === "text/event-stream") {
+        res.write("event: " + event + "\ndata: " + switching?.id + "\n\n");
+      }
+    }
+  }
+  function release() {
+    if (switching) broadcast("resume");
+    switching = undefined;
+  }
   const pending = new Map<string, { value: Challenge; until: number; token: string | undefined }>();
   let decision: { request: string; resolve: (allow: boolean) => void } | undefined;
   let windowEnd = 0, stopped = false;
@@ -36,10 +50,12 @@ export function browserAccess(tray: Tray, site: string, port: number, now = Date
   function close(token: string) {
     const session = sessions.get(token);
     if (!session) return;
+    switching?.finish(false);
     sessions.delete(token);
     clearTimeout(session.timer);
     for (const response of session.responses) {
-      if (response.headersSent) response.end("event: disconnected\ndata: {}\n\n");
+      if (response.writableEnded || response.destroyed) continue;
+      if (response.headersSent && response.getHeader("Content-Type") === "text/event-stream") response.end("event: disconnected\ndata: {}\n\n");
       else response.destroy();
     }
   }
@@ -134,10 +150,36 @@ export function browserAccess(tray: Tray, site: string, port: number, now = Date
     sessions.set(secret, { id: value.permit, client: value.client, expires: now() + sessionMs,
       timer: setTimeout(() => close(secret), sessionMs).unref(), responses: current ? current.responses : new Set() });
     const proof = sign("sha256", bytes("accepted"), { key: store.key, dsaEncoding: "ieee-p1363" }).toString("base64url");
+    if (!renewing) tray.connected?.();
     return { token: secret, receipt: { version: protocol, request: value.request, proof } };
   }
   return {
     admit, close,
+    switching: () => !!switching,
+    prepare(timeout = 5000) {
+      for (const [id, record] of pending) if (record.until <= now()) pending.delete(id);
+      if (stopped || switching || decision || pending.size ||
+        [...sessions.values()].some(s => !permits.some(p => p.id === s.id))) return Promise.resolve(false);
+      return new Promise<boolean>(resolve => {
+        const timer = setTimeout(() => finish(false), timeout);
+        const waiting = new Set(sessions.keys());
+        function finish(ok: boolean) {
+          clearTimeout(timer);
+          if (!ok) release();
+          resolve(ok);
+        }
+        switching = { id: random(), waiting, finish };
+        if (!waiting.size) finish(true);
+        else broadcast("prepare");
+      });
+    },
+    reply(token: string, id: string, ready: boolean) {
+      if (switching?.id !== id || !switching.waiting.delete(token)) return false;
+      if (!ready || !switching.waiting.size) switching.finish(ready);
+      return true;
+    },
+    release,
+    restart() { broadcast("restart"); switching = undefined; },
     enable() { cancelPairing(); windowEnd = now() + pairingMs; },
     decide(request: string, allow: boolean) { if (decision?.request === request) decision.resolve(allow); },
     revoke(id: string) {
@@ -152,6 +194,7 @@ export function browserAccess(tray: Tray, site: string, port: number, now = Date
       report();
     },
     exchange(step: "start" | "finish", input: unknown, token: string | undefined, signal: AbortSignal) {
+      if (switching) return failure("busy");
       if (stopped || (input as { version?: number } | null)?.version !== protocol) return failure("version");
       if (now() - interval >= 60_000) { interval = now(); issued = failures = 0; }
       if (failures >= 16) return failure("busy");
@@ -159,6 +202,7 @@ export function browserAccess(tray: Tray, site: string, port: number, now = Date
     },
     stop() {
       stopped = true;
+      switching?.finish(false);
       cancelPairing();
       pending.clear();
       for (const token of sessions.keys()) close(token);

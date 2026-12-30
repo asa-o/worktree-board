@@ -1,5 +1,4 @@
 use std::{
-    env,
     io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
     path::PathBuf,
@@ -13,7 +12,7 @@ use tauri::{App, Wry, menu::{MenuItem, Submenu}};
 static OPEN: AtomicBool = AtomicBool::new(false);
 
 fn directory() -> io::Result<PathBuf> {
-    Ok(env::current_exe()?.parent().unwrap().join("versions").join(option_env!("WTB_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))))
+    super::update::directory().map_err(|_| io::Error::other("版を確認できません"))
 }
 
 pub fn menu(app: &App<Wry>) -> tauri::Result<Option<Submenu<Wry>>> {
@@ -46,6 +45,14 @@ pub fn prepare() -> bool {
             false
         }
     }
+}
+
+pub struct Reservation;
+impl Drop for Reservation {
+    fn drop(&mut self) { OPEN.store(false, Ordering::Release); }
+}
+pub fn reserve() -> Option<Reservation> {
+    if OPEN.swap(true, Ordering::AcqRel) { None } else { Some(Reservation) }
 }
 
 pub fn show(id: &str) {

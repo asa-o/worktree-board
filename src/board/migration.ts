@@ -55,7 +55,7 @@ function checkSharing(local: string, file: string, bundled: unknown) {
   return { sync, sender: identity(sender), fileId: identity(sync), device: key.deviceId };
 }
 
-function inspect(options: Location, local: string, bundled: unknown) {
+export function inspectLocation(options: Location, local: string, bundled: unknown) {
   const ref = reference(options);
   databasePath(options.file, settings(options.config ?? options.file + ".json").repositories, true);
   using db = openBoard(options.file, true);
@@ -77,7 +77,7 @@ export function migration(local: string, bundled: unknown, folders?: Folders, ma
   const options = location.parse(manual ?? links.options ?? { file: standard, port: 47831 });
   if (manual && links.options && JSON.stringify(options) !== JSON.stringify(links.options)) throw new Error();
   if (!existsSync(options.file) && !manual && !links.options) return;
-  const before = inspect(options, local, bundled);
+  const before = inspectLocation(options, local, bundled);
   const config = options.config ?? options.file + ".json";
   return {
     options, desktop: links.desktop, logon: links.logon, shared: !!before.sharing,
@@ -85,7 +85,7 @@ export function migration(local: string, bundled: unknown, folders?: Folders, ma
       using writer = lockWriter(options.file);
       const verify = () => {
         if (existsSync(profile(local)) || JSON.stringify(inspectLinks(folders)) !== JSON.stringify(links) ||
-            JSON.stringify(inspect(options, local, bundled)) !== JSON.stringify(before)) throw new Error();
+            JSON.stringify(inspectLocation(options, local, bundled)) !== JSON.stringify(before)) throw new Error();
       };
       verify();
       const dir = join(local, "WorktreeBoard", "before-migration-" + randomUUID());

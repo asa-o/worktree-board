@@ -29,6 +29,50 @@ function fixture() {
   return { tray, hello, answer };
 }
 
+test("T22 起動検査の間は内部の確認だけを許可し、確定するまで画面と接続を開かない", async t => {
+  const { tray } = fixture();
+  const server = await serve(samples(t), 0, undefined, undefined, site, undefined, tray, true);
+  t.after(() => server.close());
+  const { token, origin } = server;
+  const post = (path: string, secret = "") => fetch(origin + path, { method: "POST",
+    headers: { origin, "sec-fetch-site": "same-origin", authorization: "Bearer " + secret } });
+  assert.equal((await fetch(origin + "/pc")).status, 503);
+  assert.equal((await post("/pc/info")).status, 503);
+  assert.equal((await post("/pc/start", token)).status, 503);
+  assert.equal((await post("/api/update", token)).status, 503);
+  assert.equal((await (await post("/pc/info", token)).json()).hosting, site);
+  server.activate();
+  assert.equal((await post("/pc/info")).status, 200);
+  assert.equal((await fetch(origin + "/pc")).status, 200);
+});
+
+test("T20・T21 接続成立だけで確認し、応答のないタブは保留して受付を戻す", async () => {
+  const { tray, hello, answer } = fixture();
+  let checks = 0;
+  tray.connected = () => checks++;
+  const pc = browserAccess(tray, site, 47831);
+  tray.prompt = id => pc.decide(id, true);
+  const signal = new AbortController().signal;
+  pc.enable();
+  const pair = challenge.parse(await pc.exchange("start", hello(), undefined, signal));
+  const reply = await pc.exchange("finish", answer(pair), undefined, signal);
+  assert.ok("token" in reply);
+  const token = reply.token;
+  const renew = challenge.parse(await pc.exchange("start", hello("renew", pair.permit), token, signal));
+  await pc.exchange("finish", answer(renew), token, signal);
+  assert.equal(checks, 1);
+  const first = pc.prepare(40);
+  assert.equal(await pc.prepare(), false);
+  assert.equal(pc.reply(token, random(), true), false);
+  assert.deepEqual(await pc.exchange("start", hello("resume", pair.permit), undefined, signal), { reason: "busy" });
+  assert.equal(await first, false);
+  assert.equal(pc.switching(), false);
+  pc.close(token);
+  assert.ok(await pc.prepare());
+  pc.release();
+  pc.stop();
+});
+
 test("T07 署名の入力順・方向を固定し、拒否、期限、別の接続先、再利用を拒む", async () => {
   let now = 100, accept = false, prompts = 0;
   const { tray, hello, answer } = fixture();

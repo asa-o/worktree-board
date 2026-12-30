@@ -171,5 +171,5 @@ export function graphWorker(db: DatabaseSync, service: Service, file: string, cr
   }
   const timer = setInterval(() => void tick(), 15000);
   function cancel() { controller.abort(); controller = new AbortController(); retry = undefined; seen.clear(); }
-  return { cancel, close() { closed = true; clearInterval(timer); cancel(); } };
+  return { cancel, busy: () => busy, close() { closed = true; clearInterval(timer); cancel(); } };
 }

@@ -5,6 +5,7 @@ mod logon;
 #[cfg(test)]
 mod sandbox;
 mod supervisor;
+mod update;
 
 use std::{sync::mpsc, thread};
 use supervisor::{Action, send, supervise};
@@ -37,6 +38,7 @@ fn main() {
     let (tx, rx) = mpsc::channel();
     let second = tx.clone();
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(move |_, argv, _| {
             if argv.len() == 1 {
                 send(&second, Action::Open);
@@ -75,6 +77,11 @@ fn main() {
                 menu.insert(&settings, 4)?;
             }
             let approvals = tx.clone();
+            let update_check = update::start(app.handle(), tx.clone());
+            let connected = update_check.clone();
+            if update::enabled() {
+                menu.append(&MenuItem::with_id(app, "update", "更新を確認", true, None::<&str>)?)?;
+            }
             let icon = app.default_window_icon().ok_or("アイコンがありません")?;
             TrayIconBuilder::new()
                 .icon(icon.clone())
@@ -93,6 +100,7 @@ fn main() {
                             }
                         });
                     }
+                    "update" => { let _ = update_check.try_send(true); }
                     "retry" => send(&tx, Action::Retry),
                     "quit" => send(&tx, Action::Quit),
                     "logon" => {
@@ -113,6 +121,10 @@ fn main() {
             let handle = app.handle().clone();
             thread::spawn(move || {
                 supervise(rx, |message| {
+                    if message == "connected" {
+                        let _ = connected.try_send(false);
+                        return;
+                    }
                     let words: Vec<_> = message.split_ascii_whitespace().collect();
                     match words.as_slice() {
                         ["confirm", id, code, mode] if identifier(id) && code.len() == 6 &&
