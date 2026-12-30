@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isFollowUp, type Board } from "../board/model.ts";
 import { pendingPermission, permissionDelay } from "../activity/permission.ts";
 import { signal, type Signal } from "../cloud-contract/sync.ts";
-import { content, taskAt, type StoredReport } from "../progress/store.ts";
+import { content, occupiedGroup, taskAt, type StoredReport } from "../progress/store.ts";
 import { aliases, type Binding } from "./state.ts";
 
 const day = 86400000;
@@ -79,6 +79,8 @@ export function collect(db: DatabaseSync, source: DatabaseSync, board: Board, b:
         for (const r of records) {
           const kind = transition(source, r);
           if (!kind) continue;
+          // 同じ判断待ちの途中経過を前の巡回で処理していれば、続報で再通知しない。
+          if (kind === "decision" && (occupiedGroup(source, r)?.first ?? r.seq) <= Number(prior.seq)) continue;
           const data: Trigger = { kind, source: r.source, occurredAt: r.reported_at };
           if (r.revision && r.task_id) {
             const value = content(r), current = taskAt(source, r.task_id);

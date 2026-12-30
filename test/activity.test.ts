@@ -154,6 +154,7 @@ for (const source of products) {
         const output = JSON.parse(result.stdout);
         assert.equal(output.hookSpecificOutput.hookEventName, name);
         assert.match(output.hookSpecificOutput.additionalContext, /board_context.*turnRef=turn_[a-f0-9]{64}.*board_report/);
+        assert.match(output.hookSpecificOutput.additionalContext, /主作業.*taskId.*expectedRevision/);
         assert.doesNotMatch(result.stdout, /example-test-only|配下|permissionDecision|continue/);
       } else assert.equal(result.stdout, "");
       return result.stdout;

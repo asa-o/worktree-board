@@ -3,6 +3,7 @@ import type { BoardReport, Source, TaskId, WorktreeId } from "../contracts.ts";
 export type Reason = "revision" | "occupied" | "closed" | "deferred" | "head" | "unavailable" | "turn";
 export type Outcome = "accepted" | "conflict" | "pending" | "outdated";
 export type Reporter = Source | "user";
+export type Decision = "accept" | "keep" | "superseded";
 
 export interface Receipt {
   status: Outcome | "duplicate" | "invalid" | "failed";
@@ -33,7 +34,8 @@ export type ReportRecord = Content & {
   revision: number | null;
   status: Outcome;
   reason: Reason | null;
-  decision: "accept" | "keep" | null;
+  decision: Decision | null;
+  groupSize?: number;
   resolvedAt: string | null;
   adopted: boolean;
   resume: boolean;

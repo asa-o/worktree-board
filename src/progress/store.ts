@@ -4,7 +4,7 @@ import { z } from "zod";
 import { targetTurn } from "../activity/store.ts";
 import { boardReport, requestId, source, taskId, turnRef, worktreeId, type BoardReport, type Source, type TaskId, type WorktreeId } from "../contracts.ts";
 import { oid, type Observation } from "../git/model.ts";
-import type { Content, Outcome, Reason, Receipt, Reporter, Task } from "./model.ts";
+import type { Content, Decision, Outcome, Reason, Receipt, Reporter, Task } from "./model.ts";
 
 const message = z.strictObject({
   source, at: z.iso.datetime({ precision: 3 }), observedHead: oid,
@@ -23,12 +23,13 @@ export interface StoredReport {
   worktree_id: WorktreeId;
   source: Reporter;
   session_key: string | null;
+  turn_ref: string | null;
   reported_at: string;
   payload: string;
   revision: number | null;
   status: Outcome;
   reason: Reason | null;
-  decision: "accept" | "keep" | null;
+  decision: Decision | null;
   resolved_at: string | null;
   adopted_from: string | null;
 }
@@ -161,6 +162,45 @@ export function resolveSelfConflicts(db: DatabaseSync, task?: TaskId) {
   else resolve.run();
 }
 
+const occupiedSeries = `(status='accepted' OR (status='pending' AND reason='occupied'
+  AND json_extract(payload,'$.create')=1 AND json_extract(payload,'$.defer') IS NULL))`;
+
+// 同じ応答・機能の新規候補だけを更新する。直接受理された続報も区切りになる。
+// 受信箱に古い報告が残っていても、送信時刻の新しい方を残す。同時刻だけ保存順で区別する。
+export function resolveOccupiedReports(db: DatabaseSync, turn?: { source: Source; session: string; ref: string }) {
+  const resolve = db.prepare(`WITH series AS (
+    SELECT seq,lead(CASE WHEN decision IS NULL AND adopted_from IS NULL THEN reported_at END) OVER (
+      PARTITION BY worktree_id,source,session_key,turn_ref,json_extract(payload,'$.title')
+      ORDER BY reported_at,seq) AS next_at
+    FROM reports
+    WHERE source IN ('claude','codex') AND session_key IS NOT NULL AND turn_ref IS NOT NULL
+      ${turn ? "AND source=? AND session_key=? AND turn_ref=?" : ""}
+      AND decision IS NOT 'superseded' AND ${occupiedSeries}
+  )
+  UPDATE reports AS r SET decision='superseded', resolved_at=series.next_at
+    FROM series WHERE r.seq=series.seq AND r.status='pending' AND r.task_id IS NULL
+      AND r.decision IS NULL AND series.next_at IS NOT NULL`);
+  if (turn) resolve.run(turn.source, turn.session, turn.ref);
+  else resolve.run();
+}
+
+// 判断待ちになってからの件数と最初の保存位置。手動の判断や受理をまたいで数えない。
+export function occupiedGroup(db: DatabaseSync, row: StoredReport) {
+  if (row.reason !== "occupied" || row.task_id || row.decision || !row.session_key || !row.turn_ref) return;
+  let count = 1, first = row.seq;
+  const previous = db.prepare(`SELECT seq,decision FROM reports
+    WHERE source=? AND session_key=? AND turn_ref=? AND worktree_id=?
+      AND json_extract(payload,'$.title')=? AND (reported_at,seq)<(?,?) AND ${occupiedSeries}
+    ORDER BY reported_at DESC,seq DESC`);
+  for (const r of previous.iterate(row.source, row.session_key, row.turn_ref, row.worktree_id,
+    content(row).title, row.reported_at, row.seq)) {
+    if (r.decision !== "superseded") break;
+    count++;
+    first = Math.min(first, Number(r.seq));
+  }
+  return { count, first };
+}
+
 function record(db: DatabaseSync, source: Reporter, report: BoardReport, at: string, head: string | null,
   adoption?: StoredReport): Receipt {
   const place = report.worktreeId;
@@ -210,9 +250,14 @@ function record(db: DatabaseSync, source: Reporter, report: BoardReport, at: str
     .run(report.requestId, id ?? null, place, source, adoption?.session_key ?? turn?.session_key ?? null,
       report.turnRef ?? null, adoption?.reported_at ?? at, JSON.stringify(report), revision, status, reason,
       adoption ? (JSON.parse(adoption.payload) as BoardReport).requestId : null);
-  if (status === "accepted" && turn && report.turnRef && source !== "user" && !adoption) {
-    targetTurn(db, source, String(turn.session_key), report.turnRef, place, at);
-    if (report.taskId) resolveSelfConflicts(db, report.taskId);
+  if (turn && report.turnRef && source !== "user" && !adoption) {
+    if (status === "accepted") {
+      targetTurn(db, source, String(turn.session_key), report.turnRef, place, at);
+      if (report.taskId) resolveSelfConflicts(db, report.taskId);
+    }
+    if (status === "accepted" || (reason === "occupied" && report.create)) {
+      resolveOccupiedReports(db, { source, session: String(turn.session_key), ref: report.turnRef });
+    }
   }
   return receipt(db, source, report, false)!;
 }

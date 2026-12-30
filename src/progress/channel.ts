@@ -98,6 +98,9 @@ export async function invoke(file: string, source: Source, tool: string, input: 
       const primary = primaryTask(db, worktreeId);
       const selected = context.taskId ?? primary;
       const summary = selected ? taskAt(db, selected) : null;
+      // 別の候補が判断待ちでも、進行中の主作業の続きならこの版で報告できる。
+      const continueReport = summary && primary === selected && !summary.closedAt
+        ? { taskId: summary.taskId, expectedRevision: summary.revision } : null;
       const pending = db.prepare(`SELECT count(*) n FROM reports WHERE worktree_id=? AND decision IS NULL
         AND status IN ('pending','conflict')`).get(worktreeId)!.n;
       // パスだけの照会では会話を特定しない。受信箱には照合済みのIDだけを渡す。
@@ -105,7 +108,7 @@ export async function invoke(file: string, source: Source, tool: string, input: 
         observedHead: head, target: { turnRef: context.turnRef, worktreeId } })) return { status: "failed" as const };
       return { status: "ok" as const, worktreeId, observedAt, head, primaryTaskId: primary ?? null,
         taskId: selected ?? null, revision: summary?.revision ?? 0, summary,
-        needsAssociation: !primary || primary !== selected || !!summary?.closedAt || !!pending,
+        continueReport, needsAssociation: !continueReport,
         differentWorktree: !!summary && summary.worktreeId !== worktreeId,
         headChanged: !!summary && summary.head !== head, pending: Number(pending) };
     }
