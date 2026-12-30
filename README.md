@@ -54,6 +54,8 @@
 
 ## 開発 PC で開く
 
+**計画中の Windows 版**　Git 導入済みの PC で、初回のインストールと接続許可を済ませた後はサイトを開くだけで使えるようにする計画です。[初期設定と Hosting 経由の自動更新の設計](docs/windows-setup.md) ｜ [実装計画と受け入れ試験](docs/windows-setup-plan.md)
+
 ボードは[設定した独自ドメイン](docs/custom-domain.md)で開きます。Firebase 標準の URL では「Not Found」と表示されます。Windows の新しい PC と `boardDomain` がない旧設定の PC では、信頼できる配布元から受け取った接続先を `npm run board -- --import-target "D:\サンプル\firebase-target.json" --open` で初回だけ取り込めます。以後は `npm run board -- --open` で開けます。ログオン時起動とデスクトップのショートカットは初回接続で選べます。スマホではサイトを開くだけです。
 
 Windows の PowerShell で Node.js 24.12 以上の 24 系と Git を使います。[Firebase の配備と接続先の設定](docs/firebase-operations.md)を済ませてください。

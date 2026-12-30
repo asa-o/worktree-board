@@ -17,6 +17,8 @@
 
 ## Firebase ボードと任意のデータ共有・スマホ通知
 
+**Windows 版の初期導入と配布（計画中）**　[設計書](windows-setup.md)と[W0〜W7 の実装計画](windows-setup-plan.md)を参照。導入済みの Git を使い、初回の接続、ログオン起動、ブラウザの再接続、既存 PC の移行と Hosting 経由の署名付き更新を扱う。まず W0 で一時環境に試験版を2つ用意して配布・接続・更新を検証する。
+
 **個人用の自動共有**　[実装と検証結果](personal-results.md)を参照。[1人で複数の PC を使うための自動共有](personal-board-automation.md)に、本人確認の簡略化、登録済みプロジェクトの自動照合、既存データの移行と受け入れ条件をまとめた。
 
 [独自ドメインでのボード起動と API 制限](custom-domain.md)を実装。通常の Firebase Hosting を維持し、画面、API、PC の起動先を統一する。[検索除外](firebase-operations.md#検索結果に載せないための設定)も引き続き適用する。
