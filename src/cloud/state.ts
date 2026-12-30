@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Field } from "../cloud-contract/sync.ts";
 
 export interface Binding {
-  slot: string; project: string; allow: Field[]; status: "waiting" | "active" | "retiring" | "blocked";
+  slot: string; project: string; allow: Field[]; status: "waiting" | "active" | "paused" | "retiring" | "blocked";
   permission?: Permission; warning: string; last: number; fingerprint: string; omitted: number;
 }
 
@@ -36,6 +36,13 @@ export function openState(state: string, device: string, create: boolean) {
     db.exec("CREATE TABLE IF NOT EXISTS view_grant(slot TEXT PRIMARY KEY, value TEXT NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS graph_position(slot TEXT, version TEXT, offset INTEGER, PRIMARY KEY(slot,version,offset))");
     setupTimeline(db);
+    // 旧版では起動ごとに送信を許可していた。移行だけでは送信を開始しない。
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 0) {
+      transaction(db, () => {
+        setSharing(db, false);
+        db.exec("PRAGMA user_version=1");
+      });
+    }
     return db;
   } catch { db.close(); throw new Error("同期用 DB を確認できません"); }
 }
@@ -62,6 +69,19 @@ export function aliases(db: DatabaseSync, slot: string) {
 export function bindings(db: DatabaseSync): Binding[] {
   return db.prepare("SELECT b.*, g.value FROM binding b LEFT JOIN view_grant g USING(slot) ORDER BY b.rowid").all().map(b =>
     ({ ...b, allow: JSON.parse(String(b.allow)), ...(!!b.value && { permission: permission.parse(JSON.parse(String(b.value))) }) }) as Binding);
+}
+
+// 呼び出し側のトランザクションで全枠を同時に切り替える。解除要求は独立して残す。
+export function setSharing(db: DatabaseSync, on: boolean) {
+  if (on) {
+    db.exec("UPDATE binding SET status='active',paired=0,last=0,fingerprint='' WHERE status='paused'");
+  } else {
+    db.exec(`UPDATE binding SET status='paused' WHERE status='active';
+      DELETE FROM packet WHERE slot NOT IN (SELECT slot FROM binding WHERE status='retiring');
+      DELETE FROM delayed; DELETE FROM signal; DELETE FROM milestones; DELETE FROM stalled;
+      DELETE FROM cursor; DELETE FROM hold; UPDATE sender SET warning=''`);
+    // recent は残しておき、時系列の再開点で空白と現在値を記録する。
+  }
 }
 
 export function stop(db: DatabaseSync, slot: string) {

@@ -65,15 +65,16 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
         if ([404, 426].includes(check.status)) { postpone(db, item, Date.now()); plan(100); return; }
         if ([401, 403, 400].includes(check.status)) { reject(db, item, check.status); return; }
         if (!check.ok || (await check.json()).paired !== true) throw new Error();
+        if (closed || controller.signal.aborted) return;
       }
       const v2 = JSON.parse(item.body).v === 2;
       const res = await fetch(v2 ? base.replace(/v1\/$/, "v2/sync") : base + "sync", {
         method: "POST", redirect: "error", signal, headers, body: item.body,
       });
-      if (closed) return;
+      if (closed || controller.signal.aborted) return;
       if (res.ok) {
         const result = await res.json();
-        if (closed) return;
+        if (closed || controller.signal.aborted) return;
         acknowledge(db, source, item, result, Date.now());
       } else if (v2 && [404, 426].includes(res.status)) postpone(db, item, Date.now());
       else if ([400, 401, 403, 404, 409, 413, 415, 426].includes(res.status)) reject(db, item, res.status);
@@ -134,8 +135,8 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
   service.changes.on("change", change);
   change();
   return {
-    changed(retiring: boolean) {
-      if (retiring) { graphs.cancel(); history?.abort(); controller?.abort(); after = 0; }
+    changed(cancel: boolean) {
+      if (cancel) { graphs.cancel(); history?.abort(); controller?.abort(); after = 0; }
       change();
     },
     close() {
