@@ -7,6 +7,47 @@ import { example } from "./identity.ts";
 import { call, fixture, login } from "./client.ts";
 import { checkHosts, origin, uid } from "./demo.ts";
 
+test("独自ドメインだけに API を許可し、旧サイトは有効な本人トークンでも拒否する", async t => {
+  checkHosts();
+  const token = await login();
+  const previous = { BOARD_WEB_ORIGIN: process.env.BOARD_WEB_ORIGIN, BOARD_OWNER_UID: process.env.BOARD_OWNER_UID };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.BOARD_OWNER_UID = uid;
+  const site = "https://board.example.com";
+  process.env.BOARD_WEB_ORIGIN = site;
+  const owner = httpHandler(true);
+  async function invoke(source: string | undefined, method: string, path: string, signed = true) {
+    const headers: Record<string, string> = {};
+    let status = 0;
+    const req = { method, path, query: {}, body: {}, rawBody: Buffer.from("{}"), is: () => true, get: () => undefined,
+      headers: { origin: source, authorization: signed ? "Bearer " + token : undefined } };
+    const res = { set(k: string, v: string) { headers[k] = v; return this; },
+      sendStatus(code: number) { status = code; }, json() { status = 200; } };
+    await owner(req as unknown as Parameters<typeof owner>[0], res as unknown as Parameters<typeof owner>[1]);
+    assert.equal(headers["Cache-Control"], "private, no-store");
+    assert.equal(headers["Access-Control-Allow-Origin"], source === site ? site : undefined);
+    return status;
+  }
+  assert.equal(await invoke(site, "GET", "/v1/access"), 200);
+  assert.equal(await invoke(site, "GET", "/v1/access", false), 401);
+  assert.equal(await invoke(site, "OPTIONS", "/v1/summary"), 204);
+  for (const source of [undefined, "null", origin, "https://fictional-board.web.app",
+    "https://fictional-board.firebaseapp.com", "https://board.example.com.invalid", site + ":444", "http://board.example.com"]) {
+    assert.equal(await invoke(source, "GET", "/v1/summary"), 403);
+    assert.equal(await invoke(source, "GET", "/v1/viewers"), 403);
+    assert.equal(await invoke(source, "POST", "/v2/queries"), 403);
+    assert.equal(await invoke(source, "OPTIONS", "/v1/summary"), 403);
+  }
+  // 旧環境変数が残った関数も標準ドメインを許可しない。
+  process.env.BOARD_WEB_ORIGIN = "https://fictional-board.firebaseapp.com";
+  assert.equal(await invoke(process.env.BOARD_WEB_ORIGIN, "GET", "/v1/access"), 403);
+});
+
 // 同じエミュレーターの DB と Auth を使い、試験プロセスの関数だけ設定を切り替える。
 test("C32 旧版と追加許可を併用し、履歴・管理・v2 を独立に停止して復旧する", async t => {
   checkHosts();

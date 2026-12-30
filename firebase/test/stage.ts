@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createLab } from "../../src/probe/lab.ts";
 import { stage } from "../stage.ts";
+import { checkDomain } from "./domain.ts";
 
 test("C1 配備用の隔離と公開ファイル、異常終了時の整理を点検", async t => {
   const lab = createLab();
@@ -14,8 +15,8 @@ test("C1 配備用の隔離と公開ファイル、異常終了時の整理を�
   const config = join(root, "production");
   mkdirSync(config);
   const write = (k: string, data: unknown) => writeFileSync(join(config, "firebase-" + k + ".json"), JSON.stringify(data));
-  write("target", { projectId, region: "asia-northeast1" });
-  write("web", { projectId, authDomain: projectId + ".firebaseapp.com", apiKey: "AIza" + "x".repeat(35),
+  write("target", { projectId, region: "asia-northeast1", boardDomain: "board.example.com" });
+  write("web", { projectId, authDomain: "board.example.com", apiKey: "AIza" + "x".repeat(35),
     messagingSenderId: "123456", appId: "1:123456:web:abcd", vapidPublicKey: "" });
   write("server", { ownerUid, pushEnabled: false, serviceAccounts: Object.fromEntries(
     ["ingest", "owner", "delivery", "maintenance"].map(k => [k, "fiction-" + k + "@" + projectId + ".iam.gserviceaccount.com"])) });
@@ -46,6 +47,7 @@ test("C1 配備用の隔離と公開ファイル、異常終了時の整理を�
       }
       if (f.name === ".env." + projectId) {
         assert.ok(text.includes(ownerUid) && text.includes("BOARD_PUSH_ENABLED=false"));
+        assert.match(text, /^BOARD_WEB_ORIGIN=https:\/\/board\.example\.com$/m);
         found++;
       } else {
         assert.ok(!text.includes(ownerUid) && !text.includes("sample-excluded"));
@@ -60,6 +62,8 @@ test("C1 配備用の隔離と公開ファイル、異常終了時の整理を�
     }
     assert.equal(found, 1);
     assert.ok(items.some(i => i.name === "sw.js"));
+    await t.test("配備用の両画面は独自ドメインのみで起動し、旧 URL の通知登録を停止する",
+      () => checkDomain(join(path, "hosting/dist")));
     throw interruption;
   }), e => e === interruption);
   assert.deepEqual(readdirSync(join(root, "staging")), []);

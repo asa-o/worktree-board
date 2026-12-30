@@ -2,13 +2,17 @@ import { disconnect } from "./notification-client.ts";
 import { initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, signOut } from "firebase/auth";
 import { demo, endpoint, target, web } from "../cloud-contract/environment.ts";
+import { allowedOrigin } from "./origin.ts";
 
-const config = await (await fetch("/board-config.json", { cache: "no-store" })).json();
+if (!allowedOrigin) throw new Error("接続先が異なります");
+const config = await (await fetch("/board-config.json", { cache: "no-store", redirect: "error" })).json();
 const { region, ...input } = config;
 export const settings = web.parse(input);
 const address = target.parse({ region, projectId: settings.projectId });
 export const testing = settings.projectId === demo;
-if (testing && location.hostname !== "127.0.0.1") throw new Error("試験先が異なります");
+if (testing ? location.hostname !== "127.0.0.1" : "https://" + settings.authDomain !== location.origin) {
+  throw new Error("接続先が異なります");
+}
 const base = testing ? "http://127.0.0.1:15001/" + demo + "/" + region + "/owner/v1/" : endpoint(address, "owner");
 export const app = initializeApp(settings);
 export const auth = getAuth(app);

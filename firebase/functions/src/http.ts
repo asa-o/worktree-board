@@ -11,6 +11,7 @@ import type { Request } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { decode, limit } from "../../../src/cloud-contract/sync.ts";
 import { database, env, Refusal } from "./core.ts";
+import { boardDomain, demo, demoOrigin } from "../../../src/cloud-contract/environment.ts";
 import { ingestPacket } from "./ingest.ts";
 import { ownerRoute } from "./owner.ts";
 import { attach, scope } from "./automatic.ts";
@@ -124,12 +125,18 @@ async function request(req: Request, owner: boolean) {
   return ingestPacket(db, packet, bearer, req.rawBody);
 }
 
+function allowedOrigin(origin: string | undefined): origin is string {
+  if (!origin || origin !== env.BOARD_WEB_ORIGIN) return false;
+  if (origin === demoOrigin) return env.GCLOUD_PROJECT === demo;
+  return origin.startsWith("https://") && boardDomain.safeParse(origin.slice("https://".length)).success;
+}
+
 export function httpHandler(owner: boolean) {
   return async (req: Request, res: import("firebase-functions/v2/https").Response) => {
     res.set("Cache-Control", "private, no-store");
     if (owner) {
-      if (!req.headers.origin || req.headers.origin !== env.BOARD_WEB_ORIGIN) { res.sendStatus(403); return; }
-      res.set("Access-Control-Allow-Origin", env.BOARD_WEB_ORIGIN).set("Vary", "Origin");
+      if (!allowedOrigin(req.headers.origin)) { res.sendStatus(403); return; }
+      res.set("Access-Control-Allow-Origin", req.headers.origin).set("Vary", "Origin");
       if (req.method === "OPTIONS") {
         res.set("Access-Control-Allow-Methods", "GET, POST").set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Board-Session");
         res.sendStatus(204);

@@ -78,8 +78,12 @@ test("起動先を Firebase に統一し、デバッグ時は PC 内だけで開
   mkdirSync(config, { recursive: true });
   const file = join(config, "firebase-target.json");
   writeFileSync(file, JSON.stringify({ projectId: "fictional-board", region: "asia-northeast1" }));
+  assert.equal((await launch()).hostname, "127.0.0.1");
+  writeFileSync(file, JSON.stringify({ projectId: "fictional-board", region: "asia-northeast1", boardDomain: "fake.web.app" }));
+  assert.equal((await launch()).hostname, "127.0.0.1");
+  writeFileSync(file, JSON.stringify({ projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com" }));
   const url = await launch("--animate");
-  assert.equal(url.origin, "https://fictional-board.firebaseapp.com");
+  assert.equal(url.origin, "https://board.example.com");
   assert.ok(/^#pc=\d+\.[\w-]{43}&motion=on$/.test(url.hash));
   assert.equal((await launch("--share")).origin, url.origin);
   assert.equal((await launch("--local")).hostname, "127.0.0.1");

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { join } from "node:path";
 import { z } from "zod";
 import { id } from "../cloud-contract/sync.ts";
-import { production, type Target } from "../cloud-contract/environment.ts";
+import { production, savedTarget, type Target } from "../cloud-contract/environment.ts";
 import { databasePath } from "../git/storage.ts";
 
 export const hash = (v: string) => createHash("sha256").update(v).digest("hex");
@@ -36,7 +36,7 @@ export function configuredTarget(local = process.env.LOCALAPPDATA) {
   if (!local) return;
   const path = join(local, "WorktreeBoard/firebase/production/firebase-target.json");
   if (!existsSync(path)) return;
-  return production.parse(JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
+  return savedTarget.parse(JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
 }
 
 export function paths(file: string, local = process.env.LOCALAPPDATA) {
@@ -44,7 +44,8 @@ export function paths(file: string, local = process.env.LOCALAPPDATA) {
   const state = join(local, "WorktreeBoard/firebase/state", hash(realpathSync.native(file).toLowerCase()));
   const target = configuredTarget(local);
   if (!target) throw new Error("接続先がありません");
-  return { state, target, fileId: identity(file) };
+  // 送信資格は従来どおりプロジェクトとリージョンに結び付ける。画面の URL は保存しない。
+  return { state, target: { projectId: target.projectId, region: target.region }, fileId: identity(file) };
 }
 
 export function credentials(state: string, target: Target, fileId: string, create: boolean) {

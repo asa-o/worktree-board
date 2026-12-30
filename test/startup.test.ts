@@ -12,7 +12,7 @@ test("接続先は初回だけ取り込み、別の接続先・余計な設定�
   const lab = createLab();
   t.after(lab.close);
   const input = join(lab.data, "接続先.json");
-  const value = { projectId: "fictional-board", region: "asia-northeast1" };
+  const value = { projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com" };
   const run = (item: unknown) => {
     writeFileSync(input, JSON.stringify(item));
     importTarget(input, lab.data);
@@ -23,7 +23,27 @@ test("接続先は初回だけ取り込み、別の接続先・余計な設定�
   run(value);
   run(value);
   assert.throws(() => run({ ...value, projectId: "fictional-alternative" }));
+  assert.throws(() => run({ ...value, boardDomain: "other.example.com" }));
   assert.deepEqual(configuredTarget(lab.data), value);
+});
+
+test("旧接続先は同じプロジェクトとリージョンの場合だけ独自ドメインを取り込める", t => {
+  const lab = createLab();
+  t.after(lab.close);
+  const dir = join(lab.data, "WorktreeBoard/firebase/production");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "firebase-target.json"), input = join(lab.data, "更新.json");
+  const legacy = { projectId: "fictional-board", region: "asia-northeast1" };
+  writeFileSync(file, JSON.stringify(legacy));
+  const next = { ...legacy, boardDomain: "board.example.com" };
+  for (const value of [legacy, { ...next, region: "us-central1" }, { ...next, boardDomain: "fake.web.app" }]) {
+    writeFileSync(input, JSON.stringify(value));
+    assert.throws(() => importTarget(input, lab.data));
+    assert.deepEqual(configuredTarget(lab.data), legacy);
+  }
+  writeFileSync(input, JSON.stringify(next));
+  importTarget(input, lab.data);
+  assert.deepEqual(configuredTarget(lab.data), next);
 });
 
 const windows = { skip: process.platform !== "win32" };
@@ -41,11 +61,13 @@ test("起動済み PC の呼び出しは専用の資格で行い、古い資格�
   });
   assert.equal((await call(server.token)).status, 401);
   assert.equal((await call("a".repeat(43))).status, 401);
-  const stop = announce(file, server.origin, control.proof, lab.data);
-  assert.ok(await reopen(file, lab.data));
+  const hosting = "https://board.example.invalid";
+  const stop = announce(file, server.origin, control.proof, hosting, lab.data);
+  assert.equal(await reopen(file, "https://other.example.invalid", lab.data), false);
+  assert.ok(await reopen(file, hosting, lab.data));
   assert.equal(opened, 1);
   stop();
-  assert.equal(await reopen(file, lab.data), false);
+  assert.equal(await reopen(file, hosting, lab.data), false);
   assert.equal(opened, 1);
 });
 

@@ -1,8 +1,10 @@
 /// <reference lib="webworker" />
+import { allowedOrigin } from "./origin.ts";
 const scope = self as unknown as ServiceWorkerGlobalScope;
 scope.addEventListener("notificationclick", event => {
   event.stopImmediatePropagation();
   event.notification.close();
+  if (!allowedOrigin) return;
   const id = event.notification.tag;
   if (!/^[a-f0-9]{64}$/.test(id)) return;
   const url = new URL("/#/notifications/" + id, scope.location.origin);

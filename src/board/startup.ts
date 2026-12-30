@@ -1,22 +1,37 @@
 import { randomBytes } from "node:crypto";
 import { spawnSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { configuredTarget, dpapi, hash } from "../cloud/credentials.ts";
-import { production } from "../cloud-contract/environment.ts";
+import { boardTarget } from "../cloud-contract/environment.ts";
 import { databasePath, localPath, StorageError } from "../git/storage.ts";
 
 export function importTarget(input: string, local = process.env.LOCALAPPDATA) {
   try {
     const source = resolve(input);
     if (!local || !localPath(source) || !statSync(source).isFile() || statSync(source).size > 4096) throw new Error();
-    const target = production.parse(JSON.parse(readFileSync(source, "utf8").replace(/^\uFEFF/, "")));
-    const current = configuredTarget(local);
-    if (current && target.projectId === current.projectId && target.region === current.region) return;
-    if (current) throw new StorageError("既存の接続先と異なるため上書きしません。");
+    const target = boardTarget.parse(JSON.parse(readFileSync(source, "utf8").replace(/^\uFEFF/, "")));
     const path = databasePath(join(local, "WorktreeBoard/firebase/production/firebase-target.json"), [], false);
-    writeFileSync(path, JSON.stringify(target) + "\n", { flag: "wx", flush: true });
+    const content = JSON.stringify(target) + "\n";
+    const current = configuredTarget(local);
+    if (!current) {
+      writeFileSync(path, content, { flag: "wx", flush: true });
+      return;
+    }
+    if (target.projectId !== current.projectId || target.region !== current.region ||
+      current.boardDomain && target.boardDomain !== current.boardDomain) {
+      throw new StorageError("既存の接続先と異なるため上書きしません。");
+    }
+    if (current.boardDomain) return;
+    // 旧形式で不足していた公開先だけを補う。同時の取り込みも直列にする。
+    const pending = path + ".import";
+    writeFileSync(pending, content, { flag: "wx", flush: true });
+    try {
+      const latest = configuredTarget(local);
+      if (!latest || latest.boardDomain || latest.projectId !== target.projectId || latest.region !== target.region) throw new Error();
+      renameSync(pending, path);
+    } catch (error) { unlinkSync(pending); throw error; }
   } catch (e) {
     if (e instanceof StorageError) throw e;
     throw new StorageError("信頼できる配布元から受け取った接続先ファイルを確認してください。");
@@ -25,22 +40,23 @@ export function importTarget(input: string, local = process.env.LOCALAPPDATA) {
 
 // 起動中のプロセスだけが URL を知る。呼び出し専用の鍵は API の鍵と別にする。
 const descriptor = z.strictObject({ origin: z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/),
-  proof: z.string().regex(/^[\w-]{43}$/) });
+  proof: z.string().regex(/^[\w-]{43}$/), hosting: z.string() });
 function address(file: string, local: string) {
   return join(local, "WorktreeBoard", "open-" + hash(realpathSync.native(file).toLowerCase()) + ".dpapi");
 }
-export function announce(file: string, origin: string, proof: string, local = process.env.LOCALAPPDATA!) {
+export function announce(file: string, origin: string, proof: string, hosting: string, local = process.env.LOCALAPPDATA!) {
   const path = databasePath(address(file, local), [], false);
-  const saved = dpapi(Buffer.from(JSON.stringify(descriptor.parse({ origin, proof }))), true);
+  const saved = dpapi(Buffer.from(JSON.stringify(descriptor.parse({ origin, proof, hosting }))), true);
   writeFileSync(path, saved, { flush: true });
   return () => { try { unlinkSync(path); } catch { /* 終了後は呼び出し不能 */ } };
 }
-export async function reopen(file: string, local = process.env.LOCALAPPDATA!) {
+export async function reopen(file: string, hosting: string, local = process.env.LOCALAPPDATA!) {
   if (!existsSync(file)) return false;
   try {
     const path = databasePath(address(file, local), [], true);
     if (!existsSync(path)) return false;
-    const { origin, proof } = descriptor.parse(JSON.parse(dpapi(readFileSync(path), false).toString()));
+    const { origin, proof, hosting: active } = descriptor.parse(JSON.parse(dpapi(readFileSync(path), false).toString()));
+    if (active !== hosting) return false;
     const result = await fetch(origin + "/pc/open", { method: "POST", redirect: "error",
       headers: { Origin: origin, Authorization: "Bearer " + proof }, signal: AbortSignal.timeout(3000) });
     return result.status === 204;

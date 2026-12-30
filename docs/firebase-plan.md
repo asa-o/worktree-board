@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 配備準備時 | 既存の Firebase プロジェクトを照合 | 表示名から ID を推測しない。実値は[指定の保存先](firebase-environment.md)だけに置く |
 | データベース作成時 | [Cloud Firestore](https://firebase.google.com/docs/firestore/quickstart) を有効化 | Standard の既定 DB、Native モード、初期は本番モードで直接アクセス拒否。国内利用を想定し東京 `asia-northeast1` を推奨。[作成後にロケーションは変更できない](https://firebase.google.com/docs/firestore/locations)ため、意図した場所が選べない場合は作成を保留 |
-| 閲覧の実機試験前 | Web アプリを登録、Hosting と [Google ログイン](https://firebase.google.com/docs/auth/web/google-signin)を準備 | ログインのサポートメールと承認済みドメインを確認。最初の配信先は `<project-id>.firebaseapp.com` に統一し、[認証ドメインとのずれ](https://firebase.google.com/docs/auth/web/redirect-best-practices)を避ける |
+| 閲覧の実機試験前 | Web アプリを登録、Hosting と [Google ログイン](https://firebase.google.com/docs/auth/web/google-signin)を準備 | ログインのサポートメールと承認済みドメインを確認。[配信先と認証先を同じ独自ドメイン](custom-domain.md)に統一し、[認証ドメインとのずれ](https://firebase.google.com/docs/auth/web/redirect-best-practices)を避ける |
 | 初回デプロイ前 | 請求先、予算通知、API、実行用 IAM を確認 | [Functions の本番デプロイには Blaze が必要](https://firebase.google.com/docs/functions/get-started)。[Functions 第2世代も東京](https://firebase.google.com/docs/functions/locations)を指定。Firestore と近づける。Auth・Hosting・FCM を含む全処理の国内限定を保証するものではない |
 | 通知試験前 | [Web Push 証明書](https://firebase.google.com/docs/cloud-messaging/web/get-started)で VAPID 鍵ペアを生成 | 公開鍵を Web のビルド設定に指定。FCM の送信 API と [Cloud Scheduler API](https://firebase.google.com/docs/functions/schedule-functions)の有効化を確認。秘密鍵の持ち出しは不要 |
 

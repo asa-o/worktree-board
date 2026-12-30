@@ -1,7 +1,7 @@
 {
   "projectId": "demo-worktree-board",
   "apiKey": "demo-only",
-  "authDomain": "demo-worktree-board.firebaseapp.com",
+  "authDomain": "board.example.com",
   "appId": "demo-web-app",
   "messagingSenderId": "000000000000",
   "vapidPublicKey": ""

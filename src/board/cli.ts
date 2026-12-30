@@ -8,6 +8,7 @@ import { serve } from "./server.ts";
 import { boardService } from "./service.ts";
 import { settings } from "./settings.ts";
 import { configuredTarget } from "../cloud/credentials.ts";
+import { boardOrigin } from "../cloud-contract/environment.ts";
 import { shareBoard } from "../cloud/local.ts";
 
 async function start() {
@@ -31,24 +32,24 @@ async function start() {
     if (!windows) throw new StorageError("接続先の取り込みには Windows の通常起動が必要です。");
     importTarget(values["import-target"]);
   }
-  if (windows && values.open && await reopen(file)) return;
+  const debug = values.local || file === ":memory:";
+  let hosting: string | undefined;
+  if (!debug) {
+    try {
+      const target = configuredTarget();
+      if (target?.boardDomain) hosting = boardOrigin(target.boardDomain);
+    } catch { /* 設定不備でも手元の走査は継続する。 */ }
+  }
+  if (windows && values.open && hosting && await reopen(file, hosting)) return;
   const config = settings(values.config ? resolve(values.config) : file === ":memory:" ? undefined : file + ".json");
   const path = databasePath(file, config.repositories, false);
   using writer = lockWriter(path);
   const db = openBoard(path);
   try {
     const service = boardService(db, config, undefined, file === ":memory:" ? {} : { root: file + ".hooks" });
-    const debug = values.local || path === ":memory:";
-    let hosting: string | undefined;
-    if (!debug) {
-      try {
-        const target = configuredTarget();
-        if (target) hosting = "https://" + target.projectId + ".firebaseapp.com";
-      } catch { /* 設定不備でも手元の走査は継続する。 */ }
-    }
     if (values.share) console.log("--share は不要です。画面で保存した共有状態を使います。");
     if (!hosting) console.log(debug ? "デバッグ起動です。Firebase には接続しません。" :
-      "firebase-target.json が未設定または不正です。デバッグ用の画面を開きます。");
+      "firebase-target.json の接続先と boardDomain を確認してください。デバッグ用の画面を開きます。");
     const sharing = hosting ? shareBoard(path, db, service) : undefined;
     let launch = "";
     const control = windows && hosting ? launcher(path, port, values.config && resolve(values.config), () => openBrowser(launch)) : undefined;
@@ -59,8 +60,8 @@ async function start() {
     let forget: (() => void) | undefined;
     try {
       launch = server.launch + (values.animate ? "&motion=on" : "");
-      if (control) {
-        try { forget = announce(path, server.origin, control.proof); }
+      if (control && hosting) {
+        try { forget = announce(path, server.origin, control.proof, hosting); }
         catch { console.error("ショートカットからの呼び出しは利用できません。"); }
         if (values.open) control.open();
       }

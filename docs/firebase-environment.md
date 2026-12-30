@@ -22,12 +22,12 @@ Windows の本人専用、リポジトリ・共有フォルダ・クラウド同
 
 | ファイルとひな形 | 設定値の入手元と用途 |
 | --- | --- |
-| [firebase-target.json](examples/firebase/firebase-target.example.json) | Firebase コンソールの「プロジェクトの設定」→「全般」で **プロジェクト ID** を確認。`region` は Functions の配備先。初期案は東京。各 PC はこれだけを使って受信先を決定し、送信資格は端末ごとに別途発行する |
-| [firebase-web.json](examples/firebase/firebase-web.example.json) | 「全般」→「マイアプリ」の Web アプリの SDK 構成から `projectId / apiKey / authDomain / appId / messagingSenderId` を転記。`vapidPublicKey` は「Cloud Messaging」→「ウェブプッシュ証明書」の**公開鍵**。通知の導入前は空でよい |
+| [firebase-target.json](examples/firebase/firebase-target.example.json) | Firebase コンソールの「プロジェクトの設定」→「全般」で **プロジェクト ID** を確認。`region` は Functions の配備先。`boardDomain` は [Hosting に接続した独自ドメイン](custom-domain.md)。各 PC にはこのファイルだけを配る。送信資格は端末ごとに別途発行する |
+| [firebase-web.json](examples/firebase/firebase-web.example.json) | 「全般」→「マイアプリ」の Web アプリの SDK 構成から `projectId / apiKey / appId / messagingSenderId` を転記。`authDomain` は `boardDomain` と同じ独自ドメインにする。`vapidPublicKey` は「Cloud Messaging」→「ウェブプッシュ証明書」の**公開鍵**。通知の導入前は空でよい |
 | [firebase-server.json](examples/firebase/firebase-server.example.json) | `ownerUid` は Authentication のユーザー一覧で本人を確認して設定する。`pushEnabled` は配信試験まで `false`。`v2Enabled`、`historyEnabled`、`managementEnabled` は省略時 `true`。追加の送受信、履歴取得、管理操作を個別に停止できる。`serviceAccounts` は受信、所有者 API、配信、定期点検に割り当てる IAM 実行アカウントのメールアドレス。鍵ファイルは不要 |
 
 - ひな形は項目の見本。実環境の準備時は必要なものだけを上の保存先に別名でコピーし、コピー先で編集する。Git 管理下のひな形を実値に書き換えない。スマホへのファイル配置は不要。
-- [表示名とプロジェクト ID](https://firebase.google.com/docs/projects/learn-more) は別の項目。作成済みの表示名から ID を推測しない。実配備時には対象 ID、Web 構成、認証ドメイン、CLI の明示的な `--project` 指定を照合する。初版で使うドメインは `<projectId>.firebaseapp.com`。不一致、仮値、`demo-` の ID では実配備を止める。
+- [表示名とプロジェクト ID](https://firebase.google.com/docs/projects/learn-more) は別の項目。作成済みの表示名から ID を推測しない。実配備時には対象 ID、Web 構成、認証ドメイン、CLI の明示的な `--project` 指定を照合する。ドメインは小文字のホスト名だけを指定する。スキーム、ポート、パス、末尾のドット、ワイルドカード、Firebase の標準ドメインは受け付けない。不一致、仮値、`demo-` の ID では実配備を止める。
 - 共有無効時は各 PC の送信設定を読まない。対象の変更時に旧 PC の資格情報を新しい送信先へ転用しない。送信先のドメインと受信関数名は実装で固定し、任意 URL やリダイレクトを受け入れない。PC の秘密は現在の Windows ユーザーの DPAPI で保護し、同期用 DB に格納しない。
 - `state` は同一 PC の異なるボード DB 間でも分ける。別ユーザー、別 PC、実装用の一時 DB へコピーしない。秘密、対応表、旧キューを失った場合は再登録する。
 

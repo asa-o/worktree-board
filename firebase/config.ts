@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { production, web } from "../src/cloud-contract/environment.ts";
+import { boardOrigin, boardTarget, web } from "../src/cloud-contract/environment.ts";
 
 const account = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\.iam\.gserviceaccount\.com$/);
 export const server = z.strictObject({
@@ -9,12 +9,12 @@ export const server = z.strictObject({
 });
 
 export function deploySettings(project: string, input: unknown, client: unknown, config: unknown) {
-  const t = production.safeParse(input), w = web.safeParse(client), s = server.safeParse(config);
+  const t = boardTarget.safeParse(input), w = web.safeParse(client), s = server.safeParse(config);
   const invalid = new Error("配備先または設定が不正です");
   if (!t.success || !w.success || !s.success) throw invalid;
   const accounts = Object.values(s.data.serviceAccounts);
-  const { projectId, region } = t.data;
-  if (project !== projectId || projectId !== w.data.projectId || w.data.authDomain !== projectId + ".firebaseapp.com" ||
+  const { projectId, region, boardDomain } = t.data;
+  if (project !== projectId || projectId !== w.data.projectId || w.data.authDomain !== boardDomain ||
     !/^AIza[\w-]{35}$/.test(w.data.apiKey) || !/^[1-9]\d+$/.test(w.data.messagingSenderId) ||
     !new RegExp("^1:" + w.data.messagingSenderId + ":web:[a-f0-9]+$").test(w.data.appId) ||
     accounts.some(a => !a.endsWith("@" + project + ".iam.gserviceaccount.com")) || new Set(accounts).size !== 4 ||
@@ -22,7 +22,7 @@ export function deploySettings(project: string, input: unknown, client: unknown,
   return {
     client: { ...w.data, region },
     env: {
-      BOARD_REGION: region, BOARD_OWNER_UID: s.data.ownerUid, BOARD_WEB_ORIGIN: "https://" + w.data.authDomain,
+      BOARD_REGION: region, BOARD_OWNER_UID: s.data.ownerUid, BOARD_WEB_ORIGIN: boardOrigin(boardDomain),
       BOARD_V2_ENABLED: String(s.data.v2Enabled), BOARD_HISTORY_ENABLED: String(s.data.historyEnabled),
       BOARD_MANAGEMENT_ENABLED: String(s.data.managementEnabled),
       BOARD_PUSH_ENABLED: String(s.data.pushEnabled),

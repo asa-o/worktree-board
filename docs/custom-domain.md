@@ -1,35 +1,45 @@
-# 今の Firebase Hosting で独自ドメインだけからボードを使う案
+# 独自ドメインからだけボードを使う
 
-2026年12月30日　設計と一時的な試作まで。製品には未反映。[検索除外](firebase-operations.md#検索結果に載せないための設定)は別途実装済み。例には架空のドメインを使う。
+通常の Firebase Hosting を使い、本人が使う URL を一つにそろえる。PC、スマホ、共有管理で共通。プロジェクトごとの指定は不要。例は架空のドメインで、実際の値は[リポジトリ外の設定](firebase-environment.md)にだけ保存する。
 
-## 使う人から見た動作
-
-**通常の Firebase Hosting を維持する。** 本人が使う URL は一つにする。PC の起動、スマホ、共有管理に共通で、プロジェクトごとの設定は増やさない。
-
-| 開いた場所 | 画面 | 閲覧・管理 API |
+| 開いた場所 | ボードと共有管理 | 閲覧・管理 API |
 | --- | --- | --- |
-| `https://board.example.com` | 未ログインなら Google ログイン、本人確認後はボードまたは共有管理 | 許可されたアカウントの操作だけに応答 |
-| 標準の `web.app` と `firebaseapp.com`、プレビュー、ほかのホストやポート | 「Not Found」のみ。ログイン、PC 接続、通知の登録を開始せず、転送もしない | 通常のブラウザからの要求は 403 |
-| 送信元の情報がない、または `null` | ブラウザ用 API を直接呼び出した場合 | 403 |
+| `https://board.example.com` | 未ログインなら Google ログイン、本人確認後は権限に応じた画面 | 許可されたアカウントの操作だけに応答 |
+| 標準の `web.app` と `firebaseapp.com`、プレビュー、ほかのホストやポート | 「Not Found」のみ。別の URL への転送なし | ブラウザーからの要求は 403 |
+| 送信元なし、または `null` | ブラウザー用 API を直接呼び出した場合 | 403 |
 
-[同じサイトには複数の URL がある](https://firebase.google.com/docs/hosting/multisites)ため、標準 URL でも HTTP 200 の HTML と起動用スクリプトが届く。「Not Found」は画面の表示で、HTTP 404 を意味しない。静的ファイル、公開設定や[認証用の予約パス](https://firebase.google.com/docs/hosting/reserved-urls)は直接取得できる。そこに共有データ、秘密、許可アカウント一覧を入れない。配信サービスの移行は不要。
+[同じサイトには複数の URL がある](https://firebase.google.com/docs/hosting/multisites)ため、標準 URL でも HTTP 200 で HTML と起動用スクリプトが届く。「Not Found」は画面上の表示。静的ファイル、公開設定や[認証用の予約パス](https://firebase.google.com/docs/hosting/reserved-urls)は直接取得できる。秘密、許可アカウント一覧、作業データはこれらに含めない。[検索除外](firebase-operations.md#検索結果に載せないための設定)も適用する。
 
-## 実装する際の境界
+## 一度だけ行う切り替え
 
-1. **画面を起動する前に判定する。** [ボード](../src/remote/index.html)と[共有管理](../src/remote/manage.html)の初期 HTML を空の表示領域と判定用スクリプトに絞る。JavaScript が無効でもログイン画面を出さない。[ビルド時](../firebase/web.ts)に埋め込んだ許可先と [`location.origin`](https://developer.mozilla.org/en-US/docs/Web/API/Location/origin) を完全一致で比較する。不一致なら起動 URL のフラグメントとクエリを履歴から外し、停止する。許可先へのリンクも表示しない。
-2. **一致したときだけ本体を読み込む。** [動的な import](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import) でボードか共有管理を起動する。[Firebase 初期化](../src/remote/client.ts)、[PC 接続](../src/remote/Computer.tsx)、通知、マニフェストの処理を判定前に走らせない。旧 URL に登録済みの [Service Worker](../src/remote/sw.ts) は別に動くので、更新時にも許可先を確認し、旧配信先の購読停止と通知クリックの無効化を検証する。
-3. **サーバーでも拒否する。** [閲覧・管理 API](../firebase/functions/src/http.ts) は現在も `Origin` が `BOARD_WEB_ORIGIN` と異なる場合、データ処理の前に 403 を返す。ここに独自ドメインの HTTPS オリジンを一つだけ設定する。ブラウザ外では送信元を偽装できるため、[ID トークンの検証](https://firebase.google.com/docs/auth/admin/verify-id-tokens)、失効・アカウント許可・操作権限の確認、[Firestore の直接読み書き拒否](../firebase/firestore.rules)を維持する。PC からの同期用 `ingest` はブラウザを拒否し、端末資格で認証する既存の経路を維持する。
+1. 同じ Firebase プロジェクトの Hosting に独自ドメインを接続し、HTTPS で証明書を確認する。[Google ログインの手順](https://firebase.google.com/docs/auth/web/google-signin)に従い、Firebase Authentication の承認済みドメインに `board.example.com`、Google OAuth のリダイレクト先に `https://board.example.com/__/auth/handler` を登録する。
+2. 配備用 PC の `firebase-target.json` の `boardDomain`、`firebase-web.json` の `authDomain` に同じホスト名を指定する。例は `board.example.com`。スキームや末尾のスラッシュは付けない。`projectId` と `region` は変えない。[配備時の検査](../firebase/config.ts)は未指定、不一致、標準ドメインを拒否する。
+3. [配備手順](firebase-operations.md)に従い、同じ設定から用意した Hosting と閲覧・管理用 Functions を一緒に更新する。Hosting だけでは旧 URL の API 利用を止められず、Functions だけでは画面の起動先が変わらない。旧設定と旧版は切り戻しに備えて保管する。
+4. 各 PC の旧プロセスを終了し、更新した `firebase-target.json` だけを信頼できる経路で配る。新しい PC と旧形式の PC は次のコマンドで一度取り込む。既にドメインが設定された PC では異なるドメインを上書きしない。
 
-## 切り替え
+```powershell
+npm run board -- --import-target "D:\サンプル\firebase-target.json" --open
+```
 
-- 独自ドメインの接続と TLS を確認する。[Google ログインの手順](https://firebase.google.com/docs/auth/web/google-signin)に従い、Firebase Auth の承認済みドメインと OAuth の戻り先 `https://board.example.com/__/auth/handler` を設定する。独自ドメインを `authDomain` に使う。旧設定の整理は新しいログインと再認証の確認後に行う。
-- 公開先は[リポジトリ外の接続先設定](firebase-environment.md)に一度指定し、各 PC に同じ設定を配る。[配備時の固定値チェック](../firebase/config.ts)を更新し、Web 設定と照合する。[PC 起動先](../src/board/cli.ts)、[埋め込み許可元](../src/board/server.ts)、画面の判定、API で同じ値を使う。URL 入力や受信したヘッダーから許可先を決めない。設定不正時に標準 URL へ接続情報を送らない。試験専用のループバックは本番に含めない。
-- 切り替え後、開いたままの旧画面でも新たなデータ取得が拒否されることを確認する。既に取得済みの画面は遠隔から消せない。PC の送信資格とデータは維持する。端末によって再ログイン、ホーム画面への追加、通知の再許可が必要になる。障害時は画面、API、PC 起動先の旧設定を一組で戻す。
+以後は `npm run board -- --open` または登録済みのショートカットから開ける。スマホは独自ドメインを直接開く。以前のログイン状態と通知の許可は別のオリジンに移せないため、必要に応じて再ログイン、ホーム画面への追加、通知の再登録を行う。
 
-## 試作の検証記録
+- 切り替え確認では、新しい URL でログインと再認証、共有管理、PC 接続、同期を試す。旧 URL ではボードと共有管理が「Not Found」になり、切り替え前に開いた画面からも追加取得できないことを確認する。既に取得したデータは遠隔から消せない。
+- 問題があればまず公開先、認証設定、配備した Functions の許可元が一致するか確認する。旧版に戻す場合は PC・Hosting・Functions の対応と権限移行の状態を確認する。標準 URL を許可する旧版に戻すと今回の制限が外れる。独自ドメインの復旧中は `--local` で手元の作業を続けられる。
 
-`0b0f055` のソースを一時領域に展開して検証した。ほかの機能の作業中の変更は含めていない。
+## 判定の仕組み
 
-- Chrome 159 でネットワークを模擬し、同じビルドの `/`、`/index.html`、`/manage.html` を開いた。許可先の3経路でログインボタンを確認。標準2種、プレビュー、別サブドメイン、似たドメイン、別ポート、HTTP の7種類 × 3経路では「Not Found」のみ。起動用とビルドツールの補助スクリプトは読み込んだ。ログインボタン、PC のフレーム、公開設定の取得、外部 API 通信、Service Worker 登録の呼び出しはなく、模擬の接続情報もアドレス欄から消えた。
-- 既存の API ハンドラーを直接呼び出した。上記7種類と `null`、送信元なしの9種類で、概要取得・履歴要求・許可一覧・事前確認の計36件が 403。許可先では未認証の3件が 401、事前確認が 204。計40件で期待値に一致した。
-- 認証済みの実データ、既存の通知購読、実ドメイン、実機、配備後の動作は未検証。製品実装時は上記の試験を自動化し、許可取り消し、旧画面からの再取得、PC 同期、通知の移行も確認する。
+- [起動時の判定](../src/remote/start.ts)は[ビルドに含めた許可先](../firebase/web.ts)と [`location.origin`](https://developer.mozilla.org/en-US/docs/Web/API/Location/origin) を完全一致で照合する。初期 HTML にはログイン画面を含めず、一致した場合だけ[ボード](../src/remote/entry.ts)か[共有管理](../src/remote/manage-entry.ts)を読み込む。拒否時は URL のクエリとフラグメントを外し、公開設定の取得、Firebase 初期化、PC 接続、通知登録を開始しない。
+- 以前のサイトでは [Service Worker](../src/remote/sw.ts) の更新時や、旧 URL を再び開いたときに通知の購読解除と登録解除を試みる。更新後のワーカーは通知をクリックしても画面を開かない。オフラインの旧端末には更新が届くまで反映されない。
+- [閲覧・管理 API](../firebase/functions/src/http.ts) は `BOARD_WEB_ORIGIN` と `Origin` が一致する独自ドメインだけを許可する。試験用ループバックは専用のデモ環境だけで許可する。ブラウザー外では送信元を偽装できるため、[ID トークンの検証](https://firebase.google.com/docs/auth/admin/verify-id-tokens)、失効・アカウント許可・操作権限の確認、[Firestore の直接読み書き拒否](../firebase/firestore.rules)を継続する。
+- [PC の起動 URL](../src/board/cli.ts) と[埋め込み許可元](../src/board/server.ts)にも同じ公開先を使う。設定に不備がある場合はローカルで起動し、標準 URL へ接続情報を送らない。別の公開先で起動したプロセスは再表示しない。同期用 `ingest` は従来どおりブラウザーを拒否する。[PC の送信資格](../src/cloud/credentials.ts)と履歴はドメインの追加で作り直さない。
+
+## 検証記録
+
+2026年12月30日。架空の接続先と一時データで検査した。
+
+- `npm run check` の型検査、ビルド、189件が成功。旧形式からの更新、異なる接続先の拒否、登録途中の端末と送信資格の維持、旧プロセスの再表示拒否を確認した。
+- `npm run test:ui` の42件が成功。PC の起動先、ドメイン未設定時のローカル起動、Chrome と Firefox からの PC 接続を確認した。Chrome で別途、幅1060px のボード、360px の共有管理のログイン画面と、360px の標準 URL で「Not Found」だけになることを目視した。
+- `npm run test:firebase` の配備準備・割り当て・画面3件とエミュレーター22件が成功。[配備物の Chrome 試験](../firebase/test/domain.ts)では幅360・1280pxで `/`、`/index.html`、`/manage.html` を確認。許可した3経路でログインボタンを表示し、標準2種、プレビュー、別サブドメイン、似たドメイン、別ポート、HTTP の7種類 × 3経路で拒否した。
+- [API の試験](../firebase/test/recovery.ts)は Auth エミュレーターの有効な本人トークンを使い、許可先での取得成功と許可外の概要・管理・履歴・事前確認の拒否を検査した。旧許可元の環境変数も拒否した。
+- 旧通知購読は代替処理で検査した。別途、Chrome 159 の一時プロファイルでループバック上の旧ワーカーを更新し、許可外のオリジンで登録が1件から0件になることを確認した。
+- 実ドメインと本番への配備、実際の Google ログイン、物理端末間の確認、実通知、切り戻しは未実施。

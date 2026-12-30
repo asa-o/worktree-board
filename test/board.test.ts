@@ -12,7 +12,7 @@ import { keyword, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 
 test("Firebase の起動情報は指定した PC 画面だけで交換し、外部サイトには API を開放しない", async t => {
-  const hosting = "https://fictional-board.firebaseapp.com";
+  const hosting = "https://board.example.com";
   const files = new Map([["/", { type: "text/html", body: Buffer.from("test") }]]);
   const server = await serve(samples(t), 0, files, undefined, hosting);
   t.after(server.close);
