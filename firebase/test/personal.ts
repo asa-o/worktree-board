@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { database } from "../functions/src/core.ts";
 import { personalRef } from "../functions/src/viewers.ts";
-import { code, fixture, login, rawCall } from "./client.ts";
+import { subscriptions } from "../functions/src/subscriptions.ts";
+import { call, code, fixture, login, rawCall } from "./client.ts";
 import { chromium } from "playwright-core";
 import { userInfo } from "node:os";
 import { serve } from "../../src/board/server.ts";
@@ -200,6 +201,94 @@ test("独立した一時 DB の2台が同じ GitHub を同時に登録し、再�
   await until(() => pcs.every(pc => pc.info().bindings[0]?.warning === "接続先が変わりました"));
   assert.equal(groups.size, 1);
   assert.doesNotMatch(requests.join(""), /fictional-owner|fictional-fork|github\.com|repo_|wt_|\.sqlite/);
+});
+
+test("旧手動登録と本人アカウント2件の新規登録を混ぜ、3件目の同時追加と失効後の再送を検証", async t => {
+  const root = await login(), db = database();
+  const groupId = (await (await call(root, "groups", { name: "既存グループ" })).json()).groupId;
+  const desk = fixture(groupId), mobile = fixture(randomUUID());
+  const device = (pc: typeof desk) => db.doc("devices/" + pc.deviceId);
+  t.after(async () => {
+    await personalRef(db, uid).delete();
+    for (const pc of [desk, mobile]) await device(pc).delete();
+  });
+  assert.equal((await call(root, "devices", desk.body)).status, 200);
+  const snapshot = { kind: "replace", quality: "complete", rows: [], signals: [] };
+  const legacy = { ...desk.base, ...snapshot };
+  assert.equal((await rawCall(desk.secret, "sync", legacy)).status, 200);
+  const project = (pc: typeof desk, slotId: string, match: string | null, existing = false) =>
+    rawCall(pc.secret, "v2/project", { deviceId: pc.deviceId, slotId, name: "旅の手帳", match, existing });
+  assert.equal((await project(desk, randomUUID(), null)).status, 403);
+  assert.equal((await rawCall(root, "personal/migrate", { remove: [] })).status, 200);
+  const enroll = async (pc: typeof desk, user: string) => {
+    const request = invite(pc);
+    assert.equal((await rawCall(user, "personal/approve", request)).status, 200);
+    const res = await rawCall(pc.secret, "v2/connect", request);
+    assert.equal(res.status, 200);
+    return (await res.json()).matchKey;
+  };
+  const key = await enroll(desk, root);
+  const authorize = async (action: object) => {
+    const ticket = (await (await rawCall(root, "personal/begin", action)).json()).ticket;
+    assert.equal((await rawCall(desk.secret, "v2/prove", { ticket, deviceId: desk.deviceId })).status, 200);
+    return ticket;
+  };
+  const ticket = await authorize({ kind: "add" });
+  const token = await login("second-traveler");
+  assert.equal((await rawCall(root, "personal/finish", { ticket, token })).status, 200);
+  assert.equal(await enroll(mobile, token), key);
+  const mac = (name: string) => createHmac("sha256", Buffer.from(key, "base64url")).update("github:v1:travel/" + name).digest("hex");
+  assert.equal((await project(mobile, mobile.slotId, mac("one"))).status, 200);
+  assert.equal((await project(desk, desk.slotId, mac("one"), true)).status, 200);
+  const summary = await (await rawCall(token, "v2/summary")).json();
+  assert.equal(summary.display[mobile.slotId], groupId);
+  assert.deepEqual((await device(desk).get()).get("slots")[desk.slotId].fields, []);
+  assert.equal((await project(desk, randomUUID(), mac("two"))).status, 200);
+  const third = [desk, mobile].map(pc => ({ pc, slotId: randomUUID() }));
+  const results = await Promise.all(third.map(({ pc, slotId }) => project(pc, slotId, mac("three"))));
+  assert.deepEqual(results.map(r => r.status), [200, 200]);
+  const groups = new Set<string>();
+  for (const { pc, slotId } of third) {
+    const slot = (await device(pc).get()).get("slots")[slotId];
+    groups.add(slot.groupId);
+    assert.equal((await project(pc, slotId, mac("three"))).status, 200);
+    assert.equal((await project(pc, slotId, mac("four"))).status, 409);
+  }
+  assert.equal(groups.size, 1);
+  const override = { kind: "link", deviceId: mobile.deviceId, slotId: mobile.slotId };
+  for (const group of ["separate", "reset"]) {
+    const ticket = await authorize({ ...override, group });
+    assert.equal((await rawCall(root, "personal/finish", { ticket })).status, 200);
+    const view = await (await rawCall(token, "v2/summary")).json();
+    assert.equal(view.display[mobile.slotId] === groupId, group === "reset");
+  }
+  const sub = randomUUID();
+  assert.equal((await rawCall(token, "subscriptions", { action: "enable", id: sub, name: "手帳", fid: "c" + "a".repeat(21) })).status, 200);
+  assert.equal((await rawCall(root, "subscriptions", { action: "disable", id: sub })).status, 403);
+  const remote = { ...mobile.base, ...snapshot, v: 2, details: null };
+  assert.equal((await rawCall(mobile.secret, "v2/sync", remote)).status, 200);
+  const member = (await (await rawCall(root, "personal")).json()).accounts[0];
+  assert.deepEqual(member.notifications, ["手帳"]);
+  const remove = await authorize({ kind: "remove", id: member.id });
+  assert.equal((await rawCall(root, "personal/finish", { ticket: remove })).status, 200);
+  assert.equal((await rawCall(token, "v2/summary")).status, 403);
+  assert.equal((await project(mobile, mobile.slotId, mac("one"))).status, 401);
+  assert.equal((await db.doc("subscriptions/" + sub).get()).get("active"), false);
+  assert.equal((await device(desk).get()).get("active"), true);
+  assert.equal((await device(desk).get()).get("uid"), undefined);
+  // 解除直前に権限を照合済みの通知先追加も、書き込みの時点で再検査する。
+  const late = { action: "enable", id: randomUUID(), name: "予備", fid: "c" + "b".repeat(21) };
+  await assert.rejects(subscriptions(db, "POST", late, Date.now(), false, "second-traveler", uid), { status: 403 });
+  assert.equal((await db.doc("subscriptions/" + late.id).get()).exists, false);
+  // 旧版の通信に戻しても手動枠の状態は残り、失効した資格による更新や再登録はできない。
+  assert.equal((await rawCall(token, "summary")).status, 403);
+  assert.equal((await rawCall(mobile.secret, "sync", { ...mobile.base, ...snapshot, seq: 2 })).status, 401);
+  assert.equal((await rawCall(root, "devices", mobile.body)).status, 403);
+  assert.equal((await db.doc("snapshots/" + mobile.slotId).get()).get("version"), 1);
+  const [old] = await (await rawCall(root, "snapshots?slots=" + desk.slotId)).json();
+  assert.equal(old.version, 1);
+  assert.equal(old.groupId, groupId);
+  assert.equal((await rawCall(desk.secret, "sync", { ...legacy, seq: 2 })).status, 200);
 });
 
 function invite(pc: ReturnType<typeof fixture>): Invitation {
