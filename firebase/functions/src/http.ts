@@ -13,6 +13,11 @@ import { decode, limit } from "../../../src/cloud-contract/sync.ts";
 import { database, env, Refusal } from "./core.ts";
 import { ingestPacket } from "./ingest.ts";
 import { ownerRoute } from "./owner.ts";
+import { checkViewer, viewers } from "./viewers.ts";
+
+// 閲覧できる経路を列挙し、新しい管理用 GET が自動で公開されるのを防ぐ。
+const readable = new Set(["/v1/access", "/v1/summary", "/v2/summary", "/v1/snapshots", "/v2/snapshots",
+  "/v1/notices", "/v2/timeline", "/v2/pages"]);
 
 export function checkOwner(uid: string, token: DecodedIdToken, fresh: boolean, now: number) {
   if (!uid || uid !== token.uid || token.firebase.sign_in_provider !== "google.com") throw new Refusal();
@@ -32,13 +37,17 @@ async function request(req: Request, owner: boolean) {
   if (owner) {
     const token = await getAuth().verifyIdToken(bearer, true).catch(() => { throw new Refusal(401); });
     const now = Date.now();
-    const reading = req.method === "GET" && !req.path.includes("subscriptions");
+    const reading = req.method === "GET" && (readable.has(req.path) || /^\/v2\/queries\/[^/]+$/.test(req.path));
     const viewing = reading || (req.method === "POST" && req.path === "/v2/queries");
-    checkOwner(env.BOARD_OWNER_UID, token, !viewing, now);
+    const admin = token.uid === env.BOARD_OWNER_UID;
+    if (viewing && !admin) await checkViewer(db, env.BOARD_OWNER_UID, token);
+    else checkOwner(env.BOARD_OWNER_UID, token, !viewing, now);
+    if (reading && req.path === "/v1/access") return { admin };
     if (!viewing) {
       if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
       if (req.method === "POST" && req.path === "/v2/session") return exchange(db, token.uid, token.auth_time, req.body, now);
       await manage(db, token.uid, token.auth_time, req.get("X-Board-Session"), now);
+      if (req.path === "/v1/viewers") return viewers(db, token, req.method, req.body);
     }
     if (req.path.startsWith("/v2/") && env.BOARD_V2_ENABLED === "false") throw new Refusal(426);
     return ownerRoute(req.method, req.path, req.body, req.query, now);

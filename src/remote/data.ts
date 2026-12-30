@@ -9,6 +9,23 @@ import { freshness, retained } from "./status.ts";
 export { healthLabels } from "./status.ts";
 import { ApiError, request } from "./client.ts";
 
+// 管理画面への案内用。権限の判定は各 API が毎回行う。
+export function useAccess(uid: string | undefined) {
+  const [result, set] = useState<{ uid: string; role: "admin" | "viewer" | "denied" | "error" }>();
+  useEffect(() => {
+    if (!uid) { set(undefined); return; }
+    const controller = new AbortController();
+    void request("access", undefined, controller.signal).then(data => {
+      const { admin } = z.strictObject({ admin: z.boolean() }).parse(data);
+      if (!controller.signal.aborted) set({ uid, role: admin ? "admin" : "viewer" });
+    }).catch(e => {
+      if (!controller.signal.aborted) set({ uid, role: e instanceof ApiError && [401, 403].includes(e.code) ? "denied" : "error" });
+    });
+    return () => controller.abort();
+  }, [uid]);
+  return result?.uid === uid ? result?.role : undefined;
+}
+
 export const refresh = () => window.dispatchEvent(new Event("board-refresh"));
 type Snapshot = z.infer<typeof snapshot2>;
 export interface View { grants: Record<string, Permission>; history: boolean; summary: Summary; cache: Map<string, Snapshot>; at: number; last: number }

@@ -13,7 +13,7 @@ const base = testing ? "http://127.0.0.1:15001/" + demo + "/" + region + "/owner
 export const app = initializeApp(settings);
 export const auth = getAuth(app);
 if (testing) connectAuthEmulator(auth, "http://127.0.0.1:19099", { disableWarnings: true });
-export const login = () => signInWithPopup(auth, new GoogleAuthProvider());
+export const login = () => signInWithPopup(auth, new GoogleAuthProvider().setCustomParameters({ prompt: "select_account" }));
 export const renew = () => reauthenticateWithPopup(auth.currentUser!, new GoogleAuthProvider());
 export async function logout() {
   const cleanup = disconnect().catch(() => {});
@@ -26,7 +26,7 @@ export class ApiError extends Error {
   retry: number;
   constructor(code: number, retry = 15000) {
     super(code === 428 ? "管理画面で本人確認とコードの引き換えをやり直してください。" :
-      code === 401 || code === 403 ? "閲覧できません。本人のアカウントでログインしてください。" :
+      code === 401 || code === 403 ? "閲覧できません。許可された Google アカウントでログインしてください。" :
       code === 409 ? "登録済みか上限に達しています。" : code === 400 ? "入力項目を確認してください。" : "通信できません。");
     this.code = code; this.retry = retry;
   }

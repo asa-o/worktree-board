@@ -2,6 +2,15 @@
 
 [計画と試験条件](unified-board-plan.md) ｜ [運用](firebase-operations.md)
 
+## 2026年12月30日　管理者と許可アカウントで同じボードを閲覧
+
+既存の所有者を管理者として維持し、[管理画面での追加・削除](firebase-operations.md#許可アカウント)と[閲覧経路の認可](unified-board-sync.md#viewer)を追加した。共有データや PC の登録形式は維持した。
+
+- `npm run check` の型検査・ビルドと182件、`npm run test:ui` の42件が成功。管理画面の調整後も型検査が成功した。
+- `npm run test:firebase` の設定・配備準備2件とエミュレーター15件が成功。初回は新しいモジュールが配備用ファイルから漏れていたため、[配備対象](../firebase/stage.ts)を修正した。[認可の試験](../firebase/test/identity.ts)で管理者自身の追加、重複、未確認メール、別の UID、閲覧者による管理、削除済みの許可 ID を拒否した。許可の削除後には同じトークンでも閲覧できない。
+- [画面試験](../firebase/test/remote.ts)では Chrome の別プロファイルで管理者と閲覧者を同時に使い、同じ作業の表示、管理画面への直接アクセスの拒否、削除のキャンセル、許可取り消し後の再取得を確認した。[広幅](viewers.png)・[狭幅](viewers-narrow.png)と幅320pxで横にはみ出さないことを確認した。
+- 架空のアカウントと一時データを使用した。本番配備、実際の Google アカウントと別の実機を使ったログイン、実通知は未実施。
+
 ## 2026年12月30日　Firefox で端末へのアクセスを許可しても接続できない問題
 
 Firefox 162 の試験用プロファイルで端末へのアクセスを許可し、公開 HTTPS ページのログイン前画面に一時ボードを埋め込んで再現した。PC の画面とスクリプトは取得できたが、接続要求の `Origin` が `null` になり、PC は 403 を返していた。Firefox の[送信元と参照元の扱い](https://bugzilla.mozilla.org/show_bug.cgi?id=1775235)と[埋め込みの権限名](https://bugzilla.mozilla.org/show_bug.cgi?id=2026315#c3)も確認した。

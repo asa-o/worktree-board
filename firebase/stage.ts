@@ -9,10 +9,10 @@ import { buildWeb } from "./web.ts";
 
 const source = [
   "firebase.json", "firestore.indexes.json", "firestore.rules", "functions/package.json", "functions/package-lock.json",
-  ...["graphs", "timeline", "management", "core", "delivery", "http", "index", "ingest", "maintenance", "notices", "owner", "snapshots", "subscriptions", "transport"]
+  ...["graphs", "timeline", "management", "viewers", "core", "delivery", "http", "index", "ingest", "maintenance", "notices", "owner", "snapshots", "subscriptions", "transport"]
     .map(k => "functions/lib/firebase/functions/src/" + k + ".js"),
   ...["contracts", "git/labels", "cloud-contract/environment", "cloud-contract/notices", "cloud-contract/owner",
-    "cloud-contract/graph", "cloud-contract/progress", "cloud-contract/view", "cloud-contract/push", "cloud-contract/sync"].map(k => "functions/lib/src/" + k + ".js"),
+    "cloud-contract/graph", "cloud-contract/progress", "cloud-contract/view", "cloud-contract/viewers", "cloud-contract/push", "cloud-contract/sync"].map(k => "functions/lib/src/" + k + ".js"),
 ];
 
 export async function stage(root: string, project: string, inspect: (path: string) => Promise<void>) {
