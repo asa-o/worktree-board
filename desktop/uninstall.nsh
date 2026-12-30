@@ -1,4 +1,4 @@
-; W4 の2版専用。配布物のリスト以外のファイルや空でないフォルダーは残す。
+; 個人版の更新分は configure.mjs が各版の一覧で解除。配布物のリスト以外のファイルや空でないフォルダーは残す。
 !macro PlainDirectory path
   System::Call 'kernel32::GetFileAttributesW(w "${path}") i.r0'
   IntCmp $0 -1 +3
@@ -32,13 +32,17 @@
 !include "${PAYLOAD}\..\owned.nsh"
 
 Section "Uninstall"
-  StrCmp "$INSTDIR" "$LOCALAPPDATA\Worktree Board W1" 0 blocked
+  StrCmp "$INSTDIR" "${FOLDER}" 0 blocked
   !insertmacro PlainDirectory "$INSTDIR"
   !insertmacro PlainDirectory "$INSTDIR\versions"
   !insertmacro CheckBinary "$INSTDIR\worktree-board.exe"
   !insertmacro CheckBinary "$INSTDIR\worktree-board-bridge.exe"
+!ifdef PERSONAL
+  !insertmacro CheckVersion "${VERSION}"
+!else
   !insertmacro CheckVersion "0.0.1"
   !insertmacro CheckVersion "0.0.2"
+!endif
   IfSilent approved
   MessageBox MB_YESNO|MB_DEFBUTTON2 "常駐アプリと連携先の製品を終了しましたか？$\r$\nこのボードのブラウザ許可、追加したままの連携、プログラムとログオン登録を解除します。DB、他の設定、受信箱、控えは残ります。" IDYES approved
   SetErrorLevel 2
@@ -55,13 +59,17 @@ approved:
   Pop $1
   StrCmp $0 "0" 0 blocked
   SetRegView 64
-  ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WorktreeBoardW1"
+  ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${LOGON}"
   StrCmp $1 '"$INSTDIR\worktree-board.exe" --logon' 0 +2
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WorktreeBoardW1"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${LOGON}"
   SetOutPath "$TEMP"
   ClearErrors
+!ifdef PERSONAL
+  !insertmacro RemoveOwned "${VERSION}"
+!else
   !insertmacro RemoveOwned "0.0.1"
   !insertmacro RemoveOwned "0.0.2"
+!endif
   Delete "$INSTDIR\worktree-board-bridge.exe"
   Delete "$INSTDIR\worktree-board.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
@@ -71,8 +79,12 @@ approved:
   Delete "$INSTDIR\update.json"
 !endif
   IfErrors blocked
+!ifdef PERSONAL
+  !insertmacro EmptyVersion "${VERSION}"
+!else
   !insertmacro EmptyVersion "0.0.1"
   !insertmacro EmptyVersion "0.0.2"
+!endif
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR\versions"
   RMDir "$INSTDIR"

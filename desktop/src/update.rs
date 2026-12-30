@@ -10,6 +10,7 @@ use std::{
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
 type Result<T> = std::result::Result<T, ()>;
+const PERSONAL: bool = option_env!("WTB_RELEASE_PERSONAL").is_some();
 const ORIGIN: Option<&str> = option_env!("WTB_RELEASE_ORIGIN");
 const KEY: Option<&str> = option_env!("W0_PUBLIC_KEY");
 const BINDING: Option<&str> = option_env!("WTB_RELEASE_BINDING");
@@ -20,7 +21,9 @@ const MARKER: &str = "active-version.txt";
 const RECORD: &str = "update.json";
 
 pub fn enabled() -> bool {
-    cfg!(all(windows, target_arch = "x86_64")) && ORIGIN == Some("https://board.example.com")
+    cfg!(all(windows, target_arch = "x86_64")) && ORIGIN.is_some_and(|url|
+        if PERSONAL { url.starts_with("https://") && url != "https://board.example.com" }
+        else { url == "https://board.example.com" })
         && KEY.is_some() && BINDING.is_some()
 }
 fn version(tag: &str) -> Result<Version> {
@@ -154,7 +157,7 @@ async fn fetch(client: &Client, url: &str, limit: usize) -> Result<Vec<u8>> {
 // W5 の架空ドメイン専用。隔離 VM では固定位置の一時配布物に、通常と同じ署名検査を行う。
 async fn obtain(client: &Client, path: &str, limit: usize) -> Result<Vec<u8>> {
     let fixture = root()?.join("offline-test");
-    if enabled() && fixture.try_exists().map_err(|_| ())? {
+    if !PERSONAL && enabled() && fixture.try_exists().map_err(|_| ())? {
         let file = fixture.join(path.strip_prefix('/').ok_or(())?);
         let info = fs::symlink_metadata(&file).map_err(|_| ())?;
         if !info.is_file() || info.len() > limit as u64 { return Err(()); }
@@ -196,7 +199,8 @@ fn accept(updater: &Updater, manifest: Manifest, bytes: &[u8]) -> Result<Package
         .args(["-NoProfile", "-NonInteractive", "-Command",
             "$v=[Diagnostics.FileVersionInfo]::GetVersionInfo($env:WTB_INSPECT); Write-Output ($v.ProductName+'|'+$v.FileVersion+'|'+$v.Comments)"])
         .output().map_err(|_| ())?;
-    let expected = format!("Worktree Board Probe|{}|test-x64-{}", manifest.version, BINDING.ok_or(())?);
+    let (product, channel) = if PERSONAL { ("Worktree Board", "personal") } else { ("Worktree Board Probe", "test") };
+    let expected = format!("{product}|{}|{channel}-x64-{}", manifest.version, BINDING.ok_or(())?);
     if !info.status.success() || String::from_utf8_lossy(&info.stdout).trim() != expected { return Err(()); }
     Ok(Package { manifest, source: None, _lock: lock, temp })
 }
@@ -287,6 +291,23 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, actions: Sender<Actio
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore]
+    fn verify_personal() {
+        assert!(PERSONAL && enabled() && ORIGIN == Some("https://solo.example.invalid"));
+        let out = PathBuf::from(env::var_os("WTB_TEST_HOSTING").unwrap());
+        let data = fs::read(out.join("updates/stable/latest.json")).unwrap();
+        let manifest = parse(&data, ORIGIN.unwrap()).unwrap();
+        assert_eq!(manifest.version, "1.0.3");
+        let app = tauri::test::mock_builder().plugin(tauri_plugin_updater::Builder::new().build())
+            .build(tauri::generate_context!()).unwrap();
+        let verifier = updater(app.handle()).unwrap();
+        let mut bytes = fs::read(out.join("downloads/1.0.3/WorktreeBoard-x64-setup.exe")).unwrap();
+        accept(&verifier, manifest.clone(), &bytes).unwrap();
+        bytes[120] ^= 1;
+        assert!(accept(&verifier, manifest, &bytes).is_err());
+    }
+
     #[test]
     #[ignore]
     fn verify_fixture() {

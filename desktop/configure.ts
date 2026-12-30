@@ -1,3 +1,4 @@
+import { planVersionCleanup } from "./versions.ts";
 import { removeConnections } from "../src/board/remove.ts";
 import { boardOrigin, boardTarget } from "../src/cloud-contract/environment.ts";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import { boardFile } from "../src/git/storage.ts";
 const reply = (type: "confirm" | "notice", message: string) =>
   process.stdout.write(type + " " + Buffer.from(message).toString("base64") + "\n");
 
+declare const __PERSONAL__: boolean;
 declare const __BOARD_TARGET__: string;
 const ready = () => process.stdout.write("ready ok\n");
 async function confirm(message: string) {
@@ -55,7 +57,9 @@ try {
   else if (product === "uninstall" && process.argv.length === 3) {
     const options = savedLocation(LOCALAPPDATA);
     const target = boardTarget.parse(JSON.parse(__BOARD_TARGET__));
+    const clean = __PERSONAL__ ? planVersionCleanup(import.meta.dirname, true) : undefined;
     if (options) removeConnections(LOCALAPPDATA, boardOrigin(target.boardDomain), options.file, bridge, homes);
+    clean?.();
   } else {
     if (process.argv.length !== 5 || (product !== "codex" && product !== "claude") ||
         (kind !== "hooks" && kind !== "mcp") || (mode !== "add" && mode !== "remove")) throw new Error();

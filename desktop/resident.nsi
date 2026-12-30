@@ -1,25 +1,38 @@
 Unicode true
 RequestExecutionLevel user
-Name "Worktree Board 試験版"
+!ifdef PERSONAL
+!define PRODUCT "Worktree Board"
+!define TITLE "Worktree Board"
+!define CHANNEL "personal"
+!define FOLDER "$LOCALAPPDATA\Programs\Worktree Board"
+!define LOGON "WorktreeBoard"
+!else
+!define PRODUCT "Worktree Board Probe"
+!define TITLE "Worktree Board 試験版"
+!define CHANNEL "test"
+!define FOLDER "$LOCALAPPDATA\Worktree Board W1"
+!define LOGON "WorktreeBoardW1"
+!endif
+Name "${TITLE}"
 !ifdef BINDING
 AutoCloseWindow true
 OutFile "${DEST}\WorktreeBoard-x64-setup.exe"
-VIAddVersionKey "Comments" "test-x64-${BINDING}"
+VIAddVersionKey "Comments" "${CHANNEL}-x64-${BINDING}"
 !include "FileFunc.nsh"
 !else
 OutFile "${DEST}\BoardProbe-x64.exe"
 !endif
-InstallDir "$LOCALAPPDATA\Worktree Board W1"
+InstallDir "${FOLDER}"
 SetCompressor /SOLID zlib
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "Worktree Board Probe"
-VIAddVersionKey "FileDescription" "Worktree Board 試験版"
+VIAddVersionKey "ProductName" "${PRODUCT}"
+VIAddVersionKey "FileDescription" "${TITLE}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Worktree Board"
 
 Section
 !ifdef BINDING
-  StrCmp "$INSTDIR" "$LOCALAPPDATA\Worktree Board W1" 0 failed
+  StrCmp "$INSTDIR" "${FOLDER}" 0 failed
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\WorktreeBoardInstaller") p.r0 ?e'
   Pop $1
   StrCmp $0 0 failed
@@ -37,6 +50,9 @@ update:
   SetOutPath "$INSTDIR\versions\${VERSION}.new"
   IfErrors failed
   File /r "${PAYLOAD}\*.*"
+!ifdef PERSONAL
+  File "${PAYLOAD}\..\owned.json"
+!endif
   IfErrors failed
   SetOutPath "$INSTDIR"
   Rename "$INSTDIR\versions\${VERSION}.new" "$INSTDIR\versions\${VERSION}"

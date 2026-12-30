@@ -14,8 +14,10 @@ Windows の本人専用、リポジトリ・共有フォルダ・クラウド同
     firebase-target.json      配備用 PC と各送信 PC
     firebase-web.json         配備用 PC のみ
     firebase-server.json      配備用 PC のみ
-    windows.json              Windows 版の公開開始時から配備用 PC のみ
-    windows\<版>\             各版の署名済み本体と更新署名のみ
+  personal\                   個人用配布元の PC で自動生成
+    owner.dpapi               配布元の Windows ユーザー用の更新鍵
+    current.dpapi             前回成功した版と検査用の公開情報
+    windows\<版>\             現行と直前の確定版。配備中断分は次回成功時に整理
   state\<ローカル DB ごとの ID>\
     sender.dpapi              送信 PC が自動生成
     sync.sqlite               同期位置・共有枠・再送待ち
@@ -35,7 +37,7 @@ Windows の本人専用、リポジトリ・共有フォルダ・クラウド同
 
 ## 読み込みと配備の境界
 
-[Windows 版の配布検査](../firebase/windows.ts)を使う場合は、公開開始時に `firebase-server.json` の `windowsRequired` を `true` に固定する。既定は `false`。`windows.json` は承認済みの配布先、発行元の証明書指紋、更新用公開鍵、保持一覧とハッシュ、配布中の版を指定する管理ファイル。公開するのは `downloads/<版>/` の `WorktreeBoard-x64-setup.exe` と `.exe.sig`、生成した `updates/stable/latest.json`。秘密鍵・証明書の秘密部分・署名パスワードをこの領域に置かない。[配布の停止と復旧](windows-release.md)を参照。
+[個人用の一括更新](windows-release.md)は `production` の3ファイルを使う。`windowsRequired` と `windows.json` は発行元証明書を使う従来の配布経路専用で、個人版には指定しない。Web のみの配備では `current.dpapi` の情報で[配布物を検査](../firebase/windows.ts)し、`owner.dpapi` を開かない。Hosting には現行版の `downloads/<版>/WorktreeBoard-x64-setup.exe` と `.exe.sig`、`updates/stable/latest.json` を追加する。`personal` フォルダー自体を配備・共有しない。
 
 | 実行場面 | 読み込みを許すもの | 禁止すること |
 | --- | --- | --- |

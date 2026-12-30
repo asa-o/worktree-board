@@ -7,14 +7,20 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { rolldown } from "rolldown";
 
-const distribution = process.argv[2] === "--distribution";
+// 個人版の入力は配備処理が用意する公開情報だけ。秘密鍵はビルドに渡さない。
+const personal = process.argv[2] === "--personal" ? JSON.parse(readFileSync(join(process.argv[3], "build.json"), "utf8")) : undefined;
+const distribution = !!personal || process.argv[2] === "--distribution";
 const integration = distribution || process.argv[2] === "--integration";
 const setup = integration || process.argv[2] === "--setup";
 const resident = setup || process.argv[2] === "--resident";
-const sample = boardTarget.parse({
+const target = boardTarget.parse(personal?.target ?? {
   projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com",
 });
-assert.equal(process.argv.length, resident ? 3 : 2);
+assert.equal(process.argv.length, personal ? 4 : resident ? 3 : 2);
+if (personal) {
+  assert.match(personal.version, /^1\.0\.\d{1,5}$/);
+  assert.match(personal.publicKey, /^[\w+/]+=*$/);
+}
 const cwd = import.meta.dirname;
 const root = dirname(cwd);
 const env = { ...process.env };
@@ -43,18 +49,18 @@ const cli = join(cwd, "node_modules/@tauri-apps/cli/tauri.js");
 check(process.execPath, [cli, "--version"], "tauri-cli 2.13.1");
 const out = join(cwd, "out");
 mkdirSync(out, { recursive: true });
-const build = mkdtempSync(join(out, distribution ? "w5-" : integration ? "w4-" : setup ? "w3-" : resident ? "w1-" : "w0-"));
+const build = personal ? resolve(process.argv[3]) : mkdtempSync(join(out, distribution ? "w5-" : integration ? "w4-" : setup ? "w3-" : resident ? "w1-" : "w0-"));
 const vm = join(build, "input");
 const payload = join(build, "payload");
 const archive = join(build, "windows");
 const releases = [];
-const binding = createHash("sha256").update(JSON.stringify(sample)).digest("hex");
+const binding = createHash("sha256").update(JSON.stringify(target)).digest("hex");
 if (distribution) mkdirSync(archive);
 mkdirSync(vm);
 mkdirSync(payload);
 copyFileSync(process.execPath, join(payload, "node.exe"));
 copyFileSync(license, join(payload, "NODE-LICENSE"));
-if (!resident) writeFileSync(join(payload, "target.json"), JSON.stringify(sample));
+if (!resident) writeFileSync(join(payload, "target.json"), JSON.stringify(target));
 const assets = join(root, "dist/assets");
 mkdirSync(join(payload, "dist/assets"), { recursive: true });
 copyFileSync(join(root, "dist/index.html"), join(payload, "dist/index.html"));
@@ -66,7 +72,7 @@ const bundle = await rolldown({ input: integration ?
   { resident: join(cwd, "resident.ts"), bridge: join(cwd, "bridge.ts"), configure: join(cwd, "configure.ts") } : join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node",
   // UMD 版の内部 require は静的にたどれないため、配布元の ESM をまとめる。
   resolve: { alias: { "jsonc-parser": join(root, "node_modules/jsonc-parser/lib/esm/main.js") } },
-  transform: { define: { __DISTRIBUTION__: JSON.stringify(distribution), __WITH_PROFILE__: JSON.stringify(integration), __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(sample) : "") } },
+  transform: { define: { __PERSONAL__: JSON.stringify(!!personal), __DISTRIBUTION__: JSON.stringify(distribution), __WITH_PROFILE__: JSON.stringify(integration), __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(target) : "") } },
   onwarn(warning, warn) {
   if (warning.code === "UNRESOLVED_IMPORT") throw new Error("未解決の依存があります。");
   warn(warning);
@@ -77,7 +83,7 @@ try {
   if (!resident) assert.ok(result.output.some(item => item.type === "chunk" && item.isDynamicEntry));
   if (resident) {
     const bundled = readFileSync(join(payload, "resident.mjs"), "utf8");
-    assert.equal(bundled.includes(sample.boardDomain), setup);
+    assert.equal(bundled.includes(target.boardDomain), setup);
     assert.ok(!bundled.includes("__BOARD_TARGET__"));
   }
   if (integration) {
@@ -94,13 +100,16 @@ try {
 } finally { await bundle.close(); }
 
 if (integration) {
+  const files = [];
   const owned = ["!macro RemoveOwned tag"];
   for (const name of readdirSync(payload, { recursive: true })) {
     if (statSync(join(payload, name)).isDirectory()) continue;
     assert.match(name, /^(?:node\.exe|NODE-LICENSE|[\w-]+\.mjs|dist\\index\.html|dist\\assets\\[\w.-]+\.(?:js|css))$/);
     const path = '"$INSTDIR\\versions\\${tag}\\' + name + '"';
+    files.push(name);
     owned.push("  IfFileExists " + path + " 0 +2", "  Delete " + path);
   }
+  if (personal) writeFileSync(join(build, "owned.json"), JSON.stringify(files));
   writeFileSync(join(build, "owned.nsh"), [...owned, "!macroend", ""].join("\n"));
 }
 
@@ -110,18 +119,23 @@ const temp = mkdtempSync(join(tmpdir(), "board-w0-"));
 const key = join(temp, "probe.key");
 const signer = (...args) => run(process.execPath, [cli, "signer", ...args], true);
 try {
-  signer("generate", "--ci", "-w", key);
-  env.W0_PUBLIC_KEY = readFileSync(key + ".pub", "utf8").trim();
-  for (const version of resident && !integration ? ["0.0.1"] : ["0.0.1", "0.0.2"]) {
+  if (personal) {
+    env.W0_PUBLIC_KEY = personal.publicKey;
+    env.WTB_RELEASE_PERSONAL = "1";
+  } else {
+    signer("generate", "--ci", "-w", key);
+    env.W0_PUBLIC_KEY = readFileSync(key + ".pub", "utf8").trim();
+  }
+  for (const version of personal ? [personal.version] : resident && !integration ? ["0.0.1"] : ["0.0.1", "0.0.2"]) {
     const dest = join(distribution ? archive : vm, version);
     if (distribution) {
-      env.WTB_RELEASE_ORIGIN = "https://" + sample.boardDomain;
+      env.WTB_RELEASE_ORIGIN = "https://" + target.boardDomain;
       env.WTB_RELEASE_BINDING = binding;
       env.WTB_RELEASE_VERSION = version;
     }
     mkdirSync(dest);
-    env.TAURI_CONFIG = JSON.stringify({ version });
-    const features = resident ? ["--features", "resident", "--bin", "worktree-board", "--bin", "verify"] : [];
+    env.TAURI_CONFIG = JSON.stringify({ version, ...(personal && { productName: "Worktree Board", identifier: "net.worktreeboard.personal" }) });
+    const features = resident ? ["--features", "resident", "--bin", "worktree-board", ...(personal ? [] : ["--bin", "verify"])] : [];
     if (integration) features.push("--bin", "worktree-board-bridge");
     run("cargo", ["build", "--release", "--locked", ...features]);
     const loader = join(bin, "WebView2Loader.dll");
@@ -136,8 +150,9 @@ try {
     }
     if (version === "0.0.1") copyFileSync(join(bin, "verify.exe"), verify);
     run("makensis.exe", ["/V2", "/INPUTCHARSET", "UTF8", "/DVERSION=" + version,
-      ...(integration ? ["/DINTEGRATION"] : []), ...(distribution ? ["/DBINDING=" + binding] : []), "/DDEST=" + dest, "/DPAYLOAD=" + payload, distribution || resident && version === "0.0.1" ? "resident.nsi" : "probe.nsi"]);
+      ...(personal ? ["/DPERSONAL"] : []), ...(integration ? ["/DINTEGRATION"] : []), ...(distribution ? ["/DBINDING=" + binding] : []), "/DDEST=" + dest, "/DPAYLOAD=" + payload, distribution || resident && version === "0.0.1" ? "resident.nsi" : "probe.nsi"]);
     const file = join(dest, distribution ? "WorktreeBoard-x64-setup.exe" : "BoardProbe-x64.exe");
+    if (personal) break;
     signer("sign", "-f", key, "-p", "", "--app-version", version, file);
     if (distribution) {
       releases.push({ version, sha256: hash(file) });
@@ -154,11 +169,12 @@ try {
   rmdirSync(temp);
 }
 
+if (personal) process.exit(0);
 if (distribution) {
-  const policy = { target: sample, channel: "test", publicKey: env.W0_PUBLIC_KEY, current: "0.0.2", releases };
+  const policy = { target, channel: "test", publicKey: env.W0_PUBLIC_KEY, current: "0.0.2", releases };
   writeFileSync(join(build, "windows.json"), JSON.stringify(policy));
   const { inspectArchive } = await import("../firebase/windows.ts");
-  const latest = inspectArchive(build, sample, "test");
+  const latest = inspectArchive(build, target, "test");
   const updates = join(build, "offline-test/updates/stable");
   mkdirSync(updates, { recursive: true });
   writeFileSync(join(updates, "latest.json"), JSON.stringify(latest));

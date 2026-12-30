@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileS
 import { join } from "node:path";
 import { z } from "zod";
 import { boardOrigin, boardTarget } from "../src/cloud-contract/environment.ts";
+import { dpapi } from "../src/cloud/credentials.ts";
 import { setupLink } from "../src/remote/installer.ts";
 
 const version = z.string().regex(/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}$/)
@@ -16,7 +17,17 @@ const policy = z.strictObject({
 });
 type Target = z.infer<typeof boardTarget>;
 type Channel = z.infer<typeof policy>["channel"];
-const filename = "WorktreeBoard-x64-setup.exe";
+// 個人用の確定記録は公開情報のみ。Web 単独配備では秘密鍵を開かない。
+export const personalRelease = z.strictObject({
+  target: boardTarget, version: version.refine(v => v.startsWith("1.0.")),
+  publicKey: z.string().min(64).max(1024), sha256: digest,
+});
+export type PersonalRelease = z.infer<typeof personalRelease>;
+export function currentRelease(dir: string) {
+  const path = join(dir, "current.dpapi");
+  if (existsSync(path)) return personalRelease.parse(JSON.parse(dpapi(read(path, 8192), false).toString()));
+}
+export const filename = "WorktreeBoard-x64-setup.exe";
 const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
 function requireValid(valid: unknown): asserts valid {
@@ -70,7 +81,7 @@ function inspectExe(file: string, tag: string, binding: string, publisher?: stri
   const result = execFileSync(join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe"),
     ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20000, windowsHide: true,
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, WTB_INSPECT: file } });
-  requireValid(result.trim() === [publisher ? "Worktree Board" : "Worktree Board Probe", tag, binding, publisher ?? ""].join("|"));
+  requireValid(result.trim() === [binding.startsWith("test-") ? "Worktree Board Probe" : "Worktree Board", tag, binding, publisher ?? ""].join("|"));
 }
 
 export function inspectArchive(root: string, target: Target, channel: Channel, output?: string) {
@@ -80,10 +91,28 @@ export function inspectArchive(root: string, target: Target, channel: Channel, o
   if (channel === "test") requireValid(!config.publisher && target.projectId === "fictional-board" &&
     target.boardDomain === "board.example.com" && target.region === "asia-northeast1");
   else requireValid(config.publisher && target.projectId !== "fictional-board" && !target.boardDomain.endsWith(".example.com"));
+  return inspectFiles(root, target, channel, config, output);
+}
+
+export function addPersonal(root: string, target: Target, out: string, candidate?: PersonalRelease) {
+  const entry = candidate ? personalRelease.parse(candidate) : currentRelease(root);
+  if (!entry) return;
+  requireValid(JSON.stringify(entry.target) === JSON.stringify(boardTarget.parse(target)) &&
+    target.projectId !== "fictional-board" && !target.boardDomain.endsWith(".example.com"));
+  requireValid(!existsSync(join(out, "downloads")) && !existsSync(join(out, "updates")));
+  inspectFiles(root, target, "personal", {
+    current: entry.version, releases: [{ version: entry.version, sha256: entry.sha256 }], publicKey: entry.publicKey,
+  }, out);
+}
+
+function inspectFiles(root: string, target: Target, channel: Channel | "personal",
+  config: Pick<z.infer<typeof policy>, "current" | "releases" | "publicKey" | "publisher">, output?: string) {
+  const dest = JSON.stringify(boardTarget.parse(target));
   const archive = join(root, "windows");
   const tags = config.releases.map(item => item.version);
   requireValid(new Set(tags).size === tags.length && tags.includes(config.current));
-  directory(archive, tags);
+  if (channel === "personal") requireValid(lstatSync(archive).isDirectory());
+  else directory(archive, tags);
   const origin = boardOrigin(target.boardDomain);
   let latest;
   for (const item of config.releases) {

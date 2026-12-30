@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { createInterface } from "node:readline/promises";
 import { deploySettings } from "./config.ts";
 import { databasePath } from "../src/git/storage.ts";
-import { addWindows } from "./windows.ts";
+import { addPersonal, addWindows, type PersonalRelease } from "./windows.ts";
 import { buildWeb } from "./web.ts";
 
 const source = [
@@ -16,7 +16,7 @@ const source = [
     "cloud-contract/automatic", "cloud-contract/connect", "cloud-contract/personal", "cloud-contract/graph", "cloud-contract/progress", "cloud-contract/view", "cloud-contract/viewers", "cloud-contract/push", "cloud-contract/sync"].map(k => "functions/lib/src/" + k + ".js"),
 ];
 
-export async function stage(root: string, project: string, inspect: (path: string) => Promise<void>, channel: "test" | "production" = "production") {
+export async function stage(root: string, project: string, inspect: (path: string) => Promise<void>, channel: "test" | "production" | PersonalRelease = "production") {
   const config = (name: string) => JSON.parse(
     readFileSync(join(root, "production", "firebase-" + name + ".json"), "utf8").replace(/^\uFEFF/, ""),
   );
@@ -42,7 +42,9 @@ export async function stage(root: string, project: string, inspect: (path: strin
       rule.source === "/updates/**" && rule.headers.some(h => h.key === "Cache-Control" && h.value === "no-cache, must-revalidate"))) {
       throw new Error("更新情報の再検証が必要です。");
     }
-    addWindows(join(root, "production"), values.target, out, values.windowsRequired, channel);
+    addWindows(join(root, "production"), values.target, out, values.windowsRequired, channel === "test" ? "test" : "production");
+    if (channel !== "test") addPersonal(join(root, "personal"), values.target, out,
+      channel === "production" ? undefined : channel);
     await inspect(path);
   } finally {
     if (existsSync(path) && dirname(path) === parent && basename(path) === name && realpathSync.native(path) === path) {

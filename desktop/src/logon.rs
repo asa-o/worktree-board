@@ -2,7 +2,7 @@ use std::env;
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-pub const NAME: &str = "WorktreeBoardW1";
+pub const NAME: &str = if option_env!("WTB_RELEASE_PERSONAL").is_some() { "WorktreeBoard" } else { "WorktreeBoardW1" };
 
 // Tauri の自動起動プラグインは状態照会に使う。書き込みは HKCU の自分の値だけに絞る。
 fn read(root: &Key) -> Result<Option<String>, ()> {

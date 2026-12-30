@@ -2,7 +2,7 @@
 
 [設計書](windows-setup.md) ｜ [全体計画](implementation-plan.md) ｜ [現在の運用](firebase-operations.md) ｜ [Firebase の作業指針](firebase-handoff.md)
 
-**W5 の配備準備と W6 の自動更新を隔離環境で確認。W7 は公開保留。** [検証結果](windows-results.md)、[専用 VM の手順](../desktop/vm-check.md)、[公開までに必要な作業](windows-release.md)を参照。W0〜W3 で新規 PC の導入と次回の自動接続、W4 で製品連携と既存 PC の移行、W5〜W7 で署名付き配布と更新・復旧を完成させる。作業単位ごとに試験、結果、未確認事項を添えてコミットする。
+**個人利用の方針**　[配布元1台からの更新](windows-release.md)を採用。W5 での採番・署名・配備物の選択は自動化し、W6 の自動更新を利用する。Windows 発行元証明書の購入、手作業での版管理と鍵交代は対象外。以下は開発用の試験計画であり、普段の配備作業は [配布コマンド](../desktop/deploy.ts) にまとめる。[検証結果](windows-results.md) ｜ [専用 VM の試験](../desktop/vm-check.md)
 
 ## 完成時の通し試験
 
@@ -75,7 +75,7 @@ W5 は W1 の配布物の形式を決めた時点で着手できる。W3 まで�
 ### W7　運用と公開の判定
 
 - 一時配布先から新規・既存の2台で通し試験を行う。閲覧専用端末、旧 Web タブ、長期停止した PC、更新を撤回した直後、修正版の再配布も含める。
-- [導入・停止・復旧](firebase-operations.md)、[設定の保存場所](firebase-environment.md)、[製品連携](phase-5.md)、[README](../README.md)を実装に合わせて更新する。広幅と狭幅の画像は架空の画面を使い、署名鍵の交代、更新停止、修復、解除の手順を残す。
+- [導入・停止・復旧](firebase-operations.md)、[設定の保存場所](firebase-environment.md)、[製品連携](phase-5.md)、[README](../README.md)を実装に合わせる。広幅と狭幅の画像は架空の画面を使う。
 - 署名・公開範囲、データ保全、互換性、実機の判定を記録する。検査に失敗した配布物は公開しない。実際の配備、普段使う PC やエージェントへの適用は対象が指定された依頼で行う。
 
 ## 受け入れ試験
