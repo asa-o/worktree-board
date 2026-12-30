@@ -71,6 +71,7 @@ test("Firebase の起動 URL で PC の一覧を開き、共有を切り替え�
   await settings.getByRole("button", { name: "設定を閉じる" }).click();
   await toggle.waitFor();
   assert.equal(page.url(), origin + "/");
+  assert.match((await page.locator(".computer-frame").getAttribute("allow")) ?? "", /\bloopback-network\b/);
   assert.equal(await board.locator(".row").count(), 104);
   const out = join(import.meta.dirname, "../../.local/remote");
   mkdirSync(out, { recursive: true });
@@ -109,6 +110,27 @@ test("Firebase の起動 URL で PC の一覧を開き、共有を切り替え�
   await viewer.getByLabel("起動 URL", { exact: true }).fill(server.launch);
   await viewer.getByRole("button", { name: "接続する", exact: true }).click();
   await viewer.frameLocator(".computer-frame").locator('[role=switch][aria-checked=true]').waitFor();
+  // PC 再起動後の古い URL と、接続そのものに応答がない場合を区別する。
+  await viewer.evaluate(() => {
+    const key = "board.pc";
+    sessionStorage.setItem(key, sessionStorage.getItem(key)!.replace(/\.[\w-]{43}$/, "." + "x".repeat(43)));
+  });
+  await viewer.reload();
+  await viewer.getByRole("heading", { name: "この起動 URL は使えません" }).waitFor();
+  assert.equal(await viewer.evaluate(() => sessionStorage.getItem("board.pc")), null);
+  assert.equal(await viewer.locator(".computer-frame").count(), 0);
+  for (const width of [1440, 390, 320]) {
+    await viewer.setViewportSize({ width, height: 820 });
+    assert.equal(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    if (width === 390) await viewer.locator("main.empty:visible").screenshot({ path: join(out, "pc-reconnect.png") });
+  }
+  await viewer.getByRole("button", { name: "起動 URL を入力" }).click();
+  await viewer.getByLabel("起動 URL", { exact: true }).fill(server.launch);
+  await viewer.route(server.origin + "/pc", route => route.abort(), { times: 1 });
+  await viewer.getByRole("button", { name: "接続する", exact: true }).click();
+  await viewer.getByRole("button", { name: "再接続", exact: true }).click({ timeout: 15000 });
+  await viewer.frameLocator(".computer-frame").locator('[role=switch][aria-checked=true]').waitFor();
+  assert.equal(sharing.api().bindings[0]?.status, "active");
   await viewer.close();
   await page.bringToFront();
   await board.getByRole("button", { name: "ログアウト" }).click();

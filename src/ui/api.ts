@@ -19,7 +19,7 @@ function credentials() {
 // PC の画面は Firebase への送信とは別のオリジンに置く。鍵・作業データは親へ返さない。
 export const embedded = location.pathname === "/pc";
 let hosting = "";
-export function notifyHost(action: "ready" | "all" | "notices" | "logout" | "manage") {
+export function notifyHost(action: "ready" | "expired" | "all" | "notices" | "logout" | "manage") {
   if (hosting) window.parent.postMessage({ board: action }, hosting);
 }
 async function connect() {
@@ -30,6 +30,11 @@ async function connect() {
     const response = await fetch("/pc/connect", {
       method: "POST", headers: { authorization: "Bearer " + invitation }, redirect: "error", mode: "same-origin",
     });
+    if (response.status === 401) {
+      hosting = (await response.json()).hosting;
+      notifyHost("expired");
+      return;
+    }
     if (!response.ok) return;
     const result = await response.json();
     hosting = result.hosting;
@@ -37,7 +42,8 @@ async function connect() {
     return result.token;
   } catch { return; }
 }
-const authorization = "Bearer " + (embedded ? await connect() : credentials());
+const key = embedded ? await connect() : credentials();
+const authorization = "Bearer " + key;
 const unauthorized = "起動時に表示された URL を開き直してください。";
 export type Save = (path: string, input: object, method?: "POST" | "PATCH") => Promise<void>;
 
@@ -108,6 +114,7 @@ export function useBoard(history: boolean, selected: string | null) {
     }
   });
   useEffect(() => {
+    if (!key) return setError(unauthorized);
     const controller = new AbortController();
     const path = history ? "history" : "overview";
     let current: Board | undefined;

@@ -1,6 +1,6 @@
 import { ProjectGraphs } from "./Graphs.tsx";
 import { useNavigation } from "./navigation.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { Bell, GitBranch, GitGraph, LayoutGrid, LogOut, Monitor, RefreshCw, Settings2 } from "lucide-react";
@@ -39,6 +39,8 @@ function Board({ leave }: { leave: () => void }) {
   const pc = useComputer();
   const nav = useNavigation(!!pc.link);
   const [connecting, connect] = useState(false);
+  // 同じ起動 URL を入力し直したときも、新しいフレームで接続をやり直す。
+  const [attempt, retry] = useReducer((n: number) => n + 1, 0);
   const [group, choose] = useState("");
   const motion = useMotion(!!view);
   const rows = view ? combine(view, now, !!error) : [];
@@ -71,7 +73,8 @@ function Board({ leave }: { leave: () => void }) {
     go({ tab: "作業" }, true);
   }
   return <>
-    {pc.link && <ComputerFrame link={pc.link} key={pc.link.src} nav={nav} leave={leave} disconnect={disconnect} />}
+    {pc.link && <ComputerFrame key={attempt} link={pc.link} nav={nav} leave={leave}
+      disconnect={disconnect} retry={retry} enterUrl={() => connect(true)} />}
     {banner && <button className="primary banner" onClick={() => { open(banner); setBanner(""); }}>確認が必要な作業があります</button>}
     <div hidden={!!computer} className="layout viewer" data-motion={motion.animate ? "on" : "off"}>
       <nav aria-label="ボード">
@@ -131,7 +134,7 @@ function Board({ leave }: { leave: () => void }) {
       </main>
     </div>
     {connecting && <Connect pc={pc} close={() => connect(false)} connected={() => {
-      connect(false); go({ tab: "この PC", notice: "" });
+      connect(false); retry(); go({ tab: "この PC", notice: "" }, tab === "この PC");
     }} />}
   </>;
 }

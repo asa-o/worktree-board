@@ -118,7 +118,9 @@ export async function serve(service: BoardService, port: number, files = assets(
   const server = createServer(async (request, response) => {
     const { headers, method, url } = request;
     response.setHeader("Cache-Control", "no-store");
-    response.setHeader("Referrer-Policy", "no-referrer");
+    // Firefox は no-referrer だと、この PC 内の POST でも Origin を null にする。
+    // 外部への参照元送信を止めたまま、接続と更新の送信元を照合する。
+    response.setHeader("Referrer-Policy", "same-origin");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     const frame = hosting && url === "/pc" && method === "GET";
@@ -135,8 +137,9 @@ export async function serve(service: BoardService, port: number, files = assets(
         throw new RequestError(403, "許可されていない接続です。");
       }
       // 親には API の鍵を渡さない。埋め込み先の同一オリジンからだけ起動情報を交換できる。
-      if (hosting && url === "/pc/connect" && method === "POST" &&
-          headers["sec-fetch-site"] === "same-origin" && headers.authorization === "Bearer " + invitation) {
+      if (hosting && url === "/pc/connect" && method === "POST" && headers["sec-fetch-site"] === "same-origin") {
+        // 起動し直すと以前の URL は使えない。接続先にだけ失効を通知できるようにする。
+        if (headers.authorization !== "Bearer " + invitation) return json(401, { hosting });
         return json(200, { token, hosting });
       }
       const asset = files.get(frame ? "/" : url!);
