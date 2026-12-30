@@ -54,16 +54,26 @@ test("C24〜C26・C30 両起点、同時要求・期限・制限、版の変化�
   await call(secret, "v2/roots", root);
   assert.equal((await send({ job: continuation })).status, 409);
   assert.equal((await (await request({ ...q, cursor: ready.next })).json()).status, "changed");
-  for (let i = 0; i < 3; i++) assert.equal((await request(work(i))).status, 200);
+  // 旧版の依頼は枠を消費せず、有効な4件までは受け付ける。
+  for (let i = 0; i < 4; i++) assert.equal((await request(work(i))).status, 200);
   const overloaded = await request(work(4));
   assert.equal(overloaded.status, 429);
   assert.equal(overloaded.headers.get("retry-after"), "15");
   const db = database();
+  // 待機中に先頭の作業場所が消えても後続の依頼を確保できる。
+  const removed = await (await request(work(0))).json();
+  assert.ok(removed.id);
+  assert.equal((await call(secret, "v2/sync", { ...example, ...pc.base, v: 2, seq: 2,
+    rows: rows.slice(1), signals: [], details: null })).status, 200);
+  const waiting = await take();
+  assert.equal(waiting.placeId, rows[1]!.placeId);
+  assert.equal((await db.doc("graphRequests/" + removed.id).get()).get("active"), false);
+  assert.equal((await call(token, "v2/queries/" + removed.id)).status, 403);
+  assert.equal((await request(work(4))).status, 200);
   const when = Date.now() + 91000;
   const late = await readPage(db, work(4), when, true);
   assert.equal(late.status, "pending");
   if ("id" in late) assert.equal((await checkRequest(db, late.id, when + 90000)).status, "expired");
-  const waiting = await take();
   await call(token, "revoke", { deviceId });
   assert.equal((await call(token, "v2/queries/" + ticket.id)).status, 403);
   assert.equal((await send({ job: waiting })).status, 403);

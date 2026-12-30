@@ -55,6 +55,33 @@ async function cached(db: Firestore, tx: Transaction, key: string, q: Query, now
   return { status: "ready", page, next: doc.get("next"), version: doc.get("version"), at: doc.get("at") };
 }
 
+// 認証済みの PC ごとに、消えた起点と旧版の依頼を取り除く。空きがある受付時は再読込を省く。
+async function queue(db: Firestore, tx: Transaction, pc: Stored, now: number, enqueue: boolean) {
+  const list = await tx.get(db.collection("graphRequests").where("deviceId", "==", pc.deviceId)
+    .where("active", "==", true).where("deadline", ">", iso(now)).orderBy("deadline").limit(4));
+  if (enqueue && list.size < 4) return list.docs;
+  const stale = [], live = [];
+  for (const doc of list.docs) {
+    const r = doc.data() as RequestRecord;
+    if (pc.slots[r.slotId] && r.target.slotId === r.slotId) {
+      try {
+        const current = await validate(db, tx, r.target, now);
+        if (current.pc.deviceId === pc.deviceId && current.version === r.version) {
+          live.push(doc);
+          continue;
+        }
+      } catch (error) {
+        // 個別の失効だけを除外する。認証失敗や DB 障害は握りつぶさない。
+        if (!(error instanceof Refusal && error.status === 403)) throw error;
+      }
+    }
+    stale.push(doc);
+  }
+  // Firestore のトランザクションでは全ての読み取りを先に終える。
+  for (const doc of stale) tx.update(doc.ref, { active: false, error: "unavailable" });
+  return live;
+}
+
 export async function readPage(db: Firestore, input: unknown, now: number, enqueue: boolean) {
   const q: Query = enqueue ? query.parse(input) : lookup.parse(input);
   return db.runTransaction(async tx => {
@@ -80,11 +107,10 @@ export async function readPage(db: Firestore, input: unknown, now: number, enque
     // 同じ PC のキューを直列化し、重複と4件の上限を同一トランザクションで判定する。
     const lock = db.doc("graphQueues/" + pc.deviceId);
     await tx.get(lock);
-    const jobs = await tx.get(requests.where("deviceId", "==", pc.deviceId).where("active", "==", true)
-      .where("deadline", ">", iso(now)).limit(4));
-    const same = jobs.docs.find(j => j.get("key") === key);
+    const jobs = await queue(db, tx, pc, now, true);
+    const same = jobs.find(j => j.get("key") === key);
     if (same) return pending(same.id, same.get("deadline"));
-    if (jobs.size >= 4) throw new Refusal(429);
+    if (jobs.length >= 4) throw new Refusal(429);
     const requestId = randomUUID(), deadline = iso(now + 90000);
     const record: RequestRecord = { deviceId: pc.deviceId, slotId: q.slotId, target: q, key, version,
       offset, deadline, active: true, available: iso(now), expiresAt: deadline };
@@ -111,16 +137,12 @@ export async function claim(db: Firestore, input: unknown, secret: string, now: 
   return db.runTransaction(async tx => {
     const pc = (await tx.get(db.doc("devices/" + deviceId))).data() as Stored | undefined;
     authenticate(pc, secret, { deviceId });
-    const list = await tx.get(db.collection("graphRequests").where("deviceId", "==", deviceId)
-      .where("active", "==", true).where("deadline", ">", iso(now)).orderBy("deadline").limit(4));
-    for (const doc of list.docs) {
+    for (const doc of await queue(db, tx, pc, now, false)) {
       const r = doc.data() as RequestRecord;
-      if (r.available > iso(now) || !pc.slots[r.slotId]) continue;
-      const { version } = await validate(db, tx, r.target, now);
-      if (version !== r.version) continue;
+      if (r.available > iso(now)) continue;
       const lease = randomUUID(), until = iso(Math.min(now + 30000, Date.parse(r.deadline)));
       const { kind, placeId } = r.target;
-      const value = job.parse({ slotId: r.slotId, version, kind, ...(placeId && { placeId }), offset: r.offset, requestId: doc.id, lease, until });
+      const value = job.parse({ slotId: r.slotId, version: r.version, kind, ...(placeId && { placeId }), offset: r.offset, requestId: doc.id, lease, until });
       tx.update(doc.ref, { lease, available: until });
       return { job: value };
     }

@@ -8,6 +8,7 @@ import { hash } from "./credentials.ts";
 
 export function setupTimeline(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS milestones(seq INTEGER PRIMARY KEY AUTOINCREMENT, slot TEXT, id TEXT UNIQUE, payload TEXT);
+    CREATE INDEX IF NOT EXISTS milestones_by_slot ON milestones(slot,seq);
     CREATE TABLE IF NOT EXISTS recent(slot TEXT, place TEXT, git TEXT, activity TEXT, PRIMARY KEY(slot,place));`);
 }
 
@@ -55,8 +56,10 @@ export function collectTimeline(db: DatabaseSync, source: DatabaseSync, b: Bindi
       heads.get(placeId)]));
     const activity = hash(JSON.stringify(detail?.activity ?? r.activity, (k, v) => k === "at" ? undefined : v));
     const state = { placeId, at, ...(detail && { detail }) };
-    if (gap) add({ placeId, at, kind: "gap" });
-    if (!before || gap) add({ ...state, kind: "initial", task: r.task, text: r.text, git: r.git, activity: r.activity });
+    // 観測済みの場所で読み取り位置自体が失われた場合も、空白期間を隠さない。
+    const missing = gap || (!previous && !!before);
+    if (missing) add({ placeId, at, kind: "gap" });
+    if (!before || missing) add({ ...state, kind: "initial", task: r.task, text: r.text, git: r.git, activity: r.activity });
     else {
       if (before.git !== git) add({ ...state, kind: "git", git: r.git, text: r.text });
       if (before.activity !== activity) add({ ...state, kind: "activity", activity: r.activity });
@@ -66,9 +69,10 @@ export function collectTimeline(db: DatabaseSync, source: DatabaseSync, b: Bindi
   db.prepare("INSERT OR REPLACE INTO cursor VALUES(?,'timeline',?,?)").run(slot, tail?.seq ?? 0, tail?.request_id ?? "");
 }
 
-export function eventBatch(db: DatabaseSync, deviceId: string) {
+export function eventBatch(db: DatabaseSync, deviceId: string, deferred: readonly string[] = []) {
   const next = db.prepare(`SELECT m.slot FROM milestones m JOIN binding b ON b.slot=m.slot
-    WHERE b.status='active' AND b.paired=1 AND b.last>0 ORDER BY m.seq LIMIT 1`).get();
+    WHERE b.status='active' AND b.paired=1 AND b.last>0
+      AND m.slot NOT IN (SELECT value FROM json_each(?)) ORDER BY m.seq LIMIT 1`).get(JSON.stringify(deferred));
   if (!next) return;
   const items: Milestone[] = [];
   const body = { v: 2, deviceId, slotId: next.slot, items };

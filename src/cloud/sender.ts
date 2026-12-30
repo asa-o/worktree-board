@@ -96,11 +96,14 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
   }
   let history: AbortController | undefined;
   let historyAfter = 0;
+  const deferred = new Map<string, number>();
   async function sendEvents() {
     if (closed || history || Date.now() < historyAfter) return;
     try {
       if (identity(file) !== key.fileId || db.prepare("SELECT 1 FROM binding WHERE status='retiring'").get()) return;
-      const body = eventBatch(db, key.deviceId);
+      const now = Date.now();
+      for (const [slot, until] of deferred) if (until <= now) deferred.delete(slot);
+      const body = eventBatch(db, key.deviceId, [...deferred.keys()]);
       if (!body) return;
       history = new AbortController();
       const response = await fetch(endpoint(key.target, "ingest").replace(/v1\/$/, "v2/events"), {
@@ -108,7 +111,11 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
         headers: { Authorization: "Bearer " + key.secret, "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       if (!response.ok) {
-        historyAfter = Date.now() + retryDelay(2, response.headers.get("Retry-After"), Date.now());
+        const at = Date.now();
+        const until = at + retryDelay(2, response.headers.get("Retry-After"), at);
+        // 枠固有の拒否はほかの時系列を止めない。過負荷や通信障害は送信全体で待つ。
+        if ([400, 403, 409, 413].includes(response.status)) deferred.set(body.slotId, until);
+        else historyAfter = until;
         return;
       }
       const result = await response.json();
