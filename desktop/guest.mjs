@@ -134,6 +134,13 @@ async function configurations() {
   assert.equal(readFileSync(join(codex, "config.toml"), "utf8"), "");
   assert.deepEqual(JSON.parse(readFileSync(join(codex, "hooks.json"), "utf8")), {});
   assert.deepEqual(JSON.parse(readFileSync(join(claude, "settings.json"), "utf8")), {});
+  // 解除処理の試験用に1種類だけ再追加し、一部を利用者が変更する。
+  await configure("codex", "hooks", "add", "apply");
+  const path = join(codex, "hooks.json");
+  const hooks = JSON.parse(readFileSync(path, "utf8"));
+  hooks.hooks.Stop[0].hooks[0].timeout = 7;
+  hooks.sample = true;
+  writeFileSync(path, JSON.stringify(hooks));
   result.settings = 4;
 }
 

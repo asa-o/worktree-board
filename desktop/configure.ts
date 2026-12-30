@@ -1,3 +1,5 @@
+import { removeConnections } from "../src/board/remove.ts";
+import { boardOrigin, boardTarget } from "../src/cloud-contract/environment.ts";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { desktopPlan } from "../src/activity/desktop.ts";
@@ -46,18 +48,24 @@ try {
   const [, , product, kind, mode] = process.argv;
   const { LOCALAPPDATA, USERPROFILE, CODEX_HOME, CLAUDE_CONFIG_DIR } = process.env;
   if (process.stdin.isTTY || process.stdout.isTTY || !LOCALAPPDATA || !USERPROFILE) throw new Error();
+  const homes = { profile: USERPROFILE, ...(CODEX_HOME !== undefined && { codex: CODEX_HOME }),
+    ...(CLAUDE_CONFIG_DIR !== undefined && { claude: CLAUDE_CONFIG_DIR }) };
+  const bridge = join(import.meta.dirname, "../../worktree-board-bridge.exe");
   if (product === "location" && process.argv.length === 3) await choose(LOCALAPPDATA);
-  else {
+  else if (product === "uninstall" && process.argv.length === 3) {
+    const options = savedLocation(LOCALAPPDATA);
+    const target = boardTarget.parse(JSON.parse(__BOARD_TARGET__));
+    if (options) removeConnections(LOCALAPPDATA, boardOrigin(target.boardDomain), options.file, bridge, homes);
+  } else {
     if (process.argv.length !== 5 || (product !== "codex" && product !== "claude") ||
         (kind !== "hooks" && kind !== "mcp") || (mode !== "add" && mode !== "remove")) throw new Error();
-    const plan = desktopPlan({ profile: USERPROFILE, ...(CODEX_HOME !== undefined && { codex: CODEX_HOME }),
-      ...(CLAUDE_CONFIG_DIR !== undefined && { claude: CLAUDE_CONFIG_DIR }) }, product, kind, mode === "remove",
-      savedLocation(LOCALAPPDATA)?.file ?? boardFile(), join(import.meta.dirname, "../../worktree-board-bridge.exe"));
+    const plan = desktopPlan(homes, product, kind, mode === "remove", savedLocation(LOCALAPPDATA)?.file ?? boardFile(), bridge);
     if (!plan.apply) reply("notice", plan.message);
     else if (await confirm(plan.message)) reply("notice", plan.apply());
   }
 } catch (error) {
-  if (process.argv[2] === "location") reply("notice", error instanceof WriterBusy ?
+  if (process.argv[2] === "uninstall") process.exitCode = 1;
+  else if (process.argv[2] === "location") reply("notice", error instanceof WriterBusy ?
     "同じボードが使用中です。手動起動版を通常終了してからもう一度開いてください。" :
     "保存先を確認できません。以前のリンク、DB、接続先と控えの保存場所を確認してください。");
   else reply("notice", "変更できません。ボードの起動、製品の設定元、独立した MCP 設定や控えの有無、確認後の変更を確認してください。");

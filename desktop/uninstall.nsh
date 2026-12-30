@@ -40,10 +40,16 @@ Section "Uninstall"
   !insertmacro CheckVersion "0.0.1"
   !insertmacro CheckVersion "0.0.2"
   IfSilent approved
-  MessageBox MB_YESNO|MB_DEFBUTTON2 "常駐アプリと製品連携を終了しましたか？$\r$\nプログラムとログオン登録を削除します。DB、設定、受信箱、旧リンクの控えは残ります。" IDYES approved
+  MessageBox MB_YESNO|MB_DEFBUTTON2 "常駐アプリと連携先の製品を終了しましたか？$\r$\nこのボードのブラウザ許可、追加したままの連携、プログラムとログオン登録を解除します。DB、他の設定、受信箱、控えは残ります。" IDYES approved
   SetErrorLevel 2
   Quit
 approved:
+  System::Call 'kernel32::SetEnvironmentVariableW(w "NODE_OPTIONS", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "NODE_PATH", p 0)'
+  nsExec::ExecToStack /TIMEOUT=30000 '"$INSTDIR\versions\0.0.1\node.exe" --disable-warning=ExperimentalWarning "$INSTDIR\versions\0.0.1\configure.mjs" uninstall'
+  Pop $0
+  Pop $1
+  StrCmp $0 "0" 0 blocked
   SetRegView 64
   ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WorktreeBoardW1"
   StrCmp $1 '"$INSTDIR\worktree-board.exe" --logon' 0 +2

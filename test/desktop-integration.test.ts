@@ -1,3 +1,6 @@
+import { randomBytes } from "node:crypto";
+import { permissionStore, serializeKey } from "../src/board/permissions.ts";
+import { removeConnections } from "../src/board/remove.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -92,3 +95,33 @@ test("T14 製品別の指定ホームに限り、別設定・資格・他の MCP
   assert.equal(existing.apply, undefined);
   assert.throws(() => desktopPlan({ ...homes, codex: "relative" }, "codex", "hooks", false, db, bridge));
 });
+
+test("T15 解除では同じ保存先とサイトの許可を失効し、自分の変更していない定義だけを外す",
+  { skip: process.platform !== "win32" }, t => {
+    const { data } = gitLab(t);
+    const file = join(data, "board.sqlite");
+    const bridge = join(data, "worktree-board-bridge.exe");
+    writeFileSync(file, "db");
+    writeFileSync(bridge, "");
+    const homes = { profile: data, codex: join(data, "codex") };
+    mkdirSync(homes.codex);
+    const hooks = join(homes.codex, "hooks.json");
+    const add = desktopPlan(homes, "codex", "hooks", false, file, bridge);
+    add.apply!();
+    const installed = JSON.parse(readFileSync(hooks, "utf8"));
+    installed.hooks.Stop[0].hooks[0].timeout = 7;
+    installed.note = "後から追加";
+    writeFileSync(hooks, JSON.stringify(installed));
+    const site = "https://board.example.com";
+    const other = "https://another.example.com";
+    for (const origin of [site, other]) {
+      const access = permissionStore(file, origin, data);
+      access.save(47001, [{ id: randomBytes(32).toString("base64url"), client: serializeKey(access.key) }]);
+    }
+    assert.equal(removeConnections(data, site, file, bridge, homes), 1);
+    assert.equal(permissionStore(file, site, data).permits.length, 0);
+    assert.equal(permissionStore(file, other, data).permits.length, 1);
+    assert.deepEqual(JSON.parse(readFileSync(hooks, "utf8")), { hooks: { Stop: installed.hooks.Stop }, note: "後から追加" });
+    assert.equal(removeConnections(data, site, file, bridge, homes), 0);
+    assert.equal(readFileSync(file, "utf8"), "db");
+  });
