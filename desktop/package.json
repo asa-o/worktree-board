@@ -1,0 +1,13 @@
+{
+  "name": "worktree-board-probe",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "rolldown": "1.6.0"
+  },
+  "scripts": {
+    "check": "tsc -p . && node --check build.mjs && node --check guest.mjs && node --test browser.test.ts",
+    "build": "npm --prefix .. run build && node build.mjs"
+  }
+}

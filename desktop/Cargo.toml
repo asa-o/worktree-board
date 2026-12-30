@@ -1,0 +1,17 @@
+[package]
+name = "board-probe"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+tauri = { version = "=2.13.1", default-features = false, features = ["wry", "custom-protocol"] }
+minisign-verify = "0.2"
+base64 = "0.22"
+
+[profile.release]
+opt-level = 1
+strip = true

@@ -1,0 +1,7 @@
+{
+  "productName": "Worktree Board Probe",
+  "version": "0.0.1",
+  "identifier": "com.example.worktree-board-probe",
+  "app": { "windows": [] },
+  "bundle": { "active": false, "icon": ["target/probe.ico"] }
+}

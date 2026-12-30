@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { rolldown } from "rolldown";
+
+const cwd = import.meta.dirname;
+const root = dirname(cwd);
+const env = { ...process.env };
+for (const key of Object.keys(env)) {
+  if (/^(TAURI_|W0_|NODE_OPTIONS|NODE_PATH)/i.test(key)) delete env[key];
+}
+function run(program, args, silent = false) {
+  const result = spawnSync(program, args, { cwd, env, windowsHide: true,
+    stdio: silent ? "ignore" : "inherit", timeout: 900_000 });
+  if (result.status !== 0) throw new Error(program + " の実行に失敗しました。");
+}
+function check(program, args, prefix) {
+  const version = execFileSync(program, args, { cwd, env, windowsHide: true, encoding: "utf8" });
+  assert.ok(version.startsWith(prefix), prefix + " が必要です。");
+}
+const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+assert.equal(process.platform + "-" + process.arch, "win32-x64");
+assert.equal(process.version, "v24.18.1");
+assert.equal(hash(process.execPath), "ac51903c4c111815d52280b1fdcc8da067cbb37e2fe1a765097b85c3292c8582");
+const license = join(dirname(process.execPath), "LICENSE");
+assert.equal(hash(license), "d9c4eeda951d6d08f4aa1316b61aafcf67e6da5f79b18f8edeb56fa6abdc038c");
+check("rustc", ["-V"], "rustc 1.97.0 ");
+check("cargo", ["-V"], "cargo 1.97.0 ");
+check("makensis.exe", ["/VERSION"], "v3.11");
+const cli = join(cwd, "node_modules/@tauri-apps/cli/tauri.js");
+check(process.execPath, [cli, "--version"], "tauri-cli 2.13.1");
+const out = join(cwd, "out");
+mkdirSync(out, { recursive: true });
+const build = mkdtempSync(join(out, "w0-"));
+const vm = join(build, "input");
+const payload = join(build, "payload");
+mkdirSync(vm);
+mkdirSync(payload);
+copyFileSync(process.execPath, join(payload, "node.exe"));
+copyFileSync(license, join(payload, "NODE-LICENSE"));
+writeFileSync(join(payload, "target.json"), JSON.stringify({
+  projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com",
+}));
+const assets = join(root, "dist/assets");
+mkdirSync(join(payload, "dist/assets"), { recursive: true });
+copyFileSync(join(root, "dist/index.html"), join(payload, "dist/index.html"));
+for (const name of readdirSync(assets)) {
+  if (!/^[\w.-]+\.(?:js|css)$/.test(name)) throw new Error("未確認の画面資源です。");
+  copyFileSync(join(assets, name), join(payload, "dist/assets", name));
+}
+const bundle = await rolldown({ input: join(cwd, "entry.ts"), platform: "node", onwarn(warning, warn) {
+  if (warning.code === "UNRESOLVED_IMPORT") throw new Error("未解決の依存があります。");
+  warn(warning);
+} });
+try {
+  const result = await bundle.write({ dir: payload, format: "esm",
+    entryFileNames: "board.mjs", chunkFileNames: "lib-[hash].mjs" });
+  assert.ok(result.output.some(item => item.type === "chunk" && item.isDynamicEntry));
+  for (const item of result.output) {
+    assert.ok(item.type === "chunk" && !item.code.includes(root.replaceAll("\\", "/")));
+  }
+} finally { await bundle.close(); }
+
+const bin = resolve(cwd, env.CARGO_TARGET_DIR ?? "target", "release");
+const verify = join(vm, "verify.exe");
+const temp = mkdtempSync(join(tmpdir(), "board-w0-"));
+const key = join(temp, "probe.key");
+const signer = (...args) => run(process.execPath, [cli, "signer", ...args], true);
+try {
+  signer("generate", "--ci", "-w", key);
+  env.W0_PUBLIC_KEY = readFileSync(key + ".pub", "utf8").trim();
+  for (const version of ["0.0.1", "0.0.2"]) {
+    const dest = join(vm, version);
+    mkdirSync(dest);
+    env.TAURI_CONFIG = JSON.stringify({ version });
+    run("cargo", ["build", "--release", "--locked"]);
+    const loader = join(bin, "WebView2Loader.dll");
+    assert.equal(hash(loader), "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5");
+    copyFileSync(loader, join(payload, "WebView2Loader.dll"));
+    copyFileSync(join(bin, "board-probe.exe"), join(payload, "board-probe.exe"));
+    if (version === "0.0.1") copyFileSync(join(bin, "verify.exe"), verify);
+    run("makensis.exe", ["/V2", "/INPUTCHARSET", "UTF8", "/DVERSION=" + version,
+      "/DDEST=" + dest, "/DPAYLOAD=" + payload, "probe.nsi"]);
+    const file = join(dest, "BoardProbe-x64.exe");
+    signer("sign", "-f", key, "-p", "", "--app-version", version, file);
+    run(verify, [version, "check"]);
+    console.log(version, statSync(file).size, "バイト");
+  }
+} finally {
+  for (const file of [key, key + ".pub"]) {
+    try { unlinkSync(file); } catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  rmdirSync(temp);
+}
+
+// 新旧の一式入れ替えと署名後の変更を検査する。実行はしない。
+const bad = join(build, "negative");
+mkdirSync(join(bad, "0.0.2"), { recursive: true });
+const verifier = join(bad, "verify.exe");
+copyFileSync(verify, verifier);
+for (const version of ["0.0.1", "0.0.2"]) {
+  const bytes = readFileSync(join(vm, version, "BoardProbe-x64.exe"));
+  if (version === "0.0.2") bytes[100] ^= 1;
+  writeFileSync(join(bad, "0.0.2/BoardProbe-x64.exe"), bytes);
+  copyFileSync(join(vm, version, "BoardProbe-x64.exe.sig"), join(bad, "0.0.2/BoardProbe-x64.exe.sig"));
+  assert.equal(spawnSync(verifier, ["0.0.2", "check"], { stdio: "ignore", windowsHide: true }).status, 1);
+}
+console.log("試験版2つと署名拒否2件を確認しました。", build);

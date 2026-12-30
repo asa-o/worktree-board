@@ -1,0 +1,6 @@
+/gen/
+/target/
+/out/
+*.sig
+*.exe
+*.pub
