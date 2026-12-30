@@ -12,6 +12,16 @@
 
 [狭い画面の例](docs/board-narrow.png) ｜ [Firebase の導入と更新](docs/firebase-operations.md) ｜ [設定の配置と公開範囲](docs/firebase-environment.md)
 
+## Windows アプリの設計案
+
+次期版は Tauri 2 で常駐し、Git とエージェントの監視を続けながら「この PC」と「全 PC」を一つのウィンドウで切り替えます。Android は Kotlin で共有内容を閲覧する設計です。現在利用できるのは Web 版です。
+
+[Windows の機能と構成](docs/windows-app.md) ｜ [Firestore と Android](docs/windows-sync.md) ｜ [実装順と受け入れ試験](docs/windows-plan.md)
+
+![Windows の画面案。架空の3台の作業と選択した作業の詳細](docs/windows-wide.png)
+
+[狭い画面の例](docs/windows-narrow.png) ｜ [操作できる画面案](docs/windows-preview.html)は HTML ファイルを保存してブラウザで開けます。架空のデータだけを使い、実際の Git 操作や外部通信は行いません。
+
 ## 個人用の自動共有を始める
 
 1. 開発 PC の起動 URL から「この PC」→「共有 オフ」または「共有設定」を開きます。対象と標準項目を確認し、「この PC で自動共有を使う」を選びます。旧閲覧者の許可が残るときは、先に所有者が「共有管理」で対象を確認して個人用に移行します。
