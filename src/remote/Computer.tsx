@@ -61,25 +61,29 @@ export function Connect({ pc, close, connected }: { pc: Computer; close: () => v
   </dialog>;
 }
 
-export function ComputerFrame({ link, nav, leave, disconnect }: {
-  link: Link; nav: Navigation; leave: () => void; disconnect: () => void;
+export function ComputerFrame({ link, nav, leave, disconnect, retry, enterUrl }: {
+  link: Link; nav: Navigation; leave: () => void; disconnect: () => void; retry: () => void; enterUrl: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [ready, show] = useState(false);
-  const [retry, warn] = useState(false);
+  const [state, setState] = useState<"waiting" | "slow" | "expired" | "ready">("waiting");
+  const ready = state === "ready";
   const visible = nav.page.tab === "この PC";
   useEffect(() => {
-    if (ready) return;
-    const timer = setTimeout(() => warn(true), 7000);
+    if (state !== "waiting") return;
+    const timer = setTimeout(() => setState(current => current === "waiting" ? "slow" : current), 7000);
     return () => clearTimeout(timer);
-  }, [ready]);
+  }, [state]);
   useLayoutEffect(() => {
     function receive(event: MessageEvent) {
       if (event.origin !== link.origin || event.source !== frame.current?.contentWindow) return;
       if (event.data?.board === "ready") {
         invitation = undefined;
         try { sessionStorage.setItem(storage, link.fragment); } catch { /* 再読み込み時は起動 URL を使う */ }
-        show(true);
+        setState("ready");
+      }
+      if (!ready && event.data?.board === "expired") {
+        forgetComputer();
+        setState("expired");
       }
       if (!visible || !ready) return;
       switch (event.data?.board) {
@@ -93,12 +97,17 @@ export function ComputerFrame({ link, nav, leave, disconnect }: {
     return () => window.removeEventListener("message", receive);
   }, [nav, link, ready, visible, leave]);
   return <>
-    <iframe className="computer-frame" ref={frame} title="この PC のボード" hidden={!ready || !visible}
-      referrerPolicy="no-referrer" allow="clipboard-write; local-network-access" src={link.src}
-      sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" />
+    {state !== "expired" && <iframe className="computer-frame" ref={frame} title="この PC のボード" hidden={!ready || !visible}
+      referrerPolicy="no-referrer" allow="clipboard-write; loopback-network; local-network-access" src={link.src}
+      sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" />}
     {!ready && visible && <main className="empty">
-      <h2>この PC に接続中…</h2>
-      {retry && <p role="alert">接続を確認できません。PC での起動とブラウザのローカルネットワークへのアクセス許可を確認してください。</p>}
+      <h2>{state === "expired" ? "この起動 URL は使えません" : "この PC に接続中…"}</h2>
+      {state === "expired" && <p role="alert">この PC で <code>npm run board</code> を実行したときに表示された、最新の URL を入力してください。</p>}
+      {state === "slow" && <>
+        <p role="alert">この PC から応答がありません。ブラウザでこの端末へのアクセスを許可してください。許可済みの場合は、ボードが起動中か確認し、最新の起動 URL を使ってください。</p>
+        <button className="primary" onClick={retry}>再接続</button>
+      </>}
+      {state !== "waiting" && <button className={state === "expired" ? "primary" : "secondary"} onClick={enterUrl}>起動 URL を入力</button>}
       <button className="secondary" onClick={disconnect}>全 PC の共有データを見る</button>
       <button className="secondary" onClick={leave}>ログアウト</button>
     </main>}

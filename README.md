@@ -50,6 +50,8 @@ npm run board
 
 設定、SQLite、受信箱は既定で `%LOCALAPPDATA%\WorktreeBoard\` に保存します。版1〜5の DB には[版6への移行前に控えを作ります](docs/phase-5.md#更新と復旧)。画像のデータは試験専用です。
 
+**PC の再起動後に接続できないとき**は、ターミナルに表示された最新の URL を開きます。[「起動 URL を入力」から接続し直す](docs/pc-reconnect.png)こともできます。Firefox で端末へのアクセスを許可しても接続できない場合は、[PC 側も更新して再起動します](docs/firebase-operations.md#この-pc-に接続できないとき)。
+
 **デバッグ用のローカル起動** は `npm run board -- --local` です。Firebase への接続や送信を行わず、保存した共有設定も変更しません。接続先の設定がない場合や不正な場合も、案内を表示してこの方法で起動します。保存せずに試す場合は `npm run board -- --db :memory:` を使います。この場合はフックと進捗報告を受信せず、メモも終了時に消えます。
 
 [設定ファイルの指定、キーボード操作、API、検証結果](docs/phase-2.md)

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { chromium, type Page } from "playwright-core";
+import { chromium, firefox, type Page } from "playwright-core";
 import { receive } from "../src/activity/receive.ts";
 import { applyEvents } from "../src/activity/store.ts";
 import { publish } from "../src/activity/files.ts";
@@ -88,27 +88,60 @@ test("起動先を Firebase に統一し、デバッグ時は PC 内だけで開
   assert.equal((await launch()).hostname, "127.0.0.1");
 });
 
-test("別サイトの HTTPS 画面からこの PC のボードへ接続する", async t => {
-  const hosting = "https://board.example.invalid";
-  const server = await serve(samples(t, true), 0, undefined, undefined, hosting);
-  t.after(() => server.close());
-  const browser = await chromium.launch({ channel: process.env.BOARD_BROWSER ?? "chrome", headless: true });
-  t.after(() => browser.close());
-  const context = await browser.newContext();
-  await context.grantPermissions(["local-network-access"], { origin: hosting });
-  // ブラウザのオリジンと権限を再現し、外部のサイトには接続しない。
-  await context.route(hosting + "/**", route => route.fulfill({ contentType: "text/html", body:
-    '<iframe allow="clipboard-write; local-network-access" sandbox="allow-same-origin allow-scripts allow-forms" src="' +
-    server.origin + "/pc#" + new URL(server.launch).hash.split(".")[1] + '"></iframe>' }));
-  const page = await context.newPage();
-  page.setDefaultTimeout(8000);
-  await page.goto(hosting);
-  const frame = page.frameLocator("iframe");
-  await frame.getByRole("searchbox").waitFor();
-  await frame.locator(".row").first().waitFor();
-  assert.equal(await frame.locator(".row").count(), 104);
-  assert.ok(await page.evaluate(() => document.querySelector("iframe")!.contentDocument === null));
-});
+for (const engine of [process.env.BOARD_BROWSER ?? "chrome", "firefox"]) {
+  const gecko = engine === "firefox";
+  test(`別サイトの HTTPS 画面からこの PC のボードへ接続する（${engine}）`, {
+    skip: gecko && !existsSync(firefox.executablePath()) && "Playwright の Firefox が未導入",
+  }, async t => {
+    const hosting = "https://board.example.invalid";
+    const service = samples(t, true);
+    const project = service.confirmed().projects[0]!.id;
+    let on = false;
+    const server = await serve(service, 0, undefined, input => {
+      if (input) {
+        assert.deepEqual(input, { kind: "sharing", on: !on });
+        on = !on;
+      }
+      return { enabled: true, bindings: [{ slot: "sample", project, allow: [], status: on ? "active" : "paused",
+        last: 0, fingerprint: "", warning: "", omitted: 0 }] };
+    }, hosting);
+    t.after(() => server.close());
+    const browser = gecko ? await firefox.launch() : await chromium.launch({ channel: engine, headless: true });
+    t.after(() => browser.close());
+    const context = await browser.newContext();
+    if (!gecko) await context.grantPermissions(["local-network-access"], { origin: hosting });
+    // ブラウザのオリジンを再現し、外部のサイトには接続しない。
+    await context.route(hosting + "/**", route => route.fulfill({ contentType: "text/html", body:
+      '<!doctype html><iframe referrerpolicy="no-referrer" allow="clipboard-write; loopback-network; local-network-access" ' +
+      'sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" src="' +
+      server.origin + "/pc#" + new URL(server.launch).hash.split(".")[1] + '"></iframe>' }));
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const posts: Promise<string>[] = [];
+    page.on("response", response => {
+      const request = response.request();
+      if (request.method() !== "POST" || !request.url().startsWith(server.origin + "/")) return;
+      // Chrome では最初のイベントだけでは Origin が省略される場合がある。
+      posts.push(request.allHeaders().then(sent => {
+        if (sent.origin !== server.origin || (sent.referer && sent.referer !== server.origin + "/pc")) return "送信元エラー";
+        return new URL(request.url()).pathname + " " + response.status();
+      }));
+    });
+    await page.goto(hosting);
+    const frame = page.frameLocator("iframe");
+    await frame.getByRole("searchbox").waitFor();
+    await frame.locator(".row").first().waitFor();
+    assert.equal(await frame.locator(".row").count(), 104);
+    assert.ok(await page.evaluate(() => document.querySelector("iframe")!.contentDocument === null));
+    const toggle = frame.getByRole("switch", { name: "この PC のデータ共有" });
+    for (const value of [true, false]) {
+      await toggle.click();
+      await frame.locator(`[role=switch][aria-checked=${value}]`).waitFor();
+      assert.equal(on, value);
+    }
+    assert.deepEqual(await Promise.all(posts), ["/pc/connect 200", "/api/sharing 200", "/api/sharing 200"]);
+  });
+}
 
 async function checkWidths(page: Page) {
   const failures = await page.evaluate(() => [...document.querySelectorAll(
@@ -291,6 +324,8 @@ test("作業履歴から完了のまま戻し、再保管後に狭幅の履歴�
   await detail.getByText("履歴へ移す").click();
   await undo.waitFor();
   await page.setViewportSize({ width: 390, height: 840 });
+  // 狭幅の詳細が開く前に Escape を送ると、後から開いたダイアログが履歴ボタンを覆う。
+  await page.getByRole("dialog", { name: "作業場所の詳細" }).waitFor();
   await openHistory();
   await undo.waitFor();
   await remove.click();
