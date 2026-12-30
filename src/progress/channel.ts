@@ -37,7 +37,7 @@ function origin(db: DatabaseSync, folder: string, source: Source, ref: string) {
     if (!name.endsWith(".ready") || name.endsWith(".report.ready")) continue;
     try {
       const event = activityEvent.parse(readFile(join(folder, name), 4096));
-      if (event.kind === "turn.started" && !event.uncertain && event.source === source && event.turnRef === ref) {
+      if (event.kind === "turn.started" && !event.uncertain && !event.parentKey && event.source === source && event.turnRef === ref) {
         return event.worktreeId;
       }
     } catch { /* 読み取り中に取り込みが完了した場合は DB で再照合する。 */ }
@@ -47,6 +47,16 @@ function origin(db: DatabaseSync, folder: string, source: Source, ref: string) {
 
 function response(result: Receipt) {
   return result.status === "outdated" ? { ...result, status: "pending" as const } : result;
+}
+
+function enqueue(root: string, message: Envelope) {
+  try {
+    publish(join(directory(join(root, "inbox")), randomUUID() + ".report.ready"), message);
+    return true;
+  } catch {
+    recordFailure(root, message.source, "write");
+    return false;
+  }
 }
 
 // MCP と診断 CLI は読み取り専用で開く。書き込みは集約側だけが行う。
@@ -71,10 +81,12 @@ export async function invoke(file: string, source: Source, tool: string, input: 
     if (ref && !from) return invalid;
     let worktreeId = report ? report.worktreeId : from;
     if (context && context.worktreePath) {
-      worktreeId = (await locate(catalog, context.worktreePath).catch(() => undefined))?.worktreeId;
+      worktreeId = (await locate(catalog, context.worktreePath, true).catch(() => undefined))?.worktreeId;
     }
     if (!worktreeId) return invalid;
     if (worktreeId.startsWith("wt_pending_")) return context ? { status: "pending" as const, reason: "discovery" } : invalid;
+    if (from && from !== worktreeId && !catalog.repos.some(r =>
+      r.trees.some(t => t.id === from) && r.trees.some(t => t.id === worktreeId))) return invalid;
     const task = context ? context.taskId : report && report.taskId;
     if (task && !sameProject(db, worktreeId, task)) return invalid;
     const head = await liveHead(catalog, worktreeId);
@@ -88,6 +100,9 @@ export async function invoke(file: string, source: Source, tool: string, input: 
       const summary = selected ? taskAt(db, selected) : null;
       const pending = db.prepare(`SELECT count(*) n FROM reports WHERE worktree_id=? AND decision IS NULL
         AND status IN ('pending','conflict')`).get(worktreeId)!.n;
+      // パスだけの照会では会話を特定しない。受信箱には照合済みのIDだけを渡す。
+      if (context.turnRef && context.worktreePath && !enqueue(root, { source, at: new Date().toISOString(),
+        observedHead: head, target: { turnRef: context.turnRef, worktreeId } })) return { status: "failed" as const };
       return { status: "ok" as const, worktreeId, observedAt, head, primaryTaskId: primary ?? null,
         taskId: selected ?? null, revision: summary?.revision ?? 0, summary,
         needsAssociation: !primary || primary !== selected || !!summary?.closedAt || !!pending,
@@ -95,13 +110,7 @@ export async function invoke(file: string, source: Source, tool: string, input: 
         headChanged: !!summary && summary.head !== head, pending: Number(pending) };
     }
     if (!report) return invalid;
-    const message: Envelope = { source, report, at: new Date().toISOString(), observedHead: head };
-    try {
-      publish(join(directory(folder), randomUUID() + ".report.ready"), message);
-    } catch {
-      recordFailure(root, source, "write");
-      return { status: "failed" as const };
-    }
+    if (!enqueue(root, { source, report, at: new Date().toISOString(), observedHead: head })) return { status: "failed" as const };
     const until = performance.now() + Math.min(waitMs, 2000);
     db.exec("PRAGMA busy_timeout=0");
     while (performance.now() < until) {

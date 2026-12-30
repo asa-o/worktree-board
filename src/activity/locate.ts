@@ -14,10 +14,13 @@ function pointer(file: string, prefix = "") {
 }
 
 // 実体パスを上にたどり、最初の Git 境界で止まる。登録先と似た名前、入れ子や別世代には引き継がない。
-export async function locate(catalog: Catalog, cwd: string) {
+export async function locate(catalog: Catalog, cwd: string, allowFile = false) {
   if (!localPath(cwd) || !catalog.repos.length) return;
   let root = canonical(cwd);
-  if (!localPath(root) || !statSync(root).isDirectory()) return;
+  if (!localPath(root)) return;
+  const stat = statSync(root);
+  if (allowFile && stat.isFile()) root = dirname(root);
+  else if (!stat.isDirectory()) return;
   while (true) {
     const marker = join(root, ".git");
     const info = lstatSync(marker, { throwIfNoEntry: false });

@@ -99,6 +99,7 @@ test("A6 版4で既に保管した中止の記録も、当時の観測と現在�
   const id = repositories[0]!.worktrees.find(row => !row.main)!.worktreeId!;
   const report = applyReport(old, "codex", { worktreeId: id, head, stage: "cancelled", title: "中止した作業",
     requestId: "req_legacy", create: true, expectedRevision: 0 }, observedAt, head);
+  old.exec("ALTER TABLE bindings DROP COLUMN hook_worktree_id; ALTER TABLE bindings DROP COLUMN target_at");
   old.exec("DROP INDEX place_links; ALTER TABLE task_worktrees DROP COLUMN archive_digest; ALTER TABLE task_worktrees DROP COLUMN archive_observation_id");
   old.prepare("UPDATE task_worktrees SET ended_at=?, reason='archived', last_revision=1").run(observedAt);
   old.exec("PRAGMA user_version=4");
