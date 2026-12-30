@@ -7,8 +7,7 @@ import { z } from "zod";
 import type { BoardService } from "./service.ts";
 import { RequestError } from "./settings.ts";
 
-function assets() {
-  const root = join(import.meta.dirname, "../../dist");
+export function assets(root = join(import.meta.dirname, "../../dist")) {
   const files = new Map([["/", { type: "text/html", body: readFileSync(join(root, "index.html")) }]]);
   for (const name of readdirSync(join(root, "assets"))) {
     if (!/^[\w.-]+\.(js|css)$/.test(name)) continue;

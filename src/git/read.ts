@@ -1,11 +1,36 @@
 import { execFile } from "node:child_process";
 import { devNull } from "node:os";
+import { realpathSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { InspectionError } from "./model.ts";
 
 // 戻り値 null は、呼び出し側が明示的に許可した終了コード1だけを表す。
 export type Git = (cwd: string, args: string[], mode?: boolean | "removal") => Promise<string | null>;
 
-export function reader(timeoutMs = 10000, environment = process.env): Git {
+// 常駐版と連携は監視先を開く前に、絶対パスの PATH 要素から一度だけ Git を選ぶ。
+let executable = "git";
+export function findGit(search: string) {
+  for (const item of search.split(delimiter)) {
+    const dir = item.replace(/^"(.+)"$/, "$1");
+    if (!isAbsolute(dir) || (process.platform === "win32" && !/^[a-z]:[\\/]/i.test(dir))) continue;
+    try {
+      const path = realpathSync.native(join(dir, process.platform === "win32" ? "git.exe" : "git"));
+      if (statSync(path).isFile()) return path;
+    } catch { /* PATH に残った無効な要素は飛ばす。 */ }
+  }
+  throw new Error("Git が見つかりません。");
+}
+
+export async function pinGit() {
+  const path = findGit(process.env.PATH ?? "");
+  const probe = reader(3000, process.env, path);
+  // 実際の走査で使う共通オプションを受理できるかを監視先の外で調べる。
+  const result = await probe(process.cwd(), ["--version"]);
+  if (!result?.startsWith("git version ")) throw new Error("Git を利用できません。");
+  executable = path;
+}
+
+export function reader(timeoutMs = 10000, environment = process.env, command = executable): Git {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(environment)) {
     if (/^(PATH|PATHEXT|ComSpec|SystemRoot|SystemDrive|WINDIR|ProgramFiles.*|HOME|USERPROFILE|XDG_CONFIG_HOME|TEMP|TMP|TMPDIR)$/i.test(key)) {
@@ -15,7 +40,7 @@ export function reader(timeoutMs = 10000, environment = process.env): Git {
   Object.assign(env, { GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" });
 
   return (cwd, args, mode = false) => new Promise((resolve, reject) => {
-    execFile("git", [
+    execFile(command, [
       "--no-pager", "--no-optional-locks", "--no-lazy-fetch", "--no-replace-objects",
       "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
       "-c", "core.hooksPath=" + devNull, "-c", "maintenance.auto=false", "-c", "gc.auto=0",

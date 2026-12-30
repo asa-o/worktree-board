@@ -2,14 +2,11 @@ import { announce, importTarget, launcher, openBrowser, reopen } from "./startup
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { lockWriter, openBoard, StorageError } from "../git/database.ts";
-import { boardFile, databasePath } from "../git/storage.ts";
-import { serve } from "./server.ts";
-import { boardService } from "./service.ts";
-import { settings } from "./settings.ts";
+import { StorageError } from "../git/database.ts";
+import { boardFile } from "../git/storage.ts";
+import { runBoard } from "./runtime.ts";
 import { configuredTarget } from "../cloud/credentials.ts";
 import { boardOrigin } from "../cloud-contract/environment.ts";
-import { shareBoard } from "../cloud/local.ts";
 
 async function start() {
   const { values } = parseArgs({ options: {
@@ -41,31 +38,20 @@ async function start() {
     } catch { /* 設定不備でも手元の走査は継続する。 */ }
   }
   if (windows && values.open && hosting && await reopen(file, hosting)) return;
-  const config = settings(values.config ? resolve(values.config) : file === ":memory:" ? undefined : file + ".json");
-  const path = databasePath(file, config.repositories, false);
-  using writer = lockWriter(path);
-  const db = openBoard(path);
-  try {
-    const service = boardService(db, config, undefined, file === ":memory:" ? {} : { root: file + ".hooks" });
+  let launch = "";
+  const control = windows && hosting ? launcher(file, port, values.config && resolve(values.config), () => openBrowser(launch)) : undefined;
+  await runBoard({ file, port, config: values.config, hosting, control }, async ({ server, service }) => {
     if (values.share) console.log("--share は不要です。画面で保存した共有状態を使います。");
     if (!hosting) console.log(debug ? "デバッグ起動です。Firebase には接続しません。" :
       "firebase-target.json の接続先と boardDomain を確認してください。デバッグ用の画面を開きます。");
-    const sharing = hosting ? shareBoard(path, db, service) : undefined;
-    let launch = "";
-    const control = windows && hosting ? launcher(path, port, values.config && resolve(values.config), () => openBrowser(launch)) : undefined;
-    const server = await serve(service, port, undefined, sharing?.api, hosting, control).catch(error => {
-      sharing?.close();
-      throw error;
-    });
     let forget: (() => void) | undefined;
     try {
       launch = server.launch + (values.animate ? "&motion=on" : "");
       if (control && hosting) {
-        try { forget = announce(path, server.origin, control.proof, hosting); }
+        try { forget = announce(file, server.origin, control.proof, hosting); }
         catch { console.error("ショートカットからの呼び出しは利用できません。"); }
         if (values.open) control.open();
       }
-      service.watch();
       console.log("次の URL をブラウザで開いてください。認証情報を含むため共有しないでください。");
       console.log(launch);
       console.log("終了するには Ctrl+C を押してください。");
@@ -74,10 +60,8 @@ async function start() {
         process.once("SIGINT", done);
         process.once("SIGTERM", done);
       });
-    } finally { forget?.(); sharing?.close(); await server.close(); }
-  } finally {
-    db.close();
-  }
+    } finally { forget?.(); }
+  });
 }
 
 start().catch(error => {
