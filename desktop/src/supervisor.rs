@@ -10,6 +10,9 @@ use std::{
 
 pub enum Action {
     Open,
+    Setup,
+    Respond(String, bool),
+    Revoke(String),
     Retry,
     Quit,
 }
@@ -45,7 +48,7 @@ fn spawn() -> io::Result<(Child, Receiver<String>)> {
     Ok((child, receive))
 }
 
-fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut bool) -> Outcome {
+fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut Option<Action>) -> Outcome {
     let Ok((mut child, signals)) = spawn() else {
         notify("実行ファイルを確認してください");
         return Outcome::Blocked;
@@ -60,7 +63,17 @@ fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut bool)
                 let _ = child.wait();
                 return Outcome::Quit;
             }
-            Ok(Action::Open) => *open = true,
+            Ok(action @ (Action::Open | Action::Setup)) => *open = Some(action),
+            Ok(Action::Respond(id, allow)) if ready => {
+                if let Some(pipe) = child.stdin.as_mut() {
+                    let _ = writeln!(pipe, "{} {id}", if allow { "allow" } else { "deny" });
+                }
+            }
+            Ok(Action::Revoke(id)) if ready => {
+                if let Some(pipe) = child.stdin.as_mut() {
+                    let _ = writeln!(pipe, "revoke {id}");
+                }
+            }
             _ => {}
         }
         // 終了直前に届いた診断も読み切る。先に終了コードだけで異常終了と判定しない。
@@ -75,6 +88,11 @@ fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut bool)
                 "ready" | "local" => {
                     ready = true;
                     if signal == "ready" { "起動済み" } else { "起動済み（この PC のみ）" }
+                }
+                "permission-error" => "許可の取消を保存できません。再度取り消してください",
+                _ if signal.starts_with("confirm ") || signal.starts_with("permits ") => {
+                    notify(&signal);
+                    continue;
                 }
                 "scan-failed" => "走査に失敗しました。画面から再取得してください",
                 "git-missing" => "Git が見つかりません",
@@ -92,11 +110,8 @@ fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut bool)
             let _ = child.wait();
             return Outcome::Blocked;
         }
-        if ready && *open {
-            if let Some(pipe) = child.stdin.as_mut() {
-                let _ = pipe.write_all(b"open\n");
-            }
-            *open = false;
+        if ready && let Some(action) = open.take() && let Some(pipe) = child.stdin.as_mut() {
+            let _ = pipe.write_all(if matches!(action, Action::Setup) { b"setup\n" } else { b"open\n" });
         }
         if exited {
             return Outcome::Crashed;
@@ -109,7 +124,7 @@ fn backoff(failures: usize) -> Option<Duration> {
 }
 
 pub fn supervise(actions: Receiver<Action>, notify: impl Fn(&str)) {
-    let mut open = false;
+    let mut open = None;
     let mut failures = 0;
     loop {
         let started = Instant::now();
@@ -127,7 +142,8 @@ pub fn supervise(actions: Receiver<Action>, notify: impl Fn(&str)) {
                     let deadline = Instant::now() + wait;
                     loop {
                         match actions.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                            Ok(Action::Open) => open = true,
+                            Ok(action @ (Action::Open | Action::Setup)) => open = Some(action),
+                            Ok(Action::Respond(..) | Action::Revoke(_)) => continue,
                             Ok(Action::Retry) | Err(RecvTimeoutError::Timeout) => break,
                             _ => return,
                         }
@@ -138,11 +154,11 @@ pub fn supervise(actions: Receiver<Action>, notify: impl Fn(&str)) {
             }
             Outcome::Blocked => {}
         }
-        open = false;
+        open = None;
         loop {
             match actions.recv() {
                 Ok(Action::Retry) => break,
-                Ok(Action::Open) => continue,
+                Ok(Action::Open | Action::Setup | Action::Respond(..) | Action::Revoke(_)) => continue,
                 _ => return,
             }
         }

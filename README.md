@@ -54,7 +54,9 @@
 
 ## 開発 PC で開く
 
-**開発中の Windows 版**　[隔離環境での常駐試験](docs/windows-results.md)まで進んでいます。普段の PC では引き続き下記の手順を使ってください。[初期設定と Hosting 経由の自動更新の設計](docs/windows-setup.md) ｜ [実装計画と受け入れ試験](docs/windows-setup-plan.md)
+**開発中の Windows 版**　常駐版で、トレイから許可したブラウザの再接続を[隔離環境で試験](docs/windows-results.md)しています。普段の PC では引き続き下記の手順を使ってください。[初期設定と Hosting 経由の自動更新の設計](docs/windows-setup.md) ｜ [実装計画と受け入れ試験](docs/windows-setup-plan.md)
+
+[常駐試験版の接続画面（広幅）](docs/browser.png) ｜ [狭幅](docs/browser-narrow.png) ｜ [許可と取消の試験手順](desktop/README.md#w2-の接続試験)
 
 ボードは[設定した独自ドメイン](docs/custom-domain.md)で開きます。Firebase 標準の URL では「Not Found」と表示されます。Windows の新しい PC と `boardDomain` がない旧設定の PC では、信頼できる配布元から受け取った接続先を `npm run board -- --import-target "D:\サンプル\firebase-target.json" --open` で初回だけ取り込めます。以後は `npm run board -- --open` で開けます。ログオン時起動とデスクトップのショートカットは初回接続で選べます。スマホではサイトを開くだけです。
 

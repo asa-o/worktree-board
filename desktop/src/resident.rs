@@ -8,10 +8,24 @@ mod supervisor;
 use std::{sync::mpsc, thread};
 use supervisor::{Action, send, supervise};
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, Submenu},
     tray::TrayIconBuilder,
 };
 use tauri_plugin_autostart::ManagerExt;
+
+fn identifier(value: &str) -> bool {
+    value.len() == 43 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn confirm(question: String) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_YESNO};
+    let message: Vec<u16> = question.encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "Worktree Board\0".encode_utf16().collect();
+    // 文字列の末尾に NUL を付け、応答まで保持する。
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_YESNO | MB_DEFBUTTON2) == IDYES
+    }
+}
 
 fn main() {
     let (tx, rx) = mpsc::channel();
@@ -31,7 +45,7 @@ fn main() {
             let setup = std::env::args_os().nth(1).is_some_and(|s| s == "--setup");
             let failed = setup && logon::ask().is_err();
             if setup || std::env::args_os().len() == 1 {
-                send(&tx, Action::Open);
+                send(&tx, if setup { Action::Setup } else { Action::Open });
             }
             let registered = logon::registered();
             let label = match registered {
@@ -44,7 +58,10 @@ fn main() {
             let logon = CheckMenuItem::with_id(app, "logon", label, registered.is_ok(),
                 registered.unwrap_or(false), None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&status, &open, &retry, &logon, &quit])?;
+            let add = MenuItem::with_id(app, "add", "ブラウザを追加", false, None::<&str>)?;
+            let revoke = Submenu::new(app, "ブラウザの許可を取り消す", false)?;
+            let menu = Menu::with_items(app, &[&status, &open, &add, &revoke, &retry, &logon, &quit])?;
+            let approvals = tx.clone();
             let icon = app.default_window_icon().ok_or("アイコンがありません")?;
             TrayIconBuilder::new()
                 .icon(icon.clone())
@@ -52,6 +69,16 @@ fn main() {
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "open" => send(&tx, Action::Open),
+                    "add" => send(&tx, Action::Setup),
+                    id if id.starts_with("revoke-") && identifier(&id[7..]) => {
+                        let id = id[7..].to_owned();
+                        let sender = tx.clone();
+                        thread::spawn(move || {
+                            if confirm(format!("許可 {} の接続をすべて切り、次回から再承認を求めますか？", &id[..8])) {
+                                send(&sender, Action::Revoke(id));
+                            }
+                        });
+                    }
                     "retry" => send(&tx, Action::Retry),
                     "quit" => send(&tx, Action::Quit),
                     "logon" => {
@@ -72,7 +99,36 @@ fn main() {
             let handle = app.handle().clone();
             thread::spawn(move || {
                 supervise(rx, |message| {
-                    let _ = status.set_text(message);
+                    let words: Vec<_> = message.split_ascii_whitespace().collect();
+                    match words.as_slice() {
+                        ["confirm", id, code, mode] if identifier(id) && code.len() == 6 &&
+                            code.bytes().all(|b| b.is_ascii_digit()) => {
+                            let scope = if *mode == "once" { "今回だけ" } else { "次回以降も" };
+                            let question = format!("確認番号　{code}\n\nブラウザに同じ番号が表示されていますか？\n一致した場合のみ、{scope}この PC の操作を許可してください。");
+                            let sender = approvals.clone();
+                            let id = id.to_string();
+                            thread::spawn(move || send(&sender, Action::Respond(id, confirm(question))));
+                        }
+                        ["permits", port, ids @ ..] if port.parse::<u16>().is_ok() => {
+                            let _ = add.set_text(format!("ブラウザを追加（ポート {port}）"));
+                            let _ = add.set_enabled(true);
+                            while matches!(revoke.remove_at(0), Ok(Some(_))) {}
+                            for id in ids.iter().filter(|id| identifier(id)) {
+                                if let Ok(item) = MenuItem::with_id(&handle, format!("revoke-{id}"),
+                                    format!("許可 {}", &id[..8]), true, None::<&str>) {
+                                    let _ = revoke.append(&item);
+                                }
+                            }
+                            let _ = revoke.set_enabled(!ids.is_empty());
+                        }
+                        _ => {
+                            if message == "起動しています" || message.contains("異常終了") {
+                                let _ = add.set_enabled(false);
+                                let _ = revoke.set_enabled(false);
+                            }
+                            let _ = status.set_text(message);
+                        }
+                    }
                 });
                 handle.exit(0);
             });

@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { Board, BoardRow, Project } from "../board/model.ts";
 import { reasons } from "../git/labels.ts";
+import { permitLabel } from "./session.ts";
 import { animateOnOpen, embedded, notifyHost, useBoard } from "./api.ts";
 import { ShareControl } from "./Sharing.tsx";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
@@ -75,6 +76,7 @@ function Navigation({ board, view, filter, filters, register, settings, graphId,
       {embedded && <div className="pc-links">
         <button onClick={() => notifyHost("all")}><MonitorSmartphone />全 PC</button>
         <button onClick={() => notifyHost("notices")}><Bell />通知</button>
+        {permitLabel && <button onClick={() => notifyHost("disconnect")} title={permitLabel + " をこのタブで切断"}>切断</button>}
         <button onClick={() => notifyHost("logout")} title="ログアウト" aria-label="ログアウト"><LogOut /></button>
       </div>}
     </div>

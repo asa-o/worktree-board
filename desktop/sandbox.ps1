@@ -75,8 +75,19 @@ $user=New-LocalUser -Name BoardProbe -Password $secret
 Add-LocalGroupMember -SID S-1-5-32-545 -Member $user
 $credential=[PSCredential]::new('.\BoardProbe',$secret)
 $run=Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command START_PROBE' -WorkingDirectory C:\ -WindowStyle Hidden -LoadUserProfile -Credential $credential -PassThru -Wait
+if ($run.ExitCode -ne 0) { exit $run.ExitCode }
+if (SECOND_LOGON) { $run=Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command RESUME_PROBE' -WorkingDirectory C:\ -WindowStyle Hidden -LoadUserProfile -Credential $credential -PassThru -Wait }
 exit $run.ExitCode
     }.ToString().Trim()
+    $resume = {
+$env:LOCALAPPDATA=[Environment]::GetFolderPath('LocalApplicationData')
+$env:PATH='C:\Git\cmd;'+$env:PATH
+$env:GIT_CONFIG_NOSYSTEM=1
+$node=Join-Path $env:LOCALAPPDATA 'Worktree Board W1\versions\0.0.1\node.exe'
+& $node --disable-warning=ExperimentalWarning C:\Tests\guest.mjs --resume
+exit $LASTEXITCODE
+    }.ToString().Trim()
+    $bootstrap = $bootstrap.Replace('SECOND_LOGON', ('$' + $resident.ToString())).Replace('RESUME_PROBE', (($resume -split '\r?\n') -join '; ').Replace("'", "''"))
     $command = ($bootstrap -split '\r?\n') -join '; '
     $body = ($standard -split '\r?\n') -join '; '
     try {

@@ -1,3 +1,5 @@
+import { browserAccess, type Tray } from "./browser-access.ts";
+import { protocol } from "../cloud-contract/browser.ts";
 import { shortcutOptions, type Launcher } from "./startup.ts";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -18,7 +20,7 @@ export function assets(root = join(import.meta.dirname, "../../dist")) {
   return files;
 }
 
-async function body(request: IncomingMessage) {
+async function body(request: IncomingMessage, response?: ServerResponse) {
   if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? "")) {
     throw new RequestError(415, "JSON を指定してください。");
   }
@@ -29,6 +31,7 @@ async function body(request: IncomingMessage) {
     if (bytes > 16384) throw new RequestError(413, "入力が長すぎます。");
     chunks.push(chunk);
   }
+  if (response?.destroyed) throw new RequestError(401, "接続を確認してください。");
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
   } catch {
@@ -55,14 +58,14 @@ function stream(service: BoardService, res: ServerResponse) {
 async function route(service: BoardService, request: IncomingMessage, response: ServerResponse, sharing?: import("../cloud/local.ts").LocalApi) {
   const { method, url } = request;
   if (url === "/api/live" && method === "GET") return sharing?.live?.() ?? null;
-  if (url === "/api/connect" && method === "POST" && sharing?.connect) return sharing.connect(await body(request));
+  if (url === "/api/connect" && method === "POST" && sharing?.connect) return sharing.connect(await body(request, response));
   if (url === "/api/sharing" && (method === "GET" || method === "POST")) {
-    return sharing ? sharing(method === "POST" ? await body(request) : undefined) :
+    return sharing ? sharing(method === "POST" ? await body(request, response) : undefined) :
       { enabled: false, bindings: [], message: "デバッグ起動では共有は無効です。接続先を設定し、永続 DB で npm run board を起動してください。" };
   }
   const memos = /^\/api\/memos(?:\/([\w-]+))?$/.exec(url!);
   if (memos && method === "GET") return service.memos.list(memos[1] ?? null);
-  if (memos && method === "POST") return service.memos.change(memos[1] ?? null, await body(request));
+  if (memos && method === "POST") return service.memos.change(memos[1] ?? null, await body(request, response));
   if (method === "GET") {
     if (url === "/api/overview" || url === "/api/history") return service.list(url === "/api/history");
     if (url === "/api/diagnostics") return service.diagnostics();
@@ -78,7 +81,7 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     if (match) return service.detail(match[1]!);
   }
   if (method === "POST" || method === "PATCH") {
-    const input = await body(request);
+    const input = await body(request, response);
     const edit = /^\/api\/repositories\/([\w-]+)$/.exec(url!);
     const remove = /^\/api\/repositories\/([\w-]+)\/erasure$/.exec(url!);
     const check = /^\/api\/worktrees\/([\w-]+)\/recheck$/.exec(url!);
@@ -116,7 +119,8 @@ async function route(service: BoardService, request: IncomingMessage, response: 
 }
 
 export async function serve(service: BoardService, port: number, files = assets(), sharing?: import("../cloud/local.ts").LocalApi,
-  hosting?: string, launcher?: Launcher) {
+  hosting?: string, launcher?: Launcher, tray?: Tray) {
+  let access: ReturnType<typeof browserAccess> | undefined;
   const token = randomBytes(32).toString("base64url");
   const invitation = randomBytes(32).toString("base64url");
   const server = createServer(async (request, response) => {
@@ -135,7 +139,7 @@ export async function serve(service: BoardService, port: number, files = assets(
       response.end(JSON.stringify(value));
     };
     try {
-      const origin = "http://127.0.0.1:" + request.socket.localPort;
+      const origin = new URL("http://127.0.0.1:" + request.socket.localPort).origin;
       if (headers.host !== origin.slice(7) || (headers.origin !== undefined && headers.origin !== origin) ||
           (method !== "GET" && headers.origin !== origin)) {
         throw new RequestError(403, "許可されていない接続です。");
@@ -147,7 +151,23 @@ export async function serve(service: BoardService, port: number, files = assets(
         return response.end();
       }
       // 親には API の鍵を渡さない。埋め込み先の同一オリジンからだけ起動情報を交換できる。
-      if (hosting && url === "/pc/connect" && method === "POST" && headers["sec-fetch-site"] === "same-origin") {
+      const bearer = /^Bearer ([\w-]{43})$/.exec(headers.authorization ?? "")?.[1];
+      if (access && method === "POST" && headers["sec-fetch-site"] === "same-origin") {
+        if (url === "/pc/info") return json(200, { hosting, version: protocol });
+        if (url === "/pc/close" && bearer) {
+          access.close(bearer);
+          return json(200, {});
+        }
+        if (url === "/pc/start" || url === "/pc/finish") {
+          const controller = new AbortController();
+          response.once("close", () => controller.abort());
+          const reply = await access.exchange(url === "/pc/start" ? "start" : "finish",
+            await body(request, response), bearer, controller.signal);
+          if (!response.destroyed) return json(200, reply);
+          return;
+        }
+      }
+      if (!tray && hosting && url === "/pc/connect" && method === "POST" && headers["sec-fetch-site"] === "same-origin") {
         // 起動し直すと以前の URL は使えない。接続先にだけ失効を通知できるようにする。
         if (headers.authorization !== "Bearer " + invitation) return json(401, { hosting });
         return json(200, { token, hosting });
@@ -158,9 +178,9 @@ export async function serve(service: BoardService, port: number, files = assets(
         return response.end(asset.body);
       }
       if (!url?.startsWith("/api/")) throw new RequestError(404, "ページが見つかりません。");
-      if (headers.authorization !== "Bearer " + token) throw new RequestError(401, "起動時の URL を開き直してください。");
+      if (!bearer || (access ? !access.admit(bearer, response) : bearer !== token)) throw new RequestError(401, "起動時の URL を開き直してください。");
       if (url === "/api/shortcuts" && method === "POST" && hosting && launcher && sharing?.().automatic) {
-        const options = shortcutOptions.parse(await body(request));
+        const options = shortcutOptions.parse(await body(request, response));
         try { launcher.shortcuts(options); }
         catch { throw new RequestError(409, "接続済みです。ショートカットを作成できません。既存のリンクと保存先を確認してください。"); }
         return json(200, { ok: true });
@@ -168,6 +188,7 @@ export async function serve(service: BoardService, port: number, files = assets(
       const result = await route(service, request, response, sharing);
       if (!response.headersSent) json(200, result);
     } catch (error) {
+      if (response.destroyed) return;
       if (response.headersSent) return response.end();
       if (error instanceof RequestError) json(error.status, { error: error.message });
       else if (error instanceof z.ZodError && url?.startsWith("/api/cleanup/")) {
@@ -184,15 +205,26 @@ export async function serve(service: BoardService, port: number, files = assets(
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", () => resolve());
+    server.listen(port || tray?.store.port || 0, "127.0.0.1", () => resolve());
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error();
-  const origin = "http://127.0.0.1:" + address.port;
-  const launch = hosting ? hosting + "/#pc=" + address.port + "." + invitation : origin + "/#" + token;
+  const origin = new URL("http://127.0.0.1:" + address.port).origin;
+  if (tray) {
+    try {
+      if (!hosting) throw new Error();
+      access = browserAccess(tray, hosting, address.port);
+    } catch (error) {
+      server.close();
+      server.closeAllConnections();
+      throw error;
+    }
+  }
+  const launch = tray ? hosting + "/" : hosting ? hosting + "/#pc=" + address.port + "." + invitation : origin + "/#" + token;
   return {
-    origin, token, launch,
+    origin, token, launch, access,
     async close() {
+      access?.stop();
       const stopped = new Promise<void>(resolve => server.close(() => resolve()));
       server.closeAllConnections();
       await stopped;

@@ -1,3 +1,4 @@
+import { endAccess, removePermit } from "./permit.ts";
 import { disconnect } from "./notification-client.ts";
 import { initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, signOut } from "firebase/auth";
@@ -27,9 +28,12 @@ export async function recent() {
   if (auth.currentUser !== user) throw new Error();
 }
 export async function logout() {
+  const uid = auth.currentUser?.uid;
+  if (uid) endAccess(uid);
+  const forget = uid ? removePermit(uid).catch(() => {}) : undefined;
   const cleanup = disconnect().catch(() => {});
   // ブラウザの購読解除が応答しない場合もログアウトを妨げない。
-  await Promise.all([signOut(auth), Promise.race([cleanup, new Promise(done => setTimeout(done, 3000))])]);
+  await Promise.all([signOut(auth), forget, Promise.race([cleanup, new Promise(done => setTimeout(done, 3000))])]);
 }
 
 export class ApiError extends Error {
@@ -54,6 +58,7 @@ export async function fetchOwner(path: string, body?: object, headers: Record<st
     headers: { ...headers, "Content-Type": "application/json", Authorization: "Bearer " + token },
     body: body ? JSON.stringify(body) : null, signal: AbortSignal.any([AbortSignal.timeout(12000), ...(signal ? [signal] : [])]) });
   if (auth.currentUser !== user) throw new ApiError(401);
+  if ((res.status === 401 || res.status === 403) && /^(?:access|(?:v2\/)?(?:summary|snapshots)(?:\?|$))/.test(path)) endAccess(user.uid);
   if (!res.ok) throw new ApiError(res.status, (Number(res.headers.get("Retry-After")) || 15) * 1000);
   return res.json() as Promise<unknown>;
 }

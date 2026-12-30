@@ -1,3 +1,4 @@
+import "./browser.ts";
 import { chromium, type Page } from "playwright-core";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -195,6 +196,7 @@ async function verifyViewers(manager: Page, home: string, out: string) {
     assert.equal(await page.getByRole("link", { name: "共有管理" }).count(), 0);
     await page.getByRole("button", { name: /この PC\s*を接続/ }).click();
     await page.getByLabel("起動 URL", { exact: true }).waitFor();
+    assert.equal(await page.getByText("起動済みの PC を接続").count(), 0);
     await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
     const direct = await browser.newPage();
     await direct.goto(origin + "/manage.html");

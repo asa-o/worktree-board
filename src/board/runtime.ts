@@ -1,3 +1,4 @@
+import type { Tray } from "./browser-access.ts";
 import { resolve } from "node:path";
 import { lockWriter, openBoard } from "../git/database.ts";
 import { databasePath } from "../git/storage.ts";
@@ -14,6 +15,7 @@ type Options = {
   hosting?: string | undefined;
   control?: Launcher | undefined;
   dist?: string;
+  tray?: ((path: string, hosting: string) => Tray) | undefined;
 };
 
 type Running = {
@@ -32,7 +34,8 @@ export async function runBoard(options: Options, ready: (running: Running) => Pr
   const sharing = hosting ? shareBoard(path, db, service) : undefined;
   let server: Running["server"] | undefined;
   try {
-    server = await serve(service, port, assets(options.dist), sharing?.api, hosting, control);
+    server = await serve(service, port, assets(options.dist), sharing?.api, hosting, control,
+      hosting ? options.tray?.(path, hosting) : undefined);
     service.watch();
     await ready({ service, server });
   } finally {

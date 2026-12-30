@@ -1,3 +1,5 @@
+import { permissionStore } from "./permissions.ts";
+import type { Tray } from "./browser-access.ts";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -11,8 +13,16 @@ import { openBrowser } from "./startup.ts";
 
 // 親との専用パイプには状態だけを流す。URL や API の鍵を親に渡さない。
 function signal(code: "ready" | "local" | "stopped" | "git-missing" | "git-unsupported" |
-  "port-busy" | "db-busy" | "startup-failed" | "scan-failed") {
+  "port-busy" | "db-busy" | "startup-failed" | "scan-failed" | "permission-error") {
   process.stdout.write(code + "\n");
+}
+
+function tray(path: string, site: string): Tray {
+  return {
+    store: permissionStore(path, site),
+    prompt: (id, code, once) => process.stdout.write(["confirm", id, code, once ? "once" : "pair"].join(" ") + "\n"),
+    list: (port, ids) => process.stdout.write(["permits", port, ...ids].join(" ") + "\n"),
+  };
 }
 
 export async function resident(dist: string) {
@@ -40,10 +50,21 @@ export async function resident(dist: string) {
       const target = configuredTarget();
       if (target?.boardDomain) hosting = boardOrigin(target.boardDomain);
     }
-    await runBoard({ file, port, config: values.config, hosting, dist }, async ({ service, server }) => {
+    await runBoard({ file, port, config: values.config, hosting, dist, tray }, async ({ service, server }) => {
       if (closed) return;
       commands.on("line", line => {
-        if (line === "open" && !closed) openBrowser(server.launch);
+        if (closed) return;
+        if (line === "open" || (line === "setup" && !server.access)) openBrowser(server.launch);
+        if (!server.access) return;
+        if (line === "setup") {
+          server.access.enable();
+          openBrowser(server.launch + "#setup=" + (new URL(server.origin).port || "80"));
+        }
+        const command = /^(allow|deny|revoke) ([\w-]{43})$/.exec(line);
+        if (!command) return;
+        if (command[1] === "revoke") {
+          try { server.access.revoke(command[2]!); } catch { signal("permission-error"); }
+        } else server.access.decide(command[2]!, command[1] === "allow");
       });
       signal(hosting ? "ready" : "local");
       void service.rescan({}).catch(() => { if (!closed) signal("scan-failed"); });

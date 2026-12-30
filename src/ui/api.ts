@@ -1,3 +1,5 @@
+import { browserSession, expired } from "./session.ts";
+import { protocol } from "../cloud-contract/browser.ts";
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import type { Board, Detail, Update } from "../board/model.ts";
 
@@ -19,14 +21,23 @@ function credentials() {
 // PC の画面は Firebase への送信とは別のオリジンに置く。鍵・作業データは親へ返さない。
 export const embedded = location.pathname === "/pc";
 let hosting = "";
-export function notifyHost(action: "ready" | "expired" | "all" | "notices" | "logout" | "manage") {
+export function notifyHost(action: "ready" | "expired" | "all" | "notices" | "logout" | "manage" | "disconnect") {
   if (hosting) window.parent.postMessage({ board: action }, hosting);
 }
 async function connect() {
   const invitation = startup?.[1] ?? location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
-  if (window.parent === window || !/^[\w-]{43}$/.test(invitation)) return;
+  if (window.parent === window) return;
   try {
+    if (!invitation) {
+      const response = await fetch("/pc/info", { method: "POST", redirect: "error", mode: "same-origin" });
+      if (!response.ok) return;
+      const info = await response.json();
+      if (info.version !== protocol || typeof info.hosting !== "string") return;
+      hosting = info.hosting;
+      return await browserSession(hosting);
+    }
+    if (!/^[\w-]{43}$/.test(invitation)) return;
     const response = await fetch("/pc/connect", {
       method: "POST", headers: { authorization: "Bearer " + invitation }, redirect: "error", mode: "same-origin",
     });
@@ -52,6 +63,7 @@ export async function api<T>(path: string, input?: object, method = input ? "POS
     method, headers: { authorization, "Content-Type": "application/json" }, ...(signal ? { signal } : {}),
     ...(input ? { body: JSON.stringify(input) } : {}),
   }).catch(() => { throw new Error("サーバーに接続できません。"); });
+  if (response.status === 401) expired();
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? "読み込めませんでした。");
   return data as T;
@@ -109,7 +121,7 @@ function subscribe(update: (message: Update, signal: AbortSignal) => Promise<voi
   async function connect() {
     try {
       const response = await fetch("/api/events", { headers: { authorization }, signal });
-      if (response.status === 401) return status(unauthorized);
+      if (response.status === 401) { expired(); return status(unauthorized); }
       if (!response.ok || !response.body) throw new Error();
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
@@ -120,6 +132,7 @@ function subscribe(update: (message: Update, signal: AbortSignal) => Promise<voi
         const events = buffer.split("\n\n");
         buffer = events.pop()!;
         for (const event of events) {
+          if (event.startsWith("event: disconnected")) { expired(); return; }
           const line = event.split("\n").find(line => line.startsWith("data: "));
           if (!line || signal.aborted) continue;
           status("");

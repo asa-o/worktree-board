@@ -79,3 +79,8 @@
   .pc-tabs { gap: 6px; }
   .pc-tabs button { padding: 8px; font-size: 14px; }
 }
+
+.pc-connect form + form { border-top: 1px solid var(--line); padding-top: 20px; margin-top: 22px; }
+.pc-connect form { gap: 12px; }
+.pc-connect form > button { white-space: normal; }
+.pc-code { color: var(--teal); font-size: 32px; letter-spacing: .16em; font-variant-numeric: tabular-nums; }

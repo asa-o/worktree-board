@@ -79,8 +79,16 @@ test("T06 既定保存先、未登録、共有設定のあるデバッグ時も�
   mkdirSync(target, { recursive: true });
   writeFileSync(join(target, "firebase-target.json"), JSON.stringify({ projectId: "fictional-board",
     region: "asia-northeast1", boardDomain: "board.example.com" }));
-  for (const local of [true, false]) {
+  let initial: string | undefined;
+  for (const local of [true, false, false]) {
     const app = start(lab.env, "--port", "0", ...(local ? ["--local"] : []));
+    if (!local) {
+      const permits = await app.read();
+      assert.ok(permits);
+      assert.match(permits, /^permits [1-9]\d{0,4}$/);
+      initial ??= permits;
+      assert.equal(permits, initial);
+    }
     assert.equal(await app.read(), local ? "local" : "ready");
     assert.ok(existsSync(join(dir, "board.sqlite")));
     app.child.stdin.end();

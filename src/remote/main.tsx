@@ -45,7 +45,7 @@ function Board({ user, leave }: { user: User; leave: () => void }) {
     }).catch(() => {});
     return () => { active = false; off?.(); };
   }, [!!view]);
-  const pc = useComputer();
+  const pc = useComputer(user.uid, role === "admin" && !!view && !error, receive);
   const nav = useNavigation(!!pc.link);
   const [connecting, connect] = useState(false);
   // 同じ起動 URL を入力し直したときも、新しいフレームで接続をやり直す。
@@ -145,7 +145,8 @@ function Board({ user, leave }: { user: User; leave: () => void }) {
           jump={key => go({ tab: "作業", selected: key, tree: false })} />
       </main>
     </div>
-    {connecting && <Connect pc={pc} close={() => connect(false)} connected={() => {
+    {(connecting || pc.offer) && <Connect pc={pc} close={() => { pc.dismiss(); connect(false); }} connected={() => {
+      pc.dismiss();
       connect(false); retry(); go({ tab: "この PC", notice: "" }, tab === "この PC");
     }} />}
   </>;
