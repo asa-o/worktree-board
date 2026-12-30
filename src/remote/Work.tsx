@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, GitBranch } from "lucide-react";
 import { reasons } from "../git/labels.ts";
 import { stages, states, products, results, orders } from "../board-view/labels.ts";
+import { live } from "../board-view/local.ts";
 import { compare, pick } from "../board-view/model.ts";
 import { Changes, GitResult, gitLabels, MainBadge, Priority } from "../board-view/Reading.tsx";
 import { fieldLabels } from "../cloud-contract/labels.ts";
@@ -67,7 +68,7 @@ export function Work({ data, history, rows, nav, scope, filter, now }: {
   const [f, edit] = useState(all);
   const [expanded, expand] = useState(false);
   const extra = [f.product, f.activity, f.stage, f.result, f.git].filter(Boolean).length;
-  const { page: { selected }, go, back } = nav;
+  const { page: { selected }, go, closeWork: close } = nav;
   const terms = normalize(f.query).trim().split(/\s+/);
   const match = rows.filter(e => {
     const { value: v, r } = e;
@@ -98,7 +99,6 @@ export function Work({ data, history, rows, nav, scope, filter, now }: {
       {list.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
     </select>;
   }
-  const close = () => nav.page.tree ? go({ selected: "", tree: false }, true) : back({ selected: "", tree: false });
   return <div className={"work" + (selected ? " showing" : "")}>
     <section>
       <div className={"filters" + (expanded ? " expanded" : "")}>
@@ -130,7 +130,7 @@ export function Work({ data, history, rows, nav, scope, filter, now }: {
         <Priority value={v} />
         <span className="badges">
           {!e.fresh && <span className="warn">{e.status} · 前回 {format(e.received)}</span>}
-          {v.activity.map((a, i) => <span key={i} className={e.running ? "live" : ""}>{products[a.source]} {states[a.state]}{a.awaitingReply && "・回答待ち"}</span>)}
+          {v.activity.map((a, i) => <span key={i} className={e.fresh && live(a) ? "live" : ""}>{products[a.source]} {states[a.state]}{a.awaitingReply && "・回答待ち"}</span>)}
           <span>{stages[v.stage]}</span><span>検証 {results[v.verification]}</span>
           <GitResult status={v.git} /><span>{presence[e.r.presence]}</span>
           {v.changes && <span>変更 {v.changes.tracked + v.changes.untracked}件</span>}

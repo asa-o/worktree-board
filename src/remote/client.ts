@@ -1,3 +1,4 @@
+import { disconnect } from "./notification-client.ts";
 import { initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, signOut } from "firebase/auth";
 import { demo, endpoint, target, web } from "../cloud-contract/environment.ts";
@@ -14,7 +15,11 @@ export const auth = getAuth(app);
 if (testing) connectAuthEmulator(auth, "http://127.0.0.1:19099", { disableWarnings: true });
 export const login = () => signInWithPopup(auth, new GoogleAuthProvider());
 export const renew = () => reauthenticateWithPopup(auth.currentUser!, new GoogleAuthProvider());
-export const logout = () => signOut(auth);
+export async function logout() {
+  const cleanup = disconnect().catch(() => {});
+  // ブラウザの購読解除が応答しない場合もログアウトを妨げない。
+  await Promise.all([signOut(auth), Promise.race([cleanup, new Promise(done => setTimeout(done, 3000))])]);
+}
 
 export class ApiError extends Error {
   code: number;

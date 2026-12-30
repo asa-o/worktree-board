@@ -5,7 +5,6 @@ import { current, serviceWorker } from "./notification-client.ts";
 import { request } from "./manage-client.ts";
 import { app, auth, ApiError, settings, testing } from "./client.ts";
 import { refresh } from "./data.ts";
-import { first } from "./seen.ts";
 
 const local = "board.subscription", unconfirmed = "board.removal";
 const result = z.strictObject({ generation: z.int().positive() });
@@ -18,8 +17,7 @@ export async function available() {
 export async function disable(target: string) {
   const own = current()?.id === target;
   if (own) {
-    instance++;
-    dispose?.();
+    stopListening();
     localStorage.removeItem(local);
     localStorage.setItem(unconfirmed, target);
   }
@@ -37,17 +35,19 @@ export async function disable(target: string) {
 export async function connect(name?: string) {
   const saved = current();
   if (!saved && !name) return;
-  if (!await available() || Notification.permission !== "granted") {
+  const generation = ++instance;
+  const supported = await available();
+  if (generation !== instance) return;
+  if (!supported || Notification.permission !== "granted") {
     if (saved) await disable(saved.id);
     throw new Error();
   }
   const owner = auth.currentUser;
   const worker = await serviceWorker();
-  if (!worker || !owner || owner !== auth.currentUser) throw new Error();
+  if (!worker || !owner || owner !== auth.currentUser || generation !== instance) throw new Error();
   const messaging = getMessaging(app);
   const subscription = saved?.id ?? crypto.randomUUID();
   dispose?.();
-  const generation = ++instance;
   await new Promise<void>((resolve, reject) => {
     const timeout = window.setTimeout(() => {
       if (instance === generation) stopListening();
@@ -74,11 +74,9 @@ export async function connect(name?: string) {
         fail(e);
       });
     });
-    const foreground = onMessage(messaging, async m => {
-      const data = payload.safeParse(m.data);
-      if (!data.success || !current() || !await first(data.data.id)) return;
-      window.dispatchEvent(new CustomEvent("board-notice", { detail: data.data.id }));
-      refresh();
+    // バナーは閲覧画面だけで重複を判定する。管理画面では最新の一覧を読み直す。
+    const foreground = onMessage(messaging, m => {
+      if (current() && payload.safeParse(m.data).success) refresh();
     });
     dispose = () => { off(); foreground(); clearTimeout(timeout); };
     void register(messaging, { vapidKey: settings.vapidPublicKey, serviceWorkerRegistration: worker }).catch(fail);
@@ -88,4 +86,5 @@ export async function connect(name?: string) {
 export function stopListening() {
   instance++;
   dispose?.();
+  dispose = undefined;
 }

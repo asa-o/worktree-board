@@ -10,6 +10,7 @@ import { combine, format, refresh, useData } from "./data.ts";
 import { Work } from "./Work.tsx";
 import { History } from "./History.tsx";
 import { current, message, serviceWorker } from "./notification-client.ts";
+import { first } from "./seen.ts";
 import { payload } from "../cloud-contract/push.ts";
 import "./style.css";
 
@@ -22,22 +23,26 @@ function Board() {
     let off: (() => void) | undefined;
     void import("firebase/messaging").then(async ({ getMessaging, isSupported, onMessage }) => {
       if (!await isSupported() || !active) return;
-      off = onMessage(getMessaging(), notification => {
+      off = onMessage(getMessaging(), async notification => {
         const value = payload.safeParse(notification.data);
-        if (value.success) { setBanner(value.data.id); refresh(); }
+        const subscription = current();
+        if (!value.success || !subscription || document.hidden || !await first(value.data.id)) return;
+        if (!active || current()?.id !== subscription.id) return;
+        setBanner(value.data.id); refresh();
       });
     }).catch(() => {});
     return () => { active = false; off?.(); };
   }, [!!view]);
   const nav = useNavigation();
-  const { page: { tab, notice }, go } = nav;
+  const { page: { tab, notice }, go, openNotice: open } = nav;
   const [scope, filter] = useState("すべて");
-  const open = (id: string) => go({ tab: "通知", notice: id });
   const change = (tab: string) => go({ tab, notice: "", ...(tab === "Git 履歴" && !nav.page.graph &&
     { graph: rows.find(r => r.key === nav.page.selected)?.slot.groupId ?? "" }) });
   if (!view) return <main><article>{error || "作業状況を確認中…"}{error && <button onClick={refresh}>再取得</button>}</article></main>;
   const data = view.summary;
   const rows = combine(view, now, !!error);
+  // 表示先の解除時には、戻る操作用に保持した通知も破棄する。
+  const noticeScope = data.devices.flatMap(pc => [pc.deviceId, ...Object.keys(pc.slots)]).sort().join("/");
   const disconnected = data.devices.filter(d => Object.keys(d.slots).length && connection(d.lastSeen, now) === "offline").length;
   const stats = [
     { name: "要確認", n: rows.filter(r => r.review).length, Icon: CircleAlert },
@@ -66,8 +71,8 @@ function Board() {
     <div hidden={tab !== "Git 履歴"}>
       <ProjectGraphs view={view} nav={nav} now={now} offline={!!error} rows={rows} />
     </div>
-    {tab === "通知" && <History id={notice} rows={rows} version={data.now} open={open}
-      jump={key => { go({ tab: "作業", selected: key, tree: false }); }} />}
+    <History key={noticeScope} visible={tab === "通知"} id={notice} rows={rows} version={data.now} open={open}
+      jump={key => go({ tab: "作業", selected: key, tree: false })} />
   </main>;
 }
 
@@ -77,12 +82,6 @@ function App() {
   const [exiting, hide] = useState(false);
   async function leave() {
     hide(true);
-    const own = current();
-    if (own) {
-      localStorage.removeItem("board.subscription");
-      localStorage.setItem("board.removal", own.id);
-      await navigator.serviceWorker?.getRegistration().then(async w => (await w?.pushManager?.getSubscription())?.unsubscribe()).catch(() => {});
-    }
     try { await logout(); }
     finally { hide(false); }
   }

@@ -91,22 +91,17 @@ export function Push({ data }: { data: Summary }) {
 }
 
 export function usePush(active: boolean) {
-  const [banner, set] = useState("");
   useEffect(() => {
     if (!active) return;
-    const onNotice = (event: Event) => set((event as CustomEvent<string>).detail);
     const check = () => {
       const id = current()?.id;
       if (id && "Notification" in window && Notification.permission !== "granted") void disable(id).catch(() => {});
     };
     window.addEventListener("focus", check);
-    window.addEventListener("board-notice", onNotice);
     void connect().catch(check);
     return () => {
       stopListening();
       window.removeEventListener("focus", check);
-      window.removeEventListener("board-notice", onNotice);
     };
   }, [active]);
-  return { banner, clear: () => set("") };
 }

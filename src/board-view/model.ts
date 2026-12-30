@@ -1,7 +1,7 @@
 import type { Extra } from "../cloud-contract/progress.ts";
 import type { Activity, BoardRow } from "../board/model.ts";
 import type { Row } from "../cloud-contract/sync.ts";
-import { activitySource, branchName, comparisonState, concern, isMain, latest, title } from "./local.ts";
+import { activitySource, branchName, comparisonState, concern, isMain, latest, mergeReason, title } from "./local.ts";
 
 export type State = Omit<Row["activity"][number], "state"> & { state: Activity; awaitingReply?: boolean };
 export interface Reading {
@@ -40,7 +40,7 @@ const priorityByReason = {
 };
 const reasons = {
   conflicts: "競合あり", multiple: "複数セッションが稼働中", verification_failed: "検証失敗",
-  pending: "関連付け待ち", permission: "承認要求", awaiting_merge: "取り込み待ち",
+  pending: "関連付け待ち", permission: "承認要求",
   awaiting_review: "レビュー待ち", on_hold: "保留", outside: "完了報告後も履歴外",
   outdated: "先端の照合が必要", head: "報告と異なる先端", git: "Git 要確認",
   missing: "今回の報告なし", stalled: "長期停滞", stale: "更新途絶",
@@ -48,7 +48,7 @@ const reasons = {
 
 // v1 には Git の変化時刻も質問の区別もない。受信・走査日時で活動を補わない。
 export function fromShared(device: string, slot: string, r: Row, detail?: Extra): Reading {
-  const reason = r.attention ? reasons[r.attention] : "";
+  const reason = r.attention === "awaiting_merge" ? mergeReason(r.git.state) : r.attention ? reasons[r.attention] : "";
   const wait = detail?.wait && !["multiple", "conflicts", "pending", "permission", "verification_failed"].includes(r.attention ?? "") ?
     { action: "Codex で必要な操作を確認", codex: "Codex の質問を確認", claude: "Claude の質問を確認" }[detail.wait] : "";
   const at = [...r.activity.map(a => a.at), r.task?.reportedAt ?? ""].sort().at(-1) || undefined;

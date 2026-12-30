@@ -53,6 +53,24 @@ test("C17 ローカルの優先理由・最終活動と v1 で得られる情報
   assert.ok(ordered.some(v => v.activity.some(a => a.state === "awaiting_action")));
 });
 
+test("C17 取り込み済みでも報告段階を完了にせず、取り込み待ちと区別する", t => {
+  const board = samples(t, true).confirmed();
+  const row = board.rows.find(r => r.progress?.task?.title === "訪問日の地図ラベル")!;
+  row.sessions = [];
+  row.progress!.task!.stage = "awaiting_merge";
+  const data = { ...board, rows: [row] };
+  for (const state of ["included", "mapped", "same", "outside", "candidate"] as const) {
+    row.snapshot.integration.state = state;
+    row.snapshot.branch = "feature/map";
+    const local = fromLocal(row);
+    const shared = fromShared("机", "旅", extract(data, row.projectId, [], () => randomUUID()).rows[0]!);
+    assert.equal(shared.stage, "awaiting_merge");
+    assert.equal(shared.reason, local.reason);
+    assert.equal(shared.reason, ["included", "mapped", "same"].includes(state) ?
+      "取り込みを確認・完了報告待ち" : "取り込み待ち");
+  }
+});
+
 test("C18 手動変更だけが右ペインの選択を移す", () => {
   assert.equal(pick("a", false, "b", true, true), "b");
   assert.equal(pick("a", false, "b", false, true), "a");

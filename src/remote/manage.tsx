@@ -4,6 +4,7 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, login, renew, logout } from "./client.ts";
 import { exchange, clear, request } from "./manage-client.ts";
 import { Connections } from "./Connections.tsx";
+import { stopListening } from "./messaging.ts";
 import { Push, usePush } from "./Push.tsx";
 import { refresh, useData } from "./data.ts";
 import { History } from "./History.tsx";
@@ -26,7 +27,7 @@ function Manage() {
   const [until, expires] = useState(0);
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
-  function end() { clear(); expires(0); }
+  function end() { stopListening(); clear(); expires(0); }
   useEffect(() => onAuthStateChanged(auth, account => { end(); set(account); }), []);
   useEffect(() => {
     if (!until) return;

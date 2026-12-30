@@ -28,9 +28,23 @@ export function useNavigation() {
       if (patch.selected) document.querySelector<HTMLElement>(".showing .detail button")?.focus({ preventScroll: true });
     });
   }
-  function back(fallback: Partial<Route>) {
-    if (position.current > 0) history.back();
-    else go(fallback, true);
+  // 明示的に「一覧へ戻る」ときだけ、ツリーや親コミットの中間地点を飛ばす。
+  // ブラウザの戻る・進むは従来どおり一操作ずつ復元する。
+  function closeWork() {
+    for (let i = position.current - 1; i >= 0; i--) {
+      const origin = stack.current[i]?.page;
+      if (origin && ((origin.tab === "作業" && !origin.selected) ||
+        (origin.tab === "通知" && origin.notice && stack.current[i + 1]?.page.tab === "作業"))) {
+        history.go(i - position.current);
+        return;
+      }
+    }
+    go({ selected: "", tree: false }, true);
+  }
+  function openNotice(id: string) {
+    const previous = stack.current[position.current - 1]?.page;
+    if (!id && page.tab === "通知" && page.notice && previous?.tab === "通知" && !previous.notice) history.back();
+    else go({ tab: "通知", notice: id });
   }
   useEffect(() => {
     history.scrollRestoration = "manual";
@@ -39,9 +53,13 @@ export function useNavigation() {
       const index = event.state?.n;
       const point = event.state?.id === token.current ? stack.current[index] : undefined;
       if (!point) {
+        // 外部の通知リンクや Service Worker から移動した履歴にも復元用の番号を割り当てる。
+        const page = initial();
         position.current = 0;
-        stack.current = [];
-        set(initial());
+        token.current = crypto.randomUUID();
+        stack.current = [{ page, y: 0, focus: "" }];
+        history.replaceState({ id: token.current, n: 0 }, "");
+        set(page);
         return;
       }
       position.current = index;
@@ -55,6 +73,6 @@ export function useNavigation() {
     window.addEventListener("popstate", pop);
     return () => { window.removeEventListener("popstate", pop); history.scrollRestoration = "auto"; };
   }, []);
-  return { page, go, back };
+  return { page, go, closeWork, openNotice };
 }
 export type Navigation = ReturnType<typeof useNavigation>;

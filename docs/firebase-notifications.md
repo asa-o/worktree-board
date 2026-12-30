@@ -40,7 +40,7 @@
 3. [FCM Web の登録手順](https://firebase.google.com/docs/cloud-messaging/web/get-started)に従う。Web Push 用の公開 VAPID 鍵と既存の Service Worker 登録を指定。`onRegistered` を先に購読し、`register` で取得した Firebase Installation ID（FID）を所有者 API に送る。クライアントと [Admin SDK の fid 指定](https://firebase.google.com/docs/cloud-messaging/send/admin-sdk)を一緒に固定・検証する。登録情報や VAPID 秘密鍵をログに出さない。
 4. 通知先にはブラウザ別のランダムな登録 ID、FID、登録世代、別名、最終登録日時、対象 PC・グループ・種類、休止時間帯と IANA タイムゾーンを持たせる。既定は全対象・標準の種類・休止なし。最大5端末。日付をまたぐ休止にも対応し、休止中の通知は履歴だけ。解除後のまとめ送りはしない。
 5. 管理セッション中に、再起動時のコールバックと FID 変更時に同じ登録 ID を更新する。FID が変わる場合は世代を進める。同じ FID の二重登録を防ぐ。管理画面での登録解除時はサーバーで無効化し、[unregister](https://firebase.google.com/docs/reference/js/messaging)・ローカル購読情報の整理を行う。明示的に再許可するまで自動再登録を禁じる。
-6. 閲覧画面からのログアウトでは表示を消し、端末の購読解除を試みてからログアウトする。サーバー側は管理画面で解除を確認する。紛失した端末は別の端末から配信を解除し、必要なら Auth のセッションも失効させる。送信済みの通知は回収できない。[無効になった FID](https://firebase.google.com/docs/cloud-messaging/manage-tokens) は送信時の世代と一致するときだけ無効化し、未更新90日でも整理する。
+6. 閲覧画面・管理画面のどちらからログアウトしても、表示と端末の登録情報を消し、ブラウザの購読解除を試みる。解除の応答がなくてもログアウトできる。サーバー側は管理画面で解除を確認する。紛失した端末は別の端末から配信を解除し、必要なら Auth のセッションも失効させる。送信済みの通知は回収できない。[無効になった FID](https://firebase.google.com/docs/cloud-messaging/manage-tokens) は送信時の世代と一致するときだけ無効化し、未更新90日でも整理する。
 
 ## 3. 重複・順序逆転・未達を扱う
 

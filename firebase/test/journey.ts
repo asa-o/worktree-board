@@ -74,16 +74,19 @@ async function machine(t: TestContext, token: string, group: string, desk: boole
   const batch = eventBatch(db, deviceId)!;
   assert.equal((await call(secret, "v2/events", batch)).status, 200);
   const identify = aliases(db, slotId);
-  const versions = await service2.historyVersions(row.projectId);
-  const project = identify("version:project:" + versions.project);
   const placeId = identify(row.id);
-  const places = Object.fromEntries([...versions.places].map(([k, v]) => [identify(k), identify("version:" + identify(k) + ":" + v)]));
-  assert.equal((await call(secret, "v2/roots", { deviceId, slotId, project, places })).status, 200);
-  const auto = { requestId: randomUUID(), lease: randomUUID(), until: new Date(Date.now() + 30000).toISOString(),
-    offset: 0, version: project, slotId, kind: "projectGraph" };
-  const page = await readJob(db, service2, auto, deviceId);
-  assert.ok(page?.page);
-  assert.equal((await call(secret, "v2/first", page)).status, 200);
+  async function publishHistory() {
+    const versions = await service2.historyVersions(row.projectId);
+    const project = identify("version:project:" + versions.project);
+    const places = Object.fromEntries([...versions.places].map(([k, v]) => [identify(k), identify("version:" + identify(k) + ":" + v)]));
+    assert.equal((await call(secret, "v2/roots", { deviceId, slotId, project, places })).status, 200);
+    const auto = { requestId: randomUUID(), lease: randomUUID(), until: new Date(Date.now() + 30000).toISOString(),
+      offset: 0, version: project, slotId, kind: "projectGraph" };
+    const page = await readJob(db, service2, auto, deviceId);
+    assert.ok(page?.page);
+    assert.equal((await call(secret, "v2/first", page)).status, 200);
+  }
+  await publishHistory();
   const query = { slotId, kind: "worktreeGraph", placeId };
   assert.equal((await call(token, "v2/queries", query)).status, 200);
   const job = (await (await call(secret, "v2/poll", { deviceId })).json()).job;
@@ -113,7 +116,7 @@ async function machine(t: TestContext, token: string, group: string, desk: boole
     assert.equal((await call(secret, "v2/events", update)).status, 200);
     assert.equal((await call(secret, "v2/events", update)).status, 200);
   }
-  return { deviceId, slotId, head, placeId, lab, revise };
+  return { deviceId, slotId, head, placeId, lab, revise, publishHistory };
 }
 
 test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親・時系列・解除を確認", async t => {
@@ -139,6 +142,7 @@ test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親�
   await view.getByText("Google でログイン").click();
   const picker = await auth;
   await picker.bringToFront();
+  await picker.waitForLoadState("load");
   await Promise.all([picker.waitForEvent("close", { timeout: 30000 }),
     picker.getByText("demo-owner-only@example.invalid").first().click()]);
   await view.bringToFront();
@@ -184,6 +188,18 @@ test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親�
   await tree.waitFor();
   await view.goBack();
   await view.locator(".journal").getByText(/版 1/).waitFor();
+  // 明示的に閉じたときは途中のツリーや親コミットへ戻さない。
+  await view.setViewportSize({ width: 390, height: 844 });
+  await button("Git ツリー").tap();
+  await tree.getByRole("button", { name: /マージコミット/ }).first().tap();
+  await parent.tap();
+  await button("詳細").tap();
+  await button("一覧へ戻る").tap();
+  await laptop.waitFor();
+  await view.waitForFunction(id => !!id && document.activeElement?.id === id, await laptop.getAttribute("id"));
+  assert.equal(await view.getByLabel("作業場所", { exact: true }).inputValue(), "追加のみ");
+  await view.keyboard.press("Enter");
+  await view.setViewportSize({ width: 1024, height: 760 });
   await button("Git 履歴").click();
   const graphs = view.locator(".comparisons article");
   await graphs.nth(1).locator(".commit-line").first().waitFor();
@@ -213,12 +229,19 @@ test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親�
   assert.equal(await graphs.count(), 2);
   await browser.setOffline(false);
   await view.getByRole("alert").filter({ hasText: "閲覧端末" }).waitFor({ state: "detached" });
+  // タグが変わり新しい先頭を保存した直後に PC が停止。保存済みの版は閲覧できる。
+  note.lab.git(note.lab.main, "tag", "v1.1");
+  await note.publishHistory();
   const device = database().doc("devices/" + note.deviceId);
   await device.update({ lastSeen: new Date(Date.now() - 86400000).toISOString() });
   await button("再取得").click();
   await right.getByText("ノート · 通信途絶").waitFor();
   await left.getByText("机 · 接続中").waitFor();
-  await right.locator(".commit-line").first().waitFor();
+  await right.getByText(/履歴が更新されました/).waitFor();
+  const updated = right.getByRole("button", { name: /マージコミット.*v1\.1/ });
+  assert.equal(await updated.count(), 0);
+  await right.getByText("保存済みの先頭を表示").click();
+  await updated.waitFor();
   await note.revise();
   await button("再取得").click();
   await right.getByText("ノート · 接続中").waitFor();

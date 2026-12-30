@@ -4,15 +4,18 @@ import { products, results, stages } from "../board-view/labels.ts";
 import { request } from "./client.ts";
 import { format, type Entry } from "./data.ts";
 
-export function History({ id, rows, version, open, jump, read }: {
+export function History({ id, rows, version, open, jump, read, visible = true }: {
+  visible?: boolean;
   read?: (id: string) => Promise<void>; id: string; rows: Entry[]; version: string; open: (id: string) => void; jump: (key: string) => void;
 }) {
   const [unread, toggle] = useState(false);
   const [items, set] = useState<Notice[]>([]);
+  const [detail, show] = useState<Notice>();
   const [next, more] = useState<Page["next"]>(null);
   const [count, extend] = useState(1);
   const [error, warn] = useState("");
   useEffect(() => {
+    if (!visible) return;
     let active = true;
     async function load() {
       const list: Notice[] = [];
@@ -23,19 +26,23 @@ export function History({ id, rows, version, open, jump, read }: {
         if (!active) return;
         list.push(...data.items);
         cursor = data.next;
-        if (!cursor) break;
+        if (id || !cursor) break;
       }
-      set(list); more(cursor); warn("");
-      const detail = list[0];
-      if (id && !detail) { warn("この通知は期限切れか解除済みです。"); return; }
+      if (id) {
+        show(list[0]);
+        warn(list.length ? "" : "この通知は期限切れか解除済みです。");
+      } else {
+        set(list); more(cursor); warn(""); show(undefined);
+      }
     }
     void load().catch(() => {
       if (!active) return;
-      set([]); more(null); warn("通知を読み込めませんでした。");
+      set([]); show(undefined); more(null); warn("通知を読み込めませんでした。");
     });
     return () => { active = false; };
-  }, [id, unread, version, count]);
-  const item = items.find(n => n.id === id);
+  }, [id, unread, version, count, visible]);
+  if (!visible) return null;
+  const item = detail?.id === id ? detail : undefined;
   const key = item?.deviceId + "/" + item?.slotId + "/" + item?.signal?.placeId;
   const entry = rows.find(e => e.key === key);
 
@@ -53,7 +60,7 @@ export function History({ id, rows, version, open, jump, read }: {
       {entry ? <><h3>現在　{entry.group} / {entry.pc.name}</h3>
         {item.signal?.taskId && item.signal.taskId !== entry.r.task?.taskId && <p>この場所の現在の作業は発生時と異なります。</p>}
         <p>{entry.r.task && "版 " + entry.r.task.revision + " · "}{stages[entry.r.task?.stage ?? "unreported"]} · 検証 {results[entry.r.task?.verification ?? "unreported"]}</p>
-        <button className="primary" onClick={() => jump(key)}>現在の作業を見る</button></> :
+        <button id={"current-" + id} className="primary" onClick={() => jump(key)}>現在の作業を見る</button></> :
         item.slotId && <p>現在の一覧にこの作業場所はありません。</p>}
     </article>}
     {!id && !items.length && <p>表示する通知はありません。</p>}

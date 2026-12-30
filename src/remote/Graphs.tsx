@@ -108,7 +108,7 @@ function useGraph(source: Source, active: boolean, offline: boolean) {
     wait(true); warn("");
     void run().finally(() => { if (alive) wait(false); });
     return () => { alive = false; clearTimeout(timer); controller.abort(); };
-  }, [slotId, placeId, active, online, offline, allowed, action, observed]);
+  }, [slotId, placeId, active, online, offline, source.stopped, allowed, action, observed]);
   return { page, busy, error, load, allowed };
 }
 
@@ -123,6 +123,7 @@ export function Graph({ source, nav, active, offline, summary, update, matches }
   const selected = picks[prefix];
   const commits = useMemo(() => page?.commits.map(c => ({ ...c, author: c.author ?? null, subject: c.subject ?? null, refs: c.refs ?? [] })) ?? [], [page]);
   const current = commits.find(c => c.id === selected);
+  const savedHead = source.stopped && error === messages.changed;
   const jump = (id: string) => nav.go({ picks: { ...picks, [prefix]: id } });
   // 画面内のボタンはこの列だけを閉じる。ブラウザの戻るは両列の操作順をたどる。
   const close = () => {
@@ -141,8 +142,8 @@ export function Graph({ source, nav, active, offline, summary, update, matches }
   }}>
     <div className="line">
       <small>{page ? (source.stopped ? "前回 · " : "") + format(page.at) + " 取得 · " + commits.length + "件" : "未取得"}</small>
-      <button className="plain" disabled={busy || offline || source.stopped}
-        onClick={() => load({ refresh: true })}><RefreshCw />履歴を更新</button>
+      <button className="plain" disabled={busy || offline || source.stopped && !savedHead}
+        onClick={() => load(savedHead ? {} : { refresh: true })}><RefreshCw />{savedHead ? "保存済みの先頭を表示" : "履歴を更新"}</button>
     </div>
     {busy && <p role="status">履歴を取得中…</p>}
     {offline ? <p>オフライン・表示中の履歴は前回値です。</p> : error && <p role="alert">{error}</p>}
@@ -181,10 +182,11 @@ export function ProjectGraphs({ view, nav, now, offline, rows }: {
   const group = nav.page.graph || groups[0]?.groupId;
   const sources = view.summary.devices.flatMap(pc => Object.entries(pc.slots).flatMap(([slotId, slot]) => {
     if (slot.groupId !== group || slot.version && !retained(slot, now)) return [];
-    const stopped = connection(pc.lastSeen, now) !== "online";
+    const state = connection(pc.lastSeen, now);
+    const stopped = state !== "online";
     const target = rows.find(r => r.slotId === slotId && r.r.main)?.r.text?.target;
     return [{ name: pc.name, slotId, version: slot.version, grant: slot.version ? view.grants[slotId] : undefined, target, stopped,
-      status: offline ? "現在不明" : stopped ? "通信途絶" : slot.version ? "接続中" : "同期待ち" }];
+      status: offline ? "現在不明" : state === "offline" ? "通信途絶" : !stopped && slot.version ? "接続中" : "同期待ち" }];
   }));
   const selected = sources.some(s => s.slotId === nav.page.source) ? nav.page.source : sources[0]?.slotId;
   useEffect(() => {

@@ -22,8 +22,16 @@ export function comparisonLabel(row: Snapshot) {
   return comparisonLabels[comparisonState(row)];
 }
 
+function integrated(state: ReturnType<typeof comparisonState>) {
+  return ["included", "mapped", "same"].includes(state);
+}
+
 export function included(row: Snapshot) {
-  return ["included", "mapped", "same"].includes(comparisonState(row));
+  return integrated(comparisonState(row));
+}
+
+export function mergeReason(state: ReturnType<typeof comparisonState>) {
+  return integrated(state) ? "取り込みを確認・完了報告待ち" : "取り込み待ち";
 }
 
 export function changed(row: Snapshot) {
@@ -38,7 +46,7 @@ export function changeText(row: Snapshot) {
   return count === null ? "取得不可" : count ? "変更あり " + count + "件" : "変更なし";
 }
 
-export function live(s: Session) {
+export function live(s: Pick<Session, "state">) {
   return s.state === "running" || s.state === "permission";
 }
 
@@ -94,7 +102,7 @@ export function concern({ snapshot: s, archived, sessions, progress, stalledSinc
   if (active.some(a => a.state === "awaiting_action")) return [2, "Codex で必要な操作を確認"];
   const asking = active.find(a => a.awaitingReply || a.state === "awaiting_answer");
   if (asking) return [2, asking.source === "codex" ? "Codex の質問を確認" : "Claude の質問を確認"];
-  if (task?.stage === "awaiting_merge") return [2, included(s) ? "取り込みを確認・完了報告待ち" : "取り込み待ち"];
+  if (task?.stage === "awaiting_merge") return [2, mergeReason(comparisonState(s))];
   if (task?.stage === "awaiting_review" || task?.stage === "on_hold") return [2, task.next ?? stages[task.stage]];
   if (task?.stage === "done" && s.integration.state === "outside") return [2, "完了報告後も履歴外"];
   if (progress?.outdated) return [3, "先端を照合できない報告あり"];

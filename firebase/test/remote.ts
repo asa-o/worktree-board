@@ -1,4 +1,4 @@
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -9,6 +9,24 @@ import { example } from "./identity.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { first as firstNotice } from "../../src/remote/seen.ts";
+
+async function verifyLogout(page: Page) {
+  const id = randomUUID();
+  await page.evaluate(async id => {
+    await navigator.serviceWorker.ready;
+    localStorage.setItem("board.subscription", JSON.stringify({ id, generation: 1 }));
+    Object.defineProperty(PushManager.prototype, "getSubscription", { value: async () => ({
+      async unsubscribe() { sessionStorage.setItem("unsubscribed", "yes"); return true; },
+    }) });
+  }, id);
+  await page.getByText("ログアウト").click();
+  await page.getByText("Google でログイン").waitFor();
+  await page.waitForFunction(() => sessionStorage.getItem("unsubscribed") === "yes");
+  assert.deepEqual(await page.evaluate(() => [
+    localStorage.getItem("board.subscription"), localStorage.getItem("board.removal"),
+  ]), [null, id]);
+  assert.equal(await page.locator(".work-row, .detail, .notice").count(), 0);
+}
 
 test("本人用画面は架空のログインを使用。狭幅・広幅で登録画面を開ける", async t => {
   const home = userInfo().homedir;
@@ -94,14 +112,30 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
     await page.locator(".detail").getByText("地図のラベルを読みやすくする").waitFor();
     await page.getByText("一覧へ戻る").click();
   }
+  // 併存する停止済みのセッションは稼働中として強調しない。
+  const mixed = { ...rows[1]!, activity: [...rows[1]!.activity, { ...rows[1]!.activity[0]!, state: "stopped" }] };
+  assert.equal((await call(pc.secret, "sync", { ...packet, seq: 3, rows: rows.with(1, mixed), signals: [] })).status, 200);
+  await page.getByText("再取得").click();
+  const badges = page.locator(".work-row").filter({ hasText: "週末の行き先を保存" }).locator(".badges");
+  await badges.getByText(/応答終了/).waitFor();
+  assert.equal(await badges.locator(".live").count(), 1);
   const notices = await (await call(token, "notices")).json();
   assert.equal(notices.items.length, 1);
   const id = notices.items[0].id;
   await page.goto(origin + "/#/notifications/" + id);
   await page.getByText("現在の作業を見る").click();
   await page.locator(".detail").waitFor();
+  await page.getByText("Git ツリー").click();
   await page.getByText("一覧へ戻る").click();
+  await page.waitForFunction(id => document.activeElement?.id === "current-" + id, id);
   assert.equal((await (await call(token, "summary")).json()).unread, 1);
+  await page.getByText("通知一覧へ").click();
+  await page.getByText("未読のみ").click();
+  await page.locator(".notice").click();
+  await page.getByText("現在の作業を見る").waitFor();
+  await page.getByText("通知一覧へ").click();
+  await page.waitForFunction(id => document.activeElement?.id === "notice-" + id, id);
+  assert.equal(await page.getByText("未読のみ").getAttribute("aria-pressed"), "true");
   await browser.setOffline(true);
   await page.getByText(/閲覧端末がオフライン/).waitFor();
   await browser.setOffline(false);
@@ -144,6 +178,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   }
   await second.locator(".detail").waitFor();
   assert.ok(await second.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await verifyLogout(second);
   const browserId = randomUUID();
   const device = { action: "enable", id: browserId, name: "持ち歩き用", fid: "e" + "a".repeat(21) };
   assert.equal((await call(token, "subscriptions", device)).status, 200);
@@ -163,9 +198,8 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   await page.getByText("通知先を解除").waitFor({ state: "detached" });
   await call(token, "revoke", { deviceId: pc.deviceId });
   assert.equal((await (await call(token, "notices?id=" + id)).json()).items.length, 0);
+  await verifyLogout(page);
   await page.goto(origin);
-  await page.getByText("ログアウト").click();
   await page.getByText("Google でログイン").waitFor();
-  assert.equal(await page.locator(".work-row").count(), 0);
   assert.deepEqual(errors, []);
 });

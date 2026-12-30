@@ -1,5 +1,6 @@
 import { summary2, type Permission } from "../cloud-contract/view.ts";
 import { snapshot2, allowedText } from "../cloud-contract/progress.ts";
+import { live } from "../board-view/local.ts";
 import { fromShared } from "../board-view/model.ts";
 import { useEffect, useState } from "react";
 import { z } from "zod";
@@ -119,7 +120,7 @@ export function combine({ summary, cache, grants }: View, now: number, offline: 
       const detail = grant?.options.includes("detail") ? item.details?.find(d => d.placeId === r.placeId) : undefined;
       const value = fromShared(pc.deviceId, id, r, detail);
       return { grant, detail, key: value.key, value, pc, slot, slotId: id, group, r, status, fresh, received: item.receivedAt,
-        running: fresh && value.activity.some(a => a.state === "running" || a.state === "permission"),
+        running: fresh && value.activity.some(live),
         review: fresh && value.priority < 5 };
     });
   }));
