@@ -1795,6 +1795,33 @@ test("D1 保存データの保持期間と削除対象を広幅・狭幅で確�
   assert.ok(service.list(true).rows.some(r => r.projectId === project.id));
 });
 
+test("A4・U2 別の主作業があるときは最新の新規報告だけを選べ、途中経過も確認できる", async t => {
+  const service = samples(t, "occupied");
+  const page = await browser(t, service);
+  const row = page.locator(".row").filter({ hasText: "再生速度の設定" });
+  const detail = page.locator(".inspector");
+  const candidate = detail.locator(".candidate-report");
+  const earlier = detail.locator(".report-history").getByText(/途中経過/);
+  await row.click();
+  await candidate.getByText("別の主作業あり").waitFor();
+  assert.equal(await candidate.count(), 1);
+  assert.match(await candidate.innerText(), /新規報告 3件のうち最新/);
+  assert.match(await candidate.innerText(), /アプリを開き直して/);
+  assert.equal(await earlier.count(), 2);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1180 : 960 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await candidate.scrollIntoViewIfNeeded();
+    await checkWidths(page);
+    await capture(page, "occupied-" + width);
+  }
+  await candidate.getByText("現在の報告を維持").click();
+  await candidate.waitFor({ state: "detached" });
+  await detail.locator(".report-history").getByText(/見送り/).waitFor();
+  assert.equal(await earlier.count(), 2);
+  assert.match(await detail.locator(".progress").innerText(), /版1/);
+});
+
 test("A4・U2 自己競合を後続報告で要確認から外し、詳細に見送りの履歴を残す", async t => {
   const { data, db, configs, run, head, linked } = gitLab(t);
   const config = settings();

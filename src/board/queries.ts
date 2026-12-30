@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BoardReport, RepositoryId, TaskId, WorktreeId } from "../contracts.ts";
-import { content, taskAt, type StoredReport } from "../progress/store.ts";
+import { content, occupiedGroup, taskAt, type StoredReport } from "../progress/store.ts";
 import type { Link, ReportRecord } from "../progress/model.ts";
 import { sequence } from "../git/database.ts";
 import { canonical } from "../git/inspect.ts";
@@ -158,20 +158,25 @@ export function progressHistory(db: DatabaseSync, row: BoardRow) {
   for (const item of db.prepare(`SELECT r.*,t.revision AS target_revision,t.closed_at,
     NOT EXISTS (SELECT 1 FROM task_worktrees l WHERE l.task_id=r.task_id AND l.ended_at IS NULL) AS inactive
     FROM reports r LEFT JOIN tasks t ON t.id=r.task_id
-    WHERE (r.task_id=? AND (r.revision<=? OR r.decision IS NOT NULL))
-      OR (r.worktree_id=? AND r.revision IS NULL AND (r.task_id=? OR
-        (?=0 AND r.decision IS NULL AND (r.status IN ('pending','conflict') OR
-          (r.status='outdated' AND NOT EXISTS (SELECT 1 FROM reports newer WHERE
-            newer.worktree_id=r.worktree_id AND newer.revision IS NOT NULL AND newer.seq>r.seq))))))
-    ORDER BY r.seq DESC`).iterate(task?.taskId ?? null, task?.revision ?? 0, row.snapshot.worktreeId,
-      task?.taskId ?? null, +(row.archived === "task"))) {
+    WHERE (r.task_id=:task AND (r.revision<=:revision OR r.decision IS NOT NULL))
+      OR (r.worktree_id=:place AND r.revision IS NULL AND r.task_id=:task)
+      OR (:showCandidates AND r.worktree_id=:place AND r.revision IS NULL AND (
+        -- 作業IDのない新規候補とその途中経過は、送信先の履歴にだけ残す。
+        (r.task_id IS NULL AND r.reason='occupied') OR
+        (r.decision IS NULL AND r.status IN ('pending','conflict')) OR
+        (r.decision IS NULL AND r.status='outdated' AND NOT EXISTS (
+          SELECT 1 FROM reports newer WHERE newer.worktree_id=r.worktree_id AND newer.revision IS NOT NULL AND newer.seq>r.seq))))
+    ORDER BY r.seq DESC`).iterate({ task: task?.taskId ?? null, revision: task?.revision ?? 0,
+      place: row.snapshot.worktreeId, showCandidates: +(row.archived !== "task") })) {
     const r = item as unknown as StoredReport;
     if (frozen && row.endedAt && r.reported_at > row.endedAt && !r.revision) continue;
     const report: BoardReport = JSON.parse(r.payload);
+    const group = occupiedGroup(db, r);
     reports.push({ ...content(r), taskId: r.task_id, revision: r.revision, requestId: report.requestId,
       status: r.status, reason: r.reason, expectedRevision: report.expectedRevision,
       targetRevision: Number(item.target_revision), requiresResume: !!r.task_id && !!(item.closed_at || item.inactive),
-      decision: r.decision, resolvedAt: r.resolved_at, adopted: !!r.adopted_from, resume: !!report.resume });
+      decision: r.decision, ...(group && { groupSize: group.count }), resolvedAt: r.resolved_at,
+      adopted: !!r.adopted_from, resume: !!report.resume });
   }
   if (task) {
     for (const link of db.prepare(`SELECT l.*, (SELECT json_extract(payload,'$.branch') FROM observations o

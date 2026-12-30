@@ -48,8 +48,27 @@ function timeline(t: TestContext, product: "claude" | "codex" = "claude") {
   }
   event("turn.started", -1);
   tick(0);
-  return { event, tick, report, handle: () => setQuestionHandled(source, worktreeId, item.sessions[0]!.questionId!, true) };
+  function candidate(at: number, title: string) {
+    const head = "a".repeat(40);
+    const value = applyReport(source, product, { requestId: "req_" + ++n, create: true, expectedRevision: 0,
+      turnRef: "turn_demo", worktreeId, head, title, stage: "testing" }, stamp(at), head);
+    assert.equal(value.reason, "occupied");
+  }
+  return { event, tick, report, candidate, handle: () => setQuestionHandled(source, worktreeId, item.sessions[0]!.questionId!, true) };
 }
+
+test("C10 主作業と衝突した同じ新規報告は、巡回をまたいでも判断待ちを一度だけ通知する", t => {
+  const { tick, report, candidate } = timeline(t);
+  report("implementing", "not_run", 1);
+  candidate(2, "検索候補");
+  candidate(3, "検索候補");
+  assert.deepEqual(tick(4).map(s => s.kind), ["decision"]);
+  candidate(5, "検索候補");
+  candidate(6, "検索候補");
+  assert.deepEqual(tick(7).map(s => s.kind), ["decision"]);
+  candidate(8, "絞り込み");
+  assert.deepEqual(tick(9).map(s => s.kind), ["decision", "decision"]);
+});
 
 test("C10 子の終了・単体の失敗・逆順は通知せず、10秒の承認待ちだけを残す", t => {
   const { event, tick } = timeline(t);

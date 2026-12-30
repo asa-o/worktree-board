@@ -73,6 +73,7 @@ for (const first of ["claude", "codex"] as const) {
     const initialContext = await context(first, { turnRef: initialTurn.turnRef });
     assert.equal(initialContext.worktreeId, id);
     assert.equal(initialContext.revision, 0);
+    assert.equal(initialContext.continueReport, null);
     const saved = await send(first, { ...create, turnRef: initialTurn.turnRef });
     await initialTurn.stop();
     const taskId = saved.taskId!;
@@ -80,6 +81,7 @@ for (const first of ["claude", "codex"] as const) {
     const review = await start(second, "1", main);
     const c = await context(second, { turnRef: review.turnRef, taskId });
     assert.ok(c.needsAssociation && c.differentWorktree);
+    assert.equal(c.continueReport, null);
     assert.equal(c.worktreeId, mainId);
     assert.equal(c.summary?.next, create.next);
     assert.deepEqual(c.summary?.verification, create.verification);
@@ -482,6 +484,122 @@ test("A6 再送、完了、別作業、再開、登録終了と再起動で作�
   assert.equal(reopened.detail(id).row.progress?.task?.title, "別の機能");
   assert.equal(reopened.detail(saved.id).row.progress?.task?.verification?.remaining, create.verification?.remaining);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("A4 既存の作業先で同じ機能の新規報告が重なっても、判断待ちは応答ごとに最新の1件にする", async t => {
+  const { service, start, context, send, flush, id, create, main, linked, commit, file } = await prepare(t);
+  const taskId = (await send("claude", create)).taskId!;
+  const primary = { taskId, revision: 1 };
+  const head = commit(linked, "候補.txt");
+  const first = await start("codex", "first", main);
+  const target = await context("codex", { turnRef: first.turnRef, worktreePath: linked });
+  assert.equal(target.headChanged, true);
+  await flush();
+  const old: BoardReport = { ...create, requestId: "req_old", title: "検索候補の表示", head, turnRef: first.turnRef };
+  await send("codex", { ...old, stage: "researching", requestId: "req_start" });
+  await send("codex", old);
+  const after = commit(linked, "表示.txt");
+  const done = { ...old, head: after, stage: "done", requestId: "req_finish" } as const;
+  await send("codex", done);
+  await first.stop();
+  const { turnRef } = await start("codex", "second", main);
+  await context("codex", { turnRef, worktreePath: linked });
+  for (const [i, stage] of (["researching", "implementing", "testing", "testing"] as const).entries()) {
+    await send("codex", { ...old, turnRef, stage, head: after, requestId: `req_other_${i}`, next: "確認 " + i });
+  }
+  const detail = service.detail(id);
+  assert.equal(detail.row.progress?.pending, 2);
+  assert.equal(service.diagnostics().reception.sources.codex.pendingReports, 2);
+  assert.deepEqual(detail.row.progress?.task, target.summary);
+  assert.equal(detail.reports.length, 8);
+  assert.deepEqual(detail.reports.filter(r => r.reason === "occupied" && !r.decision).map(r => r.requestId),
+    ["req_other_3", done.requestId]);
+  assert.deepEqual(detail.reports.filter(r => r.groupSize).map(r => r.groupSize), [4, 3]);
+  const earlier = detail.reports.find(r => r.requestId === old.requestId)!;
+  assert.equal(earlier.head, head);
+  assert.equal(earlier.decision, "superseded");
+  assert.ok(!earlier.taskId && !earlier.revision);
+  assert.equal(earlier.resolvedAt, detail.reports.find(r => r.requestId === done.requestId)!.reportedAt);
+  assert.equal((await invoke(file, "codex", "board_report", old)).status, "pending");
+  const pending = await context("codex", { turnRef });
+  assert.equal(pending.pending, 2);
+  assert.equal(pending.needsAssociation, false);
+  assert.deepEqual(pending.continueReport, { taskId, expectedRevision: 1 });
+  const decide = { worktreeId: id, expectedRevision: 0, primary };
+  await assert.rejects(service.changeLink("new", { ...decide, action: "accept", requestId: old.requestId }));
+  await service.changeLink("new", { ...decide, action: "keep", requestId: done.requestId });
+  await service.changeLink("new", { ...decide, action: "attach", requestId: "req_other_3" });
+  const current = await context("codex", { turnRef });
+  assert.equal(current.pending, 0);
+  assert.equal(current.summary?.next, "確認 3");
+  assert.equal(current.revision, 2);
+  assert.equal(current.taskId, taskId);
+  assert.equal(service.detail(id).reports.length, 9);
+  // 手動で関連付けた後の新規報告には、それまでの件数を引き継がない。
+  const another = await send("codex", { ...old, head: after, turnRef, requestId: "req_again" });
+  assert.equal(another.groupSize, 1);
+  await service.changeLink("new", { ...decide, action: "accept", requestId: another.requestId,
+    primary: { taskId, revision: 2 } });
+  assert.notEqual(service.detail(id).row.progress?.task?.taskId, taskId);
+  assert.equal(service.detail(id).row.progress?.pending, 0);
+  assert.equal(service.list(true).rows.find(r => r.progress?.task?.taskId === taskId)?.progress?.task?.revision, 2);
+});
+
+test("A4 新規候補と同じ応答・機能の継続報告が受理されたら判断を終え、保存失敗時は元に戻す", async t => {
+  const { start, send, service, db, create, context, id, head } = await prepare(t);
+  const saved = await send("claude", create);
+  const { turnRef } = await start("codex", "work");
+  const candidate: BoardReport = { ...create, turnRef, requestId: "req_candidate" };
+  await send("codex", candidate);
+  const before = await context("codex", { turnRef });
+  assert.ok(before.continueReport);
+  assert.equal(before.pending, 1);
+  const report = { ...before.continueReport, worktreeId: id, title: create.title, stage: "done", turnRef,
+    requestId: "req_finish", head } as const;
+  db.exec("CREATE TEMP TRIGGER fail BEFORE UPDATE OF decision ON reports BEGIN SELECT RAISE(ABORT,'試験'); END");
+  assert.throws(() => applyReport(db, "codex", report, new Date().toISOString(), head), /試験/);
+  db.exec("DROP TRIGGER fail");
+  assert.equal((await context("codex", { turnRef })).pending, 1);
+  const accepted = await send("codex", report);
+  assert.equal(accepted.revision, 2);
+  assert.equal(accepted.taskId, saved.taskId);
+  const current = await context("codex", { turnRef });
+  assert.equal(current.continueReport, null);
+  assert.equal(current.pending, 0);
+  assert.equal(service.detail(id).reports.find(r => r.requestId === candidate.requestId)?.decision, "superseded");
+});
+
+test("A4 主作業と衝突した新規報告を起動時にも整理し、明示保留や別の機能・作業IDを維持する", async t => {
+  const { db, config, run, service, start, flush, create, id, mainId, head } = await prepare(t);
+  const { turnRef } = await start("codex", "work");
+  await flush();
+  const stamp = (i: number) => new Date(1000 * i).toISOString();
+  const primary = applyReport(db, "claude", create, stamp(0), head);
+  const other = applyReport(db, "claude", { ...create, worktreeId: mainId, requestId: "req_main" }, stamp(1), head);
+  const report = (i: number, fields: Partial<BoardReport> = {}) => applyReport(db, "codex",
+    { ...create, turnRef, requestId: "req_" + i, ...fields }, stamp(i), head);
+  const explicit = { taskId: other.taskId!, expectedRevision: 1, create: undefined };
+  assert.equal(report(2, explicit).reason, "occupied");
+  report(3, explicit);
+  report(4, { defer: true });
+  report(5, { turnRef: undefined });
+  report(6, { turnRef: undefined });
+  report(7, { title: "別の作業" });
+  report(8, { worktreeId: mainId });
+  report(10);
+  report(9); // 先に届いた新しい報告を巻き戻さない。
+  report(11, { head: "0".repeat(40) });
+  await service.close();
+  db.exec("UPDATE reports SET decision=NULL, resolved_at=NULL WHERE request_id='req_9'");
+  for (let i = 0; i < 2; i++) {
+    const reopened = boardService(db, config, run);
+    const { row, reports } = reopened.detail(id);
+    assert.equal(row.progress?.task?.taskId, primary.taskId);
+    assert.equal(row.progress?.pending, 7);
+    assert.equal(reopened.detail(mainId).row.progress?.pending, 1);
+    assert.deepEqual(reports.filter(r => r.decision).map(r => [r.requestId, r.resolvedAt]), [["req_9", stamp(10)]]);
+    await reopened.close();
+  }
 });
 
 test("A4 主作業の衝突と明示保留、手動関連付けと保管、訂正時の版違いは勝手に上書きしない", async t => {

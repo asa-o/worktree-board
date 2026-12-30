@@ -53,7 +53,7 @@ function entry(i: number, path: string): Inspection {
   };
 }
 
-export function samples(t: TestContext, activity: boolean | "questions" = false, source?: ReturnType<typeof openBoard>,
+export function samples(t: TestContext, activity: boolean | "questions" | "occupied" = false, source?: ReturnType<typeof openBoard>,
   completed: boolean | "archived" = false) {
   const db = source ?? openBoard(":memory:");
   if (!source) t.after(() => db.close());
@@ -103,6 +103,7 @@ export function samples(t: TestContext, activity: boolean | "questions" = false,
   add(0, "claude", "turn.started", 152);
   add(4, "codex", "turn.stopped", 172);
   add(5, "claude", "turn.interrupted", 281);
+  if (activity === "occupied") add(5, "codex", "turn.started", 200);
   add(6, "claude", "turn.started", 160);
   add(6, "claude", "turn.question", 65);
   add(12, "codex", "tool.used", 360);
@@ -110,17 +111,17 @@ export function samples(t: TestContext, activity: boolean | "questions" = false,
   const candidates = [10, 15, 16, 20, 21, 25, 26, 31];
   if (completed) for (const i of candidates) add(i, i % 2 ? "claude" : "codex", "session.ended", i * 120);
   applyEvents(db, events, instant);
-  function report(index: number, source: Source, title: string, stage: Stage, next: string, age: number) {
+  function report(index: number, source: Source, title: string, stage: Stage, next: string, age: number, occupied = false) {
     const record = db.prepare(`SELECT w.id, json_extract(o.payload,'$.head') head FROM worktrees w
       JOIN observations o ON o.worktree_id=w.id WHERE o.scan_id='last' AND w.path LIKE ?`).get("%-feature-" + index)!;
     const event = events.find(e => e.worktreeId === record.id && e.source === source && e.kind === "turn.started");
     const value = applyReport(db, source, {
-      requestId: "req_sample_" + index, create: true, expectedRevision: 0, worktreeId: record.id, head: record.head,
+      requestId: "req_sample_" + index + (occupied ? "_" + stage : ""), create: true, expectedRevision: 0, worktreeId: record.id, head: record.head,
       turnRef: event?.turnRef, title, stage, next,
       verification: index === 3 ? { status: "partial", checked: "並べ替えの単体試験 12件が成功", remaining: "端末を再起動した後の表示順" } :
         stage === "awaiting_merge" ? { status: "passed", checked: "画面試験" } : { status: "not_run" },
     }, new Date(at - age * 1000).toISOString(), String(record.head));
-    if (value.status !== "accepted") throw new Error("試験用の報告を保存できません");
+    if (occupied ? value.reason !== "occupied" : value.status !== "accepted") throw new Error("試験用の報告を保存できません");
     if (completed === "archived" && index === 10) {
       associate(db, value.taskId!, { action: "archive", worktreeId: record.id as WorktreeId, expectedRevision: 1 },
         instant, String(record.head), { digest: null });
@@ -131,6 +132,11 @@ export function samples(t: TestContext, activity: boolean | "questions" = false,
   if (activity === "questions") report(9, "codex", "録音の保存先を連携", "testing", "サインイン後に保存先の接続を確認する", 25);
   report(0, "claude", "訪問日の地図ラベル", "awaiting_merge", "本流への反映を確認", 90);
   report(5, "claude", "再生速度の設定", "awaiting_review", "速度の選択肢をレビュー", 310);
+  if (activity === "occupied") {
+    report(5, "codex", "再生速度の記憶", "researching", "保存先を確認する", 180, true);
+    report(5, "codex", "再生速度の記憶", "implementing", "前回の再生速度を読み込む", 90, true);
+    report(5, "codex", "再生速度の記憶", "testing", "アプリを開き直して再生速度を確認する", 15, true);
+  }
   report(6, "claude", "カレンダーの祝日表示", "designing", "祝日の配色を決める", 72);
   report(12, "codex", "旅程表の訪問日表示", "awaiting_merge", "地図の変更を取り込む", 420);
   report(14, "claude", "カレンダーのキーボード移動", "awaiting_merge", "次のリリースへ統合", 530);
