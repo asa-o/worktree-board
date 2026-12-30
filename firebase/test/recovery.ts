@@ -45,6 +45,8 @@ test("C32 旧版と追加許可を併用し、履歴・管理・v2 を独立に�
   process.env.BOARD_MANAGEMENT_ENABLED = "false";
   assert.equal(await poll(), 200);
   assert.equal(await invoke("/v2/session", {}), 503);
+  assert.equal(await invoke("/v1/viewers"), 503);
+  assert.equal(await invoke("/v1/viewers", {}), 503);
   assert.equal(await invoke("/v1/revoke", { deviceId: a.deviceId }), 503);
   assert.equal(await invoke("/v2/summary"), 200);
   process.env.BOARD_MANAGEMENT_ENABLED = "true";

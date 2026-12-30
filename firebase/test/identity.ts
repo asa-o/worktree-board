@@ -7,10 +7,75 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { call, fixture, login } from "./client.ts";
 import { checkOwner } from "../functions/src/http.ts";
+import { checkViewer } from "../functions/src/viewers.ts";
+import { viewerList } from "../../src/cloud-contract/viewers.ts";
 import { uid } from "./demo.ts";
 import { readFileSync } from "node:fs";
 
 export const example = JSON.parse(readFileSync(new URL("../../docs/firebase-sync.md", import.meta.url), "utf8").split("```json")[1]!.split("```")[0]!);
+
+test("管理者が事前に許可した Google アカウントだけで同じボードを閲覧でき、削除後は同じトークンでも拒否", async () => {
+  const admin = await login();
+  const email = "notebook@example.invalid";
+  const add = { action: "add", email: " Notebook@example.invalid " };
+  const pc = fixture((await (await call(admin, "groups", { name: "共有する旅程" })).json()).groupId);
+  assert.equal((await call(admin, "devices", pc.body)).status, 200);
+  assert.equal((await call(pc.secret, "sync", { ...example, ...pc.base, signals: [] })).status, 200);
+  assert.deepEqual(await (await rawCall(admin, "access")).json(), { admin: true });
+  for (const body of [undefined, add]) assert.equal((await rawCall(admin, "viewers", body)).status, 428);
+  const session = (await (await rawCall(admin, "v2/session", { code: await code() })).json()).token;
+  const edit = (body?: object) => rawCall(admin, "viewers", body, session);
+  for (const input of [{ ...add, email: uid + "@example.invalid" }, { ...add, email: "不正" },
+    { ...add, uid: "another-user" }, { ...add, admin: true }, { action: "remove", id: uid }]) {
+    assert.equal((await edit(input)).status, 400);
+  }
+  const added = await edit(add);
+  assert.equal(added.status, 200);
+  const [viewer] = viewerList.parse(await added.json());
+  assert.ok(viewer && viewer.email === email && !viewer.linked);
+  assert.equal((await edit({ ...add, email })).status, 409);
+  const db = database();
+  const identity = { uid: "notebook", email, email_verified: true, firebase: { sign_in_provider: "google.com" } };
+  for (const user of [{ ...identity, email_verified: false }, { ...identity, firebase: { sign_in_provider: "password" } }]) {
+    await assert.rejects(checkViewer(db, uid, user as Parameters<typeof checkViewer>[2]), { status: 403 });
+  }
+  const token = await login("notebook"), other = await login("unlisted");
+  await assert.rejects(checkViewer(db, "different-owner", identity as Parameters<typeof checkViewer>[2]), { status: 403 });
+  await assert.rejects(checkViewer(db, uid, { ...identity, uid: "unlisted" } as Parameters<typeof checkViewer>[2]), { status: 403 });
+  const read = ["access", "summary", "v2/summary", "notices", ...["", "v2/"].map(v => v + "snapshots?slots=" + pc.slotId)];
+  for (const path of read) {
+    assert.equal((await rawCall(other, path)).status, 403);
+    const result = await rawCall(token, path);
+    assert.equal(result.status, 200, path);
+    const data = await result.json();
+    if (path === "access") assert.deepEqual(data, { admin: false });
+    if (path.includes("summary")) assert.ok(data.devices.some((d: { deviceId: string }) => d.deviceId === pc.deviceId));
+    if (path.includes("snapshots")) assert.equal(data[0].slotId, pc.slotId);
+    assert.ok(!JSON.stringify(data).includes(email));
+  }
+  assert.deepEqual(await (await edit()).json(), [{ ...viewer, linked: true }]);
+  assert.equal((await rawCall(token, "v2/queries", {})).status, 400);
+  assert.equal((await rawCall(token, "v2/queries/example")).status, 400);
+  assert.equal((await rawCall(token, "v2/queries/example/private")).status, 403);
+  await assert.rejects(checkViewer(db, uid, { ...identity, uid: "recreated" } as Parameters<typeof checkViewer>[2]), { status: 403 });
+  for (const path of ["subscriptions", "viewers"]) assert.equal((await rawCall(token, path, undefined, session)).status, 403);
+  for (const path of ["viewers", "v2/session", "groups", "devices", "slots", "v2/devices", "v2/slots",
+    "notices/read", "subscriptions", "subscriptions/test", "revoke"]) {
+    assert.equal((await rawCall(token, path, add, session)).status, 403);
+  }
+  const remove = { action: "remove", id: viewer.id };
+  assert.deepEqual(await (await edit(remove)).json(), []);
+  for (const path of [...read, "v2/timeline", "v2/pages", "v2/queries/example"]) {
+    assert.equal((await rawCall(token, path)).status, 403);
+  }
+  assert.equal((await rawCall(token, "v2/queries", {})).status, 403);
+  const replacement = viewerList.parse(await (await edit(add)).json())[0]!;
+  assert.notEqual(replacement.id, viewer.id);
+  assert.equal((await edit(remove)).status, 409);
+  assert.equal((await edit({ ...remove, id: replacement.id })).status, 200);
+  assert.equal((await rawCall(admin, "summary")).status, 200);
+  assert.equal((await call(admin, "revoke", { deviceId: pc.deviceId })).status, 200);
+});
 
 test("C2・C3 所有者と PC、登録と送信の権限を分離", async () => {
   const token = await login(), other = await login("another-user");

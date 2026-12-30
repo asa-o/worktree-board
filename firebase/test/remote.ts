@@ -158,7 +158,86 @@ async function verifyLogout(page: Page) {
   assert.equal(await page.locator(".work-row, .detail, .notice").count(), 0);
 }
 
-test("本人用画面は架空のログインを使用。狭幅・広幅で登録画面を開ける", async t => {
+async function verifyViewers(manager: Page, home: string, out: string) {
+  const card = manager.getByRole("article", { name: "許可アカウント" });
+  const input = card.getByLabel("Google アカウントのメールアドレス");
+  const add = card.getByRole("button", { name: "追加" });
+  const address = "travel-notebook@example.invalid";
+  const remove = card.getByRole("button", { name: address + " の許可を削除" });
+  await card.getByText("現在は管理者だけが閲覧できます。").waitFor();
+  await input.fill("demo-owner-only@example.invalid");
+  await add.click();
+  await card.getByText("管理者は追加する必要がありません。").waitFor();
+  await input.fill(address);
+  manager.once("dialog", dialog => dialog.accept());
+  await add.click();
+  await card.getByText("初回ログイン待ち").waitFor();
+  await input.fill(address.toUpperCase());
+  await add.click();
+  await card.getByText("すでに許可されています。").waitFor();
+  await input.fill("");
+  // 管理者とは異なる空のプロファイルで、許可の追加後に初めてログインする。
+  await login("travel-notebook");
+  const browser = await chromium.launchPersistentContext(join(process.cwd(), "viewer"), {
+    channel: "chrome", headless: true, locale: "ja-JP", timeout: 15000,
+    env: { ...process.env, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData/Local"), APPDATA: join(home, "AppData/Roaming") },
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(12000);
+    await page.goto(origin);
+    const popup = page.waitForEvent("popup");
+    await page.getByText("Google でログイン").click();
+    const picker = await popup;
+    await Promise.all([picker.waitForEvent("close", { timeout: 15000 }), picker.getByText(address).first().click()]);
+    await page.bringToFront();
+    await page.locator(".work-row").filter({ hasText: "地図のラベルを読みやすくする" }).first().waitFor();
+    assert.equal(await page.getByRole("link", { name: "共有管理" }).count(), 0);
+    await page.getByRole("button", { name: /この PC\s*を接続/ }).click();
+    await page.getByLabel("起動 URL", { exact: true }).waitFor();
+    await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
+    const direct = await browser.newPage();
+    await direct.goto(origin + "/manage.html");
+    await direct.getByText(/共有管理は管理者専用です/).waitFor();
+    assert.equal(await direct.locator("form").count(), 0);
+    await direct.close();
+    await manager.bringToFront();
+    await card.getByRole("button", { name: "一覧を再取得" }).click();
+    await card.getByText("確認済み", { exact: true }).waitFor();
+    const pending = "mobile@example.invalid";
+    await input.fill(pending);
+    manager.once("dialog", dialog => dialog.accept());
+    await add.click();
+    await card.getByText("初回ログイン待ち").waitFor();
+    for (const width of [1440, 390, 320]) {
+      await manager.setViewportSize({ width, height: 840 });
+      await manager.evaluate(() => window.scrollTo(0, 0));
+      assert.ok(await manager.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (width !== 320) {
+        const box = await card.boundingBox();
+        assert.ok(box);
+        await manager.screenshot({ path: join(out, width === 1440 ? "viewers.png" : "viewers-narrow.png"),
+          clip: { x: box.x - 14, y: 0, width: box.width + 28, height: Math.ceil(box.y + box.height + 12) } });
+      }
+    }
+    manager.once("dialog", dialog => dialog.accept());
+    await card.getByRole("button", { name: pending + " の許可を削除" }).click();
+    await card.getByText("初回ログイン待ち").waitFor({ state: "detached" });
+    manager.once("dialog", dialog => dialog.dismiss());
+    await remove.click();
+    assert.equal(await remove.count(), 1);
+    manager.once("dialog", dialog => dialog.accept());
+    await remove.click();
+    await card.getByText("現在は管理者だけが閲覧できます。").waitFor();
+    await page.bringToFront();
+    await page.getByRole("button", { name: "再取得", exact: true }).click();
+    await page.getByText(/許可された Google アカウントでログインしてください/).waitFor();
+    assert.equal(await page.locator(".work-row, .detail, .computer-frame").count(), 0);
+  } finally { await browser.close(); }
+  await manager.bringToFront();
+}
+
+test("管理者と閲覧者の別ブラウザーで追加・同じ作業の閲覧・削除を確認し、狭幅と広幅で管理画面を使う", async t => {
   const home = userInfo().homedir;
   // Chrome は Windows の既定プロファイルの場所を照合する。起動先は試験ごとの空の領域だけにする。
   const browser = await chromium.launchPersistentContext(join(process.cwd(), "profile"), {
@@ -226,6 +305,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   });
   await page.goto(origin);
   await page.getByRole("button", { name: "ワークツリー", exact: true }).click();
+  await page.getByRole("link", { name: "共有管理" }).waitFor();
   await page.getByRole("button", { name: /この PC\s*を接続/ }).click();
   await page.getByLabel("起動 URL", { exact: true }).fill("https://example.invalid/#pc=1234." + "a".repeat(43));
   await page.getByRole("button", { name: "接続する", exact: true }).click();
@@ -324,6 +404,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   assert.deepEqual(edits, []);
   viewing = false;
   await manage();
+  await verifyViewers(page, home, out);
   await page.getByText("通知する種類・対象と休止時間").click();
   for (const width of [1024, 390]) {
     await page.setViewportSize({ width, height: 840 });

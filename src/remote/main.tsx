@@ -7,7 +7,7 @@ import { Bell, GitBranch, GitGraph, LayoutGrid, LogOut, Monitor, RefreshCw, Sett
 import { Brand, ProjectMark, useMotion } from "../board-view/List.tsx";
 import { ComputerFrame, Connect, forgetComputer, useComputer } from "./Computer.tsx";
 import { auth, login, logout } from "./client.ts";
-import { combine, format, refresh, useData } from "./data.ts";
+import { combine, format, refresh, useAccess, useData } from "./data.ts";
 import { useFilters, Work } from "./Work.tsx";
 import { History } from "./History.tsx";
 import { current as subscriptionInfo, message, serviceWorker } from "./notification-client.ts";
@@ -17,7 +17,8 @@ import { payload } from "../cloud-contract/push.ts";
 import "../ui/style.css";
 import "./viewer.css";
 
-function Board({ leave }: { leave: () => void }) {
+function Board({ user, leave }: { user: User; leave: () => void }) {
+  const role = useAccess(user.uid);
   const { view, error, now } = useData();
   const [banner, setBanner] = useState("");
   useEffect(() => {
@@ -117,7 +118,7 @@ function Board({ leave }: { leave: () => void }) {
             <p>{selected?.name ?? "全プロジェクト"}<span className="slash"> / </span>最終取得 {format(view.last)}</p>
           </div>
           <div className="actions">
-            <a className="secondary" href="/manage.html" target="_blank" rel="noreferrer"><Settings2 />共有管理</a>
+            {role === "admin" && <a className="secondary" href="/manage.html" target="_blank" rel="noreferrer"><Settings2 />共有管理</a>}
             <button className="primary" onClick={refresh}><RefreshCw />再取得</button>
           </div>
         </div>
@@ -158,10 +159,10 @@ function App() {
     });
   }, []);
   return <>
-    {user && !exiting ? <Board key={user.uid} leave={leave} /> : <main className="sign-in"><article className="panel">
+    {user && !exiting ? <Board key={user.uid} user={user} leave={leave} /> : <main className="sign-in"><article className="panel">
       <Brand />
-      <h2>本人用ボード</h2>
-      <p>ログインしてワークツリーと通知を確認します。</p>
+      <h2>共有ボード</h2>
+      <p>許可された Google アカウントでログインして、ワークツリーと通知を確認します。</p>
       {user === null && <button className="primary" onClick={() => login().catch(() => error(true))}>Google でログイン</button>}
       {failed && <p>ログインを完了できませんでした。</p>}
       {message() && <p role="alert">{message()}</p>}

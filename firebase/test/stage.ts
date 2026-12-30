@@ -50,7 +50,7 @@ test("C1 配備用の隔離と公開ファイル、異常終了時の整理を�
       } else {
         assert.ok(!text.includes(ownerUid) && !text.includes("sample-excluded"));
         if (f.parentPath.includes("hosting") && f.name.endsWith(".js") && !f.name.startsWith("manage-")) {
-          assert.ok(!/X-Board-Session|v2\/session|notices\/read|通知先を解除|ワークツリーを削除|対応済みにする/.test(text),
+          assert.ok(!/X-Board-Session|v2\/session|notices\/read|閲覧を許可しますか|通知先を解除|ワークツリーを削除|対応済みにする/.test(text),
             "閲覧用ビルドに管理・編集経路が含まれています");
         }
         if (f.parentPath.includes("hosting")) {

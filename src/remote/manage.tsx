@@ -4,18 +4,20 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, login, renew, logout } from "./client.ts";
 import { exchange, clear, request } from "./manage-client.ts";
 import { Connections } from "./Connections.tsx";
+import { Viewers } from "./Viewers.tsx";
 import { stopListening } from "./messaging.ts";
 import { Push, usePush } from "./Push.tsx";
-import { refresh, useData } from "./data.ts";
+import { refresh, useAccess, useData } from "./data.ts";
 import { History } from "./History.tsx";
 import "./style.css";
 
-function Settings() {
+function Settings({ admin }: { admin: string }) {
   const { view, error } = useData();
   usePush(!!view);
   const [notice, open] = useState("");
   if (!view) return <p>{error || "取得中…"}</p>;
   return <>
+    <Viewers admin={admin} />
     <Connections data={view.summary} refresh={refresh} />
     <Push data={view.summary} />
     <History id={notice} version={view.summary.now} open={open} rows={[]} jump={() => {}}
@@ -24,11 +26,12 @@ function Settings() {
 }
 function Manage() {
   const [user, set] = useState<User | null>();
+  const role = useAccess(user?.uid);
   const [until, expires] = useState(0);
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
   function end() { stopListening(); clear(); expires(0); }
-  useEffect(() => onAuthStateChanged(auth, account => { end(); set(account); }), []);
+  useEffect(() => onAuthStateChanged(auth, account => { end(); warn(""); set(account); }), []);
   useEffect(() => {
     if (!until) return;
     const timeout = setTimeout(end, Math.max(0, until - Date.now()));
@@ -36,9 +39,14 @@ function Manage() {
     return () => { clearTimeout(timeout); window.removeEventListener("pagehide", end); };
   }, [until]);
   return <main className="stack">
-    <h1>共有管理</h1>
-    {until ? <><button onClick={end}>管理を終了</button><Settings /></> :
-      user ? <form onSubmit={async e => {
+    <div className="line"><h1>共有管理</h1>{!!until && <button onClick={end}>管理を終了</button>}</div>
+    {user === null && <button onClick={() => login().catch(() => warn("ログインできませんでした。"))}>Google でログイン</button>}
+    {user && !role && <p>権限を確認中…</p>}
+    {role === "error" && <p role="alert">権限を確認できません。再読み込みしてください。</p>}
+    {(role === "viewer" || role === "denied") &&
+      <p>共有管理は管理者専用です。管理者の Google アカウントでログインしてください。</p>}
+    {user && role === "admin" && (until ? <Settings admin={user.email ?? "現在のアカウント"} /> :
+      <form onSubmit={async e => {
         e.preventDefault();
         const code = String(new FormData(e.currentTarget).get("code")).trim();
         e.currentTarget.reset();
@@ -49,7 +57,7 @@ function Manage() {
       }}>
         <label>管理用の引換コード<input name="code" type="password" autoComplete="off" required /></label>
         <button className="primary" disabled={busy}>再認証して管理を開始</button>
-      </form> : <button onClick={() => login().catch(() => warn("ログインできませんでした。"))}>Google でログイン</button>}
+      </form>)}
     {error && <p role="alert">{error}</p>}
     {user && <button onClick={() => { end(); void logout(); }}>ログアウト</button>}
     <a href="/">閲覧画面へ</a>
