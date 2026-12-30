@@ -1,0 +1,132 @@
+param([Parameter(Mandatory=$true)][string]$Directory)
+$ErrorActionPreference = "Stop"
+$exe = Join-Path $Directory 'worktree-board.exe'
+if (Get-Process -Name worktree-board -ErrorAction SilentlyContinue) { throw 'Windows 版の起動中は試験できません。' }
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+# tray-icon の右クリック通知を試験で起動したプロセスのウィンドウだけに送る。
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class BoardTray {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
+    public static IntPtr Find(uint pid, string cls) {
+        IntPtr hwnd = IntPtr.Zero;
+        while ((hwnd = FindWindowEx(IntPtr.Zero, hwnd, cls, null)) != IntPtr.Zero) {
+            uint owner;
+            GetWindowThreadProcessId(hwnd, out owner);
+            if (owner == pid) return hwnd;
+        }
+        return IntPtr.Zero;
+    }
+    public static bool Open(uint pid) {
+        var hwnd = Find(pid, "tray_icon_app");
+        return hwnd != IntPtr.Zero && PostMessage(hwnd, 6002, IntPtr.Zero, (IntPtr)0x205);
+    }
+}
+'@
+
+function Wait-BoardCondition([scriptblock]$Check, [string]$ErrorText) {
+    $timeout = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if (& $Check) { return }
+        Start-Sleep -Milliseconds 150
+    } while ($timeout.Elapsed.TotalSeconds -lt 12)
+    throw $ErrorText
+}
+function Find-BoardWorker {
+    Get-Process -Name board-node -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -eq (Join-Path $Directory 'runtime\board-node.exe')
+    }
+}
+function Find-BoardWindow {
+    $pidCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
+    $titleCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Worktree Board')
+    $filter = [Windows.Automation.AndCondition]::new($pidCondition, $titleCondition)
+    return [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $filter)
+}
+function Test-BoardText([string]$Text) {
+    $window = Find-BoardWindow
+    if (!$window) { return $false }
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Text)
+    return $null -ne $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+}
+function Measure-BoardUsage([string]$Label) {
+    $processes = @($app, (Find-BoardWorker))
+    $before = ($processes | Measure-Object CPU -Sum).Sum
+    Start-Sleep -Seconds 2
+    foreach ($item in $processes) { $item.Refresh() }
+    $ram = [Math]::Round(($processes | Measure-Object WorkingSet64 -Sum).Sum / 1MB, 1)
+    $cpu = [Math]::Round((($processes | Measure-Object CPU -Sum).Sum - $before) * 1000, 1)
+    Write-Output "$Label 本体と監視の合計 $ram MiB、2秒間の CPU $cpu ms"
+}
+
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$app = Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru -WindowStyle Hidden
+try {
+    Wait-BoardCondition {
+        if ($app.HasExited) { throw "起動失敗 $($app.ExitCode)" }
+        Test-Path (Join-Path $env:LOCALAPPDATA 'net.worktree-board.desktop\board.sqlite.hooks\registry.json')
+    } '初期化失敗'
+    Write-Output "受信箱の準備 $($clock.ElapsedMilliseconds) ms"
+    $app.Refresh()
+    if ((Find-BoardWindow) -or @(Find-BoardWorker).Count -ne 1) { throw 'トレイ起動失敗' }
+    $second = Start-Process -FilePath $exe -ArgumentList '--ignored' -PassThru -WindowStyle Hidden
+    if (!$second.WaitForExit(8000)) { throw '二重起動' }
+    Wait-BoardCondition { Test-BoardText '監視中' } 'WebView2 で監視状態を確認できません'
+    Wait-BoardCondition { Test-BoardText 'probe' } '一時 Git の作業場所が表示されません'
+    Measure-BoardUsage '表示中'
+    (Find-BoardWindow).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+    Wait-BoardCondition { !(Find-BoardWindow) } 'トレイに戻りません'
+    if ($app.HasExited -or @(Find-BoardWorker).Count -ne 1) { throw '非表示中の監視停止' }
+    Measure-BoardUsage 'トレイ'
+    $worker = Find-BoardWorker
+    $worker.Kill()
+    Wait-BoardCondition { $worker.HasExited -and @(Find-BoardWorker).Count -eq 1 } '監視の復帰失敗'
+    $replacement = Find-BoardWorker
+    $third = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+    if (!$third.WaitForExit(8000)) { throw '再表示失敗' }
+    Wait-BoardCondition { (Test-BoardText '監視中') -and (Test-BoardText 'probe') } '監視の復帰後に表示されません'
+    foreach ($delay in @(4, 8)) {
+        $replacement.Kill()
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        Wait-BoardCondition { $replacement.HasExited -and @(Find-BoardWorker).Count -eq 1 } '監視が再起動しません'
+        if ($timer.Elapsed.TotalSeconds -lt ($delay - 0.1)) { throw '再起動が早すぎます' }
+        Wait-BoardCondition { Test-BoardText '監視中' } '監視が戻りません'
+        $replacement = Find-BoardWorker
+    }
+    $replacement.Kill()
+    Wait-BoardCondition { Test-BoardText '監視停止' } '自動再起動が停止しません'
+    $retryName = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, '再試行')
+    $retry = (Find-BoardWindow).FindFirst([Windows.Automation.TreeScope]::Descendants, $retryName)
+    $retry.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-BoardCondition { (Test-BoardText '監視中') -and (Test-BoardText 'probe') } '手動の再試行に失敗しました'
+    $replacement = Find-BoardWorker
+    $app.Kill()
+    if (!$replacement.WaitForExit(5000)) { throw '子が残留' }
+    if (!$app.WaitForExit(5000)) { throw '親が残留' }
+    $app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+    Wait-BoardCondition { (Test-BoardText '監視中') -and (Test-BoardText 'probe') } '親の再起動失敗'
+    $last = Find-BoardWorker
+    $null = $last.Handle
+    if (![BoardTray]::Open($app.Id)) { throw 'トレイのメニューを開けません' }
+    Wait-BoardCondition { [BoardTray]::Find($app.Id, '#32768') -ne [IntPtr]::Zero } 'メニューがありません'
+    $menu = [Windows.Automation.AutomationElement]::FromHandle([BoardTray]::Find($app.Id, '#32768'))
+    $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, '終了')
+    $quit = $menu.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+    $quit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    if (!$app.WaitForExit(8000)) { throw '終了を選んでも本体が残留' }
+    if (!$last.WaitForExit(3000)) { throw '通常終了後に監視が残留' }
+    if ($app.ExitCode -ne 0 -or $last.ExitCode -ne 0) { throw "終了コード 本体 $($app.ExitCode) 監視 $($last.ExitCode)" }
+    Write-Output 'T01 トレイ起動・二重起動・Git 表示・閉じる・子と親の再起動・終了を確認'
+} finally {
+    foreach ($p in @($app, $second, $third)) {
+        if ($p -and !$p.HasExited) { $p.Kill(); $null = $p.WaitForExit(3000) }
+    }
+    foreach ($p in Find-BoardWorker) { if (!$p.HasExited) { $p.Kill() } }
+    Start-Sleep -Milliseconds 700
+}

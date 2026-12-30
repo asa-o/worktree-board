@@ -12,9 +12,17 @@
 
 [狭い画面の例](docs/board-narrow.png) ｜ [Firebase の導入と更新](docs/firebase-operations.md) ｜ [設定の配置と公開範囲](docs/firebase-environment.md)
 
-## Windows アプリの設計案
+## Windows アプリの試作
 
-次期版は Tauri 2 で常駐し、Git とエージェントの監視を続けながら「この PC」と「全 PC」を一つのウィンドウで切り替えます。Android は Kotlin で共有内容を閲覧する設計です。現在利用できるのは Web 版です。
+[W0 のビルドと試験結果](docs/windows-w0.md) ｜ [狭い画面の試作](docs/windows-w0-narrow.png)
+
+Windows x64 向けに、Tauri 2 でトレイに常駐する試作を作りました。Git リポジトリの絶対パスを入力して登録すると、この PC のワークツリーを確認できます。ウィンドウを閉じても監視を続け、トレイの「終了」で停止します。Web 版とは保存先が別です。試作には登録解除の画面がないため、試験用のリポジトリでお試しください。日常の作業には引き続き Web 版を使えます。
+
+![Windows 版の試作で架空のプロジェクトのメインと追加の作業場所を表示](docs/windows-w0.png)
+
+### 完成時の画面案
+
+「この PC」と「全 PC」を一つのウィンドウで切り替える設計です。Android は Kotlin で共有内容を閲覧する予定です。
 
 [Windows の機能と構成](docs/windows-app.md) ｜ [Firestore と Android](docs/windows-sync.md) ｜ [実装順と受け入れ試験](docs/windows-plan.md)
 

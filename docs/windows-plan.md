@@ -2,7 +2,7 @@
 
 [機能 W01〜W13 と構成](windows-app.md) ｜ [Firestore と Android](windows-sync.md) ｜ [現行の試験](implementation-plan.md)
 
-**現在は設計と画面案まで。** 比較基準は Web 版の `3d0df9d`。次の作業は W0 の技術検証。Web 版を動かしたまま、隔離した環境で進める。
+**[W0 の試作と検証記録](windows-w0.md)**　Windows x64 の未署名ビルド、実機での常駐、別プロセスでの認証・直接購読試験まで実施。T01・T02 の確認範囲と残件を分けて記録した。次の実装は W1。実際の Google ログインと SDK の環境依存項目は W4 の前に確認する。比較基準は Web 版の `3d0df9d`。Web 版を動かしたまま、隔離した環境で進める。
 
 ## 実装する順番
 

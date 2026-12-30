@@ -1,0 +1,39 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: #1b3332; background: #f3f6f6; font: 15px/1.6 "Yu Gothic UI", sans-serif; overflow-wrap: anywhere; }
+header, .bar, .entry { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+header { padding: 14px 4vw; border-bottom: 1px solid #d5e3e2; background: white; }
+strong { font-size: 18px; }
+header span { font-weight: 600; margin-left: auto; border-radius: 18px; padding: 3px 12px; font-size: 14px; }
+.active { background: #d9f4e9; color: #00604e; }
+.paused, [role=alert] { background: #fff1dd; color: #8a3615; }
+[role=alert] { padding: 6px 12px; }
+main { width: min(920px, 92%); margin: 28px auto; }
+h1, h2, h3 { margin: 0; }
+h1 { font-size: 26px; }
+h2 { font-size: 19px; }
+h3 { font-size: 16px; padding: 10px 18px; background: #e4edec; }
+small, p { color: #506766; }
+small { font-size: 14px; }
+p { margin: 8px 0 16px; }
+.bar { justify-content: space-between; }
+section, form, .empty { background: white; border: 1px solid #d4dfdf; border-radius: 12px; overflow: hidden; margin: 12px 0 22px; }
+form, .empty { padding: 18px; }
+.empty { text-align: center; }
+label { display: block; font-weight: 600; }
+.entry { margin-top: 8px; }
+button, #folder { font: inherit; border: 1px solid #90a9a6; background: white; border-radius: 7px; padding: 8px 14px; color: inherit; }
+button, summary { font-weight: 600; cursor: pointer; }
+button:hover:enabled { background: #e6f2f0; }
+button:disabled { opacity: .55; cursor: default; }
+.primary { background: #12655b; border-color: #12655b; color: white; }
+.primary:hover:enabled { background: #104c47; }
+#folder { flex: 1 1 260px; min-width: 0; }
+article { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 32%); gap: 10px; padding: 12px 18px; border-top: 1px solid #e2e9e9; }
+details { margin: 22px 0; }
+summary { margin-bottom: 12px; color: #125f55; }
+:focus-visible { outline: 3px solid #1675ad; outline-offset: 2px; }
+@media (max-width: 640px) {
+  main { margin-top: 16px; }
+  article { grid-template-columns: minmax(0, 1fr); }
+  .entry button { width: 100%; }
+}

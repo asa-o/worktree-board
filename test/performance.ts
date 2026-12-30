@@ -14,7 +14,7 @@ import { reader } from "../src/git/read.ts";
 import { createLab, type Lab } from "../src/probe/lab.ts";
 
 // 実プロジェクトや利用者の設定は受け付けない。出力は試験条件と集計だけ。
-function prepare(lab: Lab) {
+export function prepare(lab: Lab) {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", [
     "-c", "user.name=Board", "-c", "user.email=board@example.invalid", ...args,
   ], { cwd, env: lab.env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 15000 }).trim();
@@ -164,7 +164,7 @@ async function main() {
   } finally { lab.close(); }
 }
 
-main().catch(error => {
+if (import.meta.main) main().catch(error => {
   console.error("性能試験に失敗しました。", error.name, error.stack?.split("\n").find((s: string) => s.includes("performance.ts:"))?.match(/:\d+:\d+/)?.[0] ?? "");
   process.exitCode = 1;
 });

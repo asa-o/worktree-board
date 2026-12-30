@@ -1,0 +1,45 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Worktree Board",
+  "identifier": "net.worktree-board.desktop",
+  "build": {
+    "beforeBuildCommand": "npm run build:windows",
+    "frontendDist": "web"
+  },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "create": false,
+      "title": "Worktree Board",
+      "visible": false,
+      "width": 1050,
+      "height": 720,
+      "minWidth": 320,
+      "minHeight": 360,
+      "dragDropEnabled": false,
+      "useHttpsScheme": true
+    }],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; img-src 'self' data:; style-src 'self'; connect-src ipc: https://ipc.localhost; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [{
+        "identifier": "local-board",
+        "windows": ["main"],
+        "permissions": [
+          "core:event:allow-listen", "core:event:allow-unlisten",
+          "allow-list-places", "allow-add-project", "allow-rescan", "allow-retry-monitor",
+          "allow-startup-status", "allow-change-startup"
+        ]
+      }]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "resources": ["runtime/board-node.exe", "runtime/core.mjs", "runtime/helper.mjs", "runtime/NODE-LICENSE.txt", "runtime/NOTICE.txt"],
+    "windows": {
+      "nsis": { "installMode": "currentUser", "languages": ["Japanese"] },
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    }
+  }
+}
