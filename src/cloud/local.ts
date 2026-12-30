@@ -1,3 +1,5 @@
+import { liveView, type LiveView } from "../cloud-contract/live.ts";
+import { aliases } from "./state.ts";
 import { automatic, connection } from "./connect.ts";
 import { details } from "./details.ts";
 import { options, registration2 } from "../cloud-contract/view.ts";
@@ -20,7 +22,7 @@ export interface LocalInfo {
   enabled: boolean; message?: string; pending?: Registration | ReturnType<typeof registration2.parse>; bindings: Binding[];
   preview?: ReturnType<typeof extract> & { details?: ReturnType<typeof details> };
 }
-export type LocalApi = ((input?: unknown) => LocalInfo) & { connect?: (input: unknown) => Promise<unknown> };
+export type LocalApi = ((input?: unknown) => LocalInfo) & { live?: () => LiveView | null; connect?: (input: unknown) => Promise<unknown> };
 export function shareBoard(file: string, source: DatabaseSync, service: BoardService) {
   return localShare(file, service.confirmed, (db, key) => sender(db, source, service, file, key));
 }
@@ -32,10 +34,10 @@ const action = z.union([
 ]);
 
 export function localShare(file: string, board: () => Board,
-  connect: (db: DatabaseSync, value: Credentials) => ReturnType<typeof sender>, local?: string) {
+  connect: (db: DatabaseSync, value: Credentials) => Omit<ReturnType<typeof sender>, "ready"> & { ready?: () => boolean }, local?: string) {
   let db: DatabaseSync | undefined;
   let key: Credentials | undefined;
-  let worker: ReturnType<typeof sender> | undefined;
+  let worker: ReturnType<typeof connect> | undefined;
   let pairing: ReturnType<typeof connection> | undefined;
   let error = "";
   function init(create: boolean) {
@@ -138,6 +140,23 @@ export function localShare(file: string, board: () => Board,
     const excluded = db?.prepare("SELECT project FROM excluded").all().map(v => String(v.project)) ?? [];
     const issues = db?.prepare("SELECT project,warning FROM autolink WHERE warning!=''").all() as LocalInfo["issues"];
     return { enabled: true, excluded, ...(issues && { issues }), ...(auto?.enabled && { automatic: true, paused: !!auto.paused }), message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
+  };
+  api.live = () => {
+    const store = db;
+    if (!store || !key || !automatic(store).enabled) return null;
+    const confirmed = board();
+    const paused = !!automatic(store).paused;
+    const slots = paused || !worker?.ready?.() ? [] : transaction(store, () => bindings(store).flatMap(b => {
+      if (b.status !== "active" || !store.prepare("SELECT 1 FROM binding WHERE paired=1 AND slot=?").get(b.slot) ||
+          !confirmed.projects.some(p => p.id === b.project && p.monitoring && !p.localOnly) ||
+          store.prepare("SELECT 1 FROM excluded WHERE project=?").get(b.project)) return [];
+      const identify = aliases(store, b.slot);
+      const value = extract(confirmed, b.project, b.allow, identify);
+      if (value.partial || value.rows.length > 200) return [];
+      return [{ slotId: b.slot, rows: value.rows, details: b.permission?.options.includes("detail") ?
+        details(confirmed, b.project, value.rows, identify) : null }];
+    }));
+    return liveView.parse({ deviceId: key.deviceId, slots, paused });
   };
   api.connect = async input => {
     if (error) throw new RequestError(409, error);

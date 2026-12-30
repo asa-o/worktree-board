@@ -7,7 +7,8 @@ import { Bell, GitBranch, GitGraph, LayoutGrid, LogOut, Monitor, RefreshCw, Sett
 import { Brand, ProjectMark, useMotion } from "../board-view/List.tsx";
 import { ComputerFrame, Connect, openManager, forgetComputer, useComputer } from "./Computer.tsx";
 import { auth, login, logout } from "./client.ts";
-import { combine, format, refresh, useAccess, useData } from "./data.ts";
+import type { LiveView } from "../cloud-contract/live.ts";
+import { combine, format, presentation, refresh, useAccess, useData } from "./data.ts";
 import { useFilters, Work } from "./Work.tsx";
 import { History } from "./History.tsx";
 import { current as subscriptionInfo, message, serviceWorker } from "./notification-client.ts";
@@ -19,7 +20,14 @@ import "./viewer.css";
 
 function Board({ user, leave }: { user: User; leave: () => void }) {
   const role = useAccess(user.uid);
-  const { view, error, now } = useData();
+  const { view: cloud, error, now } = useData();
+  const view = cloud && presentation(cloud);
+  const [live, receive] = useState<LiveView>();
+  useEffect(() => {
+    if (!live) return;
+    const timer = setTimeout(() => receive(undefined), 10000);
+    return () => clearTimeout(timer);
+  }, [live]);
   const [banner, setBanner] = useState("");
   useEffect(() => {
     if (!view || !subscriptionInfo()) return;
@@ -44,7 +52,7 @@ function Board({ user, leave }: { user: User; leave: () => void }) {
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
   const [group, choose] = useState("");
   const motion = useMotion(!!view);
-  const rows = view ? combine(view, now, !!error) : [];
+  const rows = view ? combine(view, now, !!error, pc.link ? live : undefined) : [];
   const filters = useFilters(rows);
   const counts = new Map<string, number>();
   for (const { slot } of filters.filtered) counts.set(slot.groupId, (counts.get(slot.groupId) ?? 0) + 1);
@@ -70,11 +78,12 @@ function Board({ user, leave }: { user: User; leave: () => void }) {
   const computer = pc.link && tab === "この PC";
   function disconnect() {
     forgetComputer();
+    receive(undefined);
     pc.set(undefined);
     go({ tab: "作業" }, true);
   }
   return <>
-    {pc.link && <ComputerFrame key={attempt} link={pc.link} nav={nav} leave={leave}
+    {pc.link && <ComputerFrame live={receive} key={attempt} link={pc.link} nav={nav} leave={leave}
       disconnect={disconnect} retry={retry} enterUrl={() => connect(true)} />}
     {banner && <button className="primary banner" onClick={() => { open(banner); setBanner(""); }}>確認が必要な作業があります</button>}
     <div hidden={!!computer} className="layout viewer" data-motion={motion.animate ? "on" : "off"}>
@@ -106,9 +115,10 @@ function Board({ user, leave }: { user: User; leave: () => void }) {
           <button onClick={leave} title="ログアウト" aria-label="ログアウト"><LogOut /><span>ログアウト</span></button>
         </div>
         <div className="connections">
-          <h2>接続状況</h2>
+          <h2>接続状況 · 同期中 {data.devices.filter(d => !error && connection(d.lastSeen, now) === "online" &&
+            !(live?.deviceId === d.deviceId && live.paused)).length} 台</h2>
           {data.devices.map(d => <p key={d.deviceId}><Monitor />{d.name}
-            <span>{error ? "現在不明" : connection(d.lastSeen, now) === "online" ? "接続中" :
+            <span>{live?.deviceId === d.deviceId && live.paused ? "共有停止中" : error ? "現在不明" : connection(d.lastSeen, now) === "online" ? "接続中" :
               d.lastSeen ? "通信途絶" : "同期待ち"}</span></p>)}
         </div>
       </nav>

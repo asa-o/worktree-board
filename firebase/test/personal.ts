@@ -4,7 +4,10 @@ import { randomUUID } from "node:crypto";
 import { database } from "../functions/src/core.ts";
 import { personalRef } from "../functions/src/viewers.ts";
 import { code, fixture, login, rawCall } from "./client.ts";
-import { uid, api, checkHosts } from "./demo.ts";
+import { chromium } from "playwright-core";
+import { userInfo } from "node:os";
+import { serve } from "../../src/board/server.ts";
+import { uid, api, origin, checkHosts } from "./demo.ts";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,6 +19,75 @@ import { localShare } from "../../src/cloud/local.ts";
 import { sender } from "../../src/cloud/sender.ts";
 import { endpoint } from "../../src/cloud-contract/environment.ts";
 import { type Invitation } from "../../src/cloud-contract/connect.ts";
+
+test("閲覧だけでは登録されず、PC の接続画面から本人を追加しても現在のログインを保持", async t => {
+  checkHosts();
+  await login();
+  await login("travel-owner");
+  const db = database();
+  const home = userInfo().homedir;
+  const browser = await chromium.launchPersistentContext(join(process.cwd(), "enrollment"), {
+    channel: "chrome", headless: true, locale: "ja-JP", timeout: 15000,
+    env: { ...process.env, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData/Local"), APPDATA: join(home, "AppData/Roaming") },
+  });
+  const target = { projectId: "fictional-board", region: "asia-northeast1" };
+  const base = endpoint(target, "ingest").replace(/v1\/$/, "");
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url: string, init?: RequestInit) => {
+    const to = String(url).replace(base, api + "ingest/");
+    assert.equal(new URL(to).hostname, "127.0.0.1");
+    return real(to, init);
+  });
+  let stop = async () => {};
+  t.after(async () => { await browser.close(); await stop(); await personalRef(db, uid).delete(); });
+  const lab = gitLab(t);
+  const file = join(lab.data, "board.sqlite");
+  const source = openBoard(file);
+  const config = settings();
+  config.save(lab.configs({ name: "日程表", localOnly: true }));
+  const service = boardService(source, config, lab.run);
+  await service.rescan({});
+  const dir = join(lab.data, "WorktreeBoard/firebase/production");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "firebase-target.json"), JSON.stringify(target));
+  const sharing = localShare(file, service.confirmed, () => ({ close() {}, changed() {} }), lab.data);
+  const server = await serve(service, 0, undefined, sharing.api, origin);
+  stop = async () => {
+    const id = sharing.api.live?.()?.deviceId;
+    sharing.close(); await server.close(); source.close();
+    if (id) await db.doc("devices/" + id).delete();
+  };
+  const page = await browser.newPage();
+  page.setDefaultTimeout(18000);
+  await page.goto(server.launch);
+  const popup = page.waitForEvent("popup");
+  await page.getByText("Google でログイン").click();
+  const picker = await popup;
+  await picker.bringToFront();
+  await Promise.all([picker.waitForEvent("close"), picker.getByText(uid + "@example.invalid").first().click()]);
+  await page.bringToFront();
+  const frame = page.frameLocator(".computer-frame");
+  await frame.getByRole("button", { name: "共有 オフ" }).click();
+  await frame.getByText(/新規対象 0 件/).waitFor();
+  assert.equal(sharing.api().automatic, undefined);
+  page.once("dialog", d => d.accept());
+  await frame.getByText("この PC で自動共有を使う").click();
+  await frame.getByText("自動共有を設定済み").waitFor();
+  assert.equal(sharing.api().automatic, true);
+  const management = page.waitForEvent("popup");
+  await frame.getByText("登録と通知の管理画面を開く").click();
+  const manager = await management;
+  manager.setDefaultTimeout(18000);
+  await manager.bringToFront();
+  const other = manager.waitForEvent("popup");
+  manager.once("dialog", d => d.accept());
+  await manager.getByText("自分の Google アカウントを追加").click();
+  const choice = await other;
+  await Promise.all([choice.waitForEvent("close"), choice.getByText("travel-owner@example.invalid").first().click()]);
+  await manager.getByText(/travel-owner@example.invalid/).waitFor();
+  await manager.getByText("全端末紛失時の復旧").waitFor();
+  assert.equal((await rawCall(await login("travel-owner"), "subscriptions")).status, 200);
+});
 
 test("独立した一時 DB の2台が同じ GitHub を同時に登録し、再起動しても枠を増やさない", async t => {
   checkHosts();
@@ -55,7 +127,7 @@ test("独立した一時 DB の2台が同じ GitHub を同時に登録し、再�
     t.after(async () => { await device.delete(); });
     assert.equal((await rawCall(root, "personal/approve", value)).status, 200);
     await sharing.api.connect!({ kind: "complete", ticket: value.ticket });
-    return { value, device, service, lab, info: () => sharing.api(),
+    return { value, device, service, lab, api: sharing.api, info: () => sharing.api(),
       restart() { sharing.close(); sharing = start(); } };
   }
   const pcs = await Promise.all([machine("https://github.com/fictional-owner/trip.git"), machine("git@github.com:fictional-owner/trip.git")]);
@@ -64,6 +136,54 @@ test("独立した一時 DB の2台が同じ GitHub を同時に登録し、再�
     assert.fail("登録または送信が終わりません");
   };
   await until(() => pcs.every(pc => pc.info().bindings[0]?.last));
+  const home = userInfo().homedir;
+  const browser = await chromium.launchPersistentContext(join(process.cwd(), "personal"), {
+    channel: "chrome", headless: true, locale: "ja-JP", timeout: 15000, timezoneId: "Asia/Tokyo",
+    env: { ...process.env, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData/Local"), APPDATA: join(home, "AppData/Roaming") },
+  });
+  const first = pcs[0]!;
+  const server = await serve(first.service, 0, undefined, first.api, origin);
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(server.launch);
+    const popup = page.waitForEvent("popup");
+    await page.getByText("Google でログイン").click();
+    const picker = await popup;
+    await picker.bringToFront();
+    await Promise.all([picker.waitForEvent("close"), picker.getByText(uid + "@example.invalid").first().click()]);
+    await page.bringToFront();
+    const rows = page.locator(".viewer .rows .row");
+    await rows.filter({ hasText: "この PC" }).first().waitFor();
+    assert.equal(await rows.count(), 4);
+    assert.equal(await rows.filter({ hasText: "この PC" }).count(), 2);
+    assert.equal(await page.locator(".projects button").filter({ hasText: "旅の手帳" }).count(), 1);
+    await page.getByLabel("すべての PC").selectOption(first.value.deviceId);
+    assert.equal(await rows.count(), 2);
+    await page.getByLabel("すべての PC").selectOption("");
+    const output = join(import.meta.dirname, "../../.local/remote");
+    mkdirSync(output, { recursive: true });
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 880 });
+      if (width === 390) {
+        const close = page.getByRole("button", { name: "一覧へ戻る" });
+        if (await close.isVisible()) await close.click();
+      }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (width !== 320) await page.screenshot({ path: join(output, width === 1440 ? "personal.png" : "personal-narrow.png") });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const management = page.waitForEvent("popup");
+    await page.getByRole("link", { name: "共有管理" }).click();
+    const manager = await management;
+    manager.setDefaultTimeout(15000);
+    await manager.getByText("本人アカウントと接続済み PC").waitFor();
+    manager.once("dialog", dialog => dialog.accept("窓辺"));
+    await manager.getByText("名前を変更").first().click();
+    await manager.getByText("窓辺", { exact: true }).first().waitFor();
+    await manager.close();
+    assert.doesNotMatch(JSON.stringify(first.api.live!()), /repo_|wt_|fictional-owner|github\.com|digest|secret/);
+  } finally { await browser.close(); await server.close(); }
   const groups = new Set<string>();
   for (const pc of pcs) {
     const slot = pc.info().bindings[0]!.slot;

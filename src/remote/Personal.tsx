@@ -109,6 +109,21 @@ export function Accounts({ info, data, recovery }: { info: PersonalInfo; data: S
     {info.unknown.length > 0 && <p>旧登録で帰属不明（自動失効の対象外）　{info.unknown.join("、")}</p>}
     {data.devices.map(d => <div key={d.deviceId} className="line">
       <strong>{d.name}</strong>
+      {!recovery && <details><summary>同じプロジェクトにまとめる・分ける</summary>
+        <p>表示だけを変更します。履歴と元の関連付けは残ります。</p>
+        {Object.entries(d.slots).map(([slotId, slot]) => <label key={slotId}>
+          {data.groups.find(g => g.groupId === slot.groupId)?.name}（{slotId.slice(0, 8)}）
+          <select disabled={busy} value="" onChange={e => {
+            const group = e.target.value;
+            if (group && confirm("この枠の一覧での表示先を変更しますか？")) void run({ kind: "link", deviceId: d.deviceId, slotId, group });
+          }}>
+            <option value="">表示先を変更</option>
+            <option value="reset">自動判定に戻す</option>
+            <option value="separate">独立させる</option>
+            {data.groups.map(g => <option key={g.groupId} value={g.groupId}>{g.name}</option>)}
+          </select>
+        </label>)}
+      </details>}
       {!recovery && <button disabled={busy} onClick={() => {
         const name = prompt("PC の表示名", d.name)?.trim();
         if (name) void run({ kind: "rename", deviceId: d.deviceId, name });

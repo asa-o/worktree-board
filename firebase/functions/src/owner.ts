@@ -88,7 +88,15 @@ export async function ownerRoute(method: string, path: string, input: unknown, q
     if (path === "/v1/summary") return data;
     const ids = data.devices.flatMap(d => Object.keys(d.slots));
     const grants = (await db.collection("viewGrants").get()).docs.filter(d => ids.includes(d.id));
-    return summary2.parse({ ...data, v: 2, history: env.BOARD_HISTORY_ENABLED !== "false",
+    const display: Record<string, string> = {};
+    const aliases = await db.collection("groupAliases").get();
+    const overrides = await db.collection("slotDisplays").get();
+    for (const pc of data.devices) for (const [id, slot] of Object.entries(pc.slots)) {
+      const target = overrides.docs.find(d => d.id === id)?.get("groupId") ??
+        aliases.docs.find(d => d.id === slot.groupId)?.get("groupId");
+      if (target && data.groups.some(g => g.groupId === target)) display[id] = target;
+    }
+    return summary2.parse({ ...data, ...(Object.keys(display).length && { display }), v: 2, history: env.BOARD_HISTORY_ENABLED !== "false",
       grants: Object.fromEntries(grants.map(d => [d.id, d.data()])) });
   }
   if (method === "POST") {

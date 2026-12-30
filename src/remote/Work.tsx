@@ -35,7 +35,7 @@ function Detail({ entry, close, nav, enabled }: { entry: Entry; close: () => voi
     </div>
     <h2>{v.title}</h2>
     <div className="tags"><span>{v.git === "bare" ? "管理元" : v.main ? "メイン" : "追加"}</span><code>{v.branch}</code></div>
-    <small>{entry.status} · 最終受信 {format(entry.received)}</small>
+    <small>{entry.status}{!entry.local && " · 最終受信 " + format(entry.received)}</small>
     <div hidden={!tree}><WorktreeGraph entry={entry} nav={nav} enabled={enabled} /></div>
     <div className="reading" hidden={tree}>
     <Priority value={v} />
@@ -170,10 +170,10 @@ export function Work({ data, history, rows, nav, group, reset, now, offline, mot
             const { value: v, r } = e;
             const c = v.changes;
             return <ListRow shared key={e.key} id={"row-" + e.key} value={v} project={e.group ?? "共有"}
-              caption={<><Monitor />{e.pc.name}</>} selected={e.key === selected}
+              caption={<><Monitor />{e.pc.name}{e.local ? " · この PC" : " · " + format(e.received)}</>} selected={e.key === selected}
               choose={() => go({ selected: e.key, tree: false }, !!selected)}>
               <span className="activity badges">
-                {!e.fresh && <small className="warning">{e.status} · 前回 {format(e.received)}</small>}
+                {!e.fresh && <small className="warning">{e.status} · 前回の状態 {format(e.received)}</small>}
                 {v.activity.map((a, i) => <span key={i} className={"activity-item" + (e.fresh && live(a) ? " live" : "")}>
                   <span>{products[a.source]}</span>
                   <SessionState state={a.state} archived={!e.fresh} />

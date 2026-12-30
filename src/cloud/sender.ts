@@ -140,6 +140,7 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
   service.changes.on("change", change);
   change();
   return {
+    ready: () => !closed && identity(file) === key.fileId && registration.ready(),
     changed(cancel: boolean) {
       if (cancel) { registration.reset(); graphs.cancel(); history?.abort(); controller?.abort(); after = 0; }
       change();

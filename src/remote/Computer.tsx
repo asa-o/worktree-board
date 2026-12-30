@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { invitation as enrollment } from "../cloud-contract/connect.ts";
+import { liveView, type LiveView } from "../cloud-contract/live.ts";
 import { id } from "../cloud-contract/sync.ts";
 import { personalInfo } from "../cloud-contract/personal.ts";
 import { fetchOwner, recent } from "./client.ts";
@@ -87,11 +88,13 @@ export function Connect({ pc, close, connected }: { pc: Computer; close: () => v
   </dialog>;
 }
 
-export function ComputerFrame({ link, nav, leave, disconnect, retry, enterUrl }: {
+export function ComputerFrame({ link, nav, leave, disconnect, retry, enterUrl, live }: {
+  live: (value: LiveView | undefined) => void;
   link: Link; nav: Navigation; leave: () => void; disconnect: () => void; retry: () => void; enterUrl: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [state, setState] = useState<"waiting" | "slow" | "expired" | "ready">("waiting");
+  const initial = useRef(true);
   const ready = state === "ready";
   const visible = nav.page.tab === "この PC";
   useEffect(() => {
@@ -115,6 +118,12 @@ export function ComputerFrame({ link, nav, leave, disconnect, retry, enterUrl }:
       if (!ready && event.data?.board === "expired") {
         forgetComputer();
         setState("expired");
+      }
+      if (ready && event.data?.board === "live") {
+        const result = liveView.safeParse(event.data.value);
+        live(result.data);
+        if (initial.current && result.success && visible) nav.go({ tab: "作業", notice: "" }, true);
+        initial.current = false;
       }
       if (ready && event.data?.board === "proved" && id.safeParse(event.data.ticket).success) {
         manager?.postMessage({ board: "proved", ticket: event.data.ticket, ok: event.data.ok === true }, location.origin);

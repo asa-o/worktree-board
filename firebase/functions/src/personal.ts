@@ -131,7 +131,21 @@ export async function finish(db: Firestore, owner: string, token: DecodedIdToken
       const device = db.doc("devices/" + change.deviceId);
       const pc = (await tx.get(device)).data() as Stored;
       if (!pc?.active) throw new Refusal(409);
-      if (change.kind === "rename") tx.update(device, { name: change.name });
+      if (change.kind === "link") {
+        const slot = pc.slots[change.slotId];
+        if (!slot) throw new Refusal();
+        const display = db.doc("slotDisplays/" + change.slotId);
+        if (change.group === "reset") tx.delete(display);
+        else if (change.group === "separate") {
+          const groupId = randomUUID();
+          const original = (await tx.get(db.doc("groups/" + slot.groupId))).get("name");
+          tx.create(db.doc("groups/" + groupId), { groupId, name: [...original].slice(0, 24).join("") + "（" + [...pc.name].slice(0, 10).join("") + "）" });
+          tx.set(display, { groupId });
+        } else {
+          if (!(await tx.get(db.doc("groups/" + change.group))).exists) throw new Refusal();
+          tx.set(display, { groupId: change.group });
+        }
+      } else if (change.kind === "rename") tx.update(device, { name: change.name });
       else if (change.kind === "disable") tx.update(device, { active: false, disabledAt: iso(now) });
       else retire(db, tx, pc, undefined, iso(now));
     }

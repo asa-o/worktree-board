@@ -54,6 +54,7 @@ function stream(service: BoardService, res: ServerResponse) {
 
 async function route(service: BoardService, request: IncomingMessage, response: ServerResponse, sharing?: import("../cloud/local.ts").LocalApi) {
   const { method, url } = request;
+  if (url === "/api/live" && method === "GET") return sharing?.live?.() ?? null;
   if (url === "/api/connect" && method === "POST" && sharing?.connect) return sharing.connect(await body(request));
   if (url === "/api/sharing" && (method === "GET" || method === "POST")) {
     return sharing ? sharing(method === "POST" ? await body(request) : undefined) :

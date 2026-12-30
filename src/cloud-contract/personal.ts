@@ -9,6 +9,7 @@ export const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("extend"), field: extension }),
   z.strictObject({ kind: z.literal("remove"), id }),
   z.strictObject({ kind: z.literal("disable"), deviceId: id }),
+  z.strictObject({ kind: z.literal("link"), deviceId: id, slotId: id, group: z.union([id, z.literal("separate"), z.literal("reset")]) }),
   z.strictObject({ kind: z.literal("rename"), deviceId: id, name: alias }),
   z.strictObject({ kind: z.literal("erase"), deviceId: id }),
 ]);
