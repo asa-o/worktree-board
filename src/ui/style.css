@@ -292,6 +292,9 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .report-form .commands { margin: 0; }
 .progress .override form { grid-template-columns: minmax(0,1fr); }
 .progress .override button { white-space: normal; }
+.undo-archive { margin-top: 12px; padding: 11px 12px; background: var(--mint); border-radius: 9px; }
+.undo-archive .secondary { margin-top: 8px; min-height: 34px; padding: 6px 10px; background: white; white-space: normal; }
+.undo-archive svg { width: 16px; height: 16px; flex: none; }
 .session { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; margin-top: 9px; }
 .session-states { display: grid; justify-items: start; gap: 4px; }
 .session small { grid-column: 1 / -1; }

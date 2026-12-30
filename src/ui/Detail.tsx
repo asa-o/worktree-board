@@ -84,7 +84,7 @@ function note(s: Snapshot) {
     case "mapped": return "旧IDの対応表で確認しました。旧履歴の再利用には注意してください。";
     case "outside": return "同じコミットは比較先にありません。別の履歴で変更が反映されている可能性があります。";
     case "candidate": return "変更の一致は候補です。取り込みや作業完了を示すものではありません。";
-    case "included": return "取り消しがあっても履歴に残ります。現在の機能の有効性は未確認です。";
+    case "included": return "変更を元に戻した後も、コミットは Git の履歴に残ります。現在の機能の有効性は未確認です。";
     case "same": return "作業場所と比較先の先端が一致しています。";
     default: return s.integration.reason === "unborn" ? "最初のコミットができると、先端を確認できます。" :
       "比較先と取得状況を確認して再取得してください。";
@@ -141,7 +141,7 @@ export function Inspector({ detail, project, busy, save, resumed, review }: {
   const { row } = detail;
   const { snapshot: s, archived } = row;
   const at = latest(row);
-  const blocked = cleanupBlocker(row, project);
+  const blocked = detail.historyActions ? detail.historyActions.cleanupBlocked : cleanupBlocker(row, project);
   return <>
     {!s.bare && <small>{row.progress?.task ? "機能名" : "先端の件名"}</small>}
     <h2>{title(row)}</h2>
@@ -150,8 +150,9 @@ export function Inspector({ detail, project, busy, save, resumed, review }: {
       {isMain(s) && <MainBadge />}{s.locked && <span>ロック中</span>}
       {s.reachable === false && <span>ローカルの枝・タグから到達不可</span>}
     </div>
-    {row.endedAt && <p>{archived === "task" ? "保管　" : "登録終了　"}{stamp(row.endedAt)}</p>}
-    {archived && <p className="notice">{archived === "task" ? "保管時点の作業と Git の記録です。" : "以下は監視中の最終確認時点の記録です。"}</p>}
+    {row.endedAt && <p>{row.alsoCurrent ? "記録　" : archived === "task" ? "保管　" : "登録終了　"}{stamp(row.endedAt)}</p>}
+    {archived && <p className="notice">{row.alsoCurrent ? "この作業はワークツリーの一覧にも表示されています。" :
+      archived === "task" ? "保管時点の作業と Git の記録です。" : "以下は監視中の最終確認時点の記録です。"}</p>}
     {s.presence !== "registered" && <p className="warning">現在値は取得できません。場所・先端・比較先は登録記録です。</p>}
     {s.bare ? <p>作業ファイルを持たない Git リポジトリです。</p> : <>
       <Progress detail={detail} save={save} resumed={resumed} />
@@ -171,9 +172,10 @@ export function Inspector({ detail, project, busy, save, resumed, review }: {
           <dt>最終活動</dt><dd>{at ? <>{stamp(at)}<br />{activitySource(row, at)}</> : "不明"}</dd>
         </>}
       </dl>
-      {!archived && !s.main && !s.bare && project.monitoring && <>
+      {(!archived || detail.historyActions) && !s.main && !s.bare && project.monitoring && <>
         <button className="cleanup-open" disabled={!!blocked} onClick={review}>ワークツリーを削除</button>
-        <p className="muted">{blocked ?? "次の画面で対象フォルダと容量を確認できます。"}</p>
+        <p className="muted">{blocked ?? (archived ? "現在の作業フォルダを確認します。保管した記録は残ります。" :
+          "次の画面で対象フォルダと容量を確認できます。")}</p>
       </>}
     </section>
     <ProgressHistory detail={detail} />

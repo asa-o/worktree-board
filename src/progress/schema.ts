@@ -31,3 +31,10 @@ CREATE TRIGGER finish_link AFTER UPDATE OF ended_at ON worktrees WHEN NEW.ended_
   WHERE worktree_id=NEW.id AND ended_at IS NULL;
 END;
 `;
+
+// 完了時の observation_id は、手動で保管してから取り消しても保持する。
+export const archiveSchema = `
+ALTER TABLE task_worktrees ADD COLUMN archive_observation_id INTEGER REFERENCES observations(id);
+ALTER TABLE task_worktrees ADD COLUMN archive_digest TEXT;
+CREATE INDEX place_links ON task_worktrees(worktree_id, id);
+`;

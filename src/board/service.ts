@@ -8,6 +8,7 @@ import { liveHead } from "../progress/channel.ts";
 import { applyReport, associate, association, resolveSelfConflicts, taskAt } from "../progress/store.ts";
 import { activityHistory, attachSessions, setQuestionHandled, silence } from "../activity/store.ts";
 import { comparator } from "../git/compare.ts";
+import { archiveDigest } from "../git/archive.ts";
 import { graphVersions, readGraph } from "../git/graph.ts";
 import { canonical, snapshot, targetChanged } from "../git/inspect.ts";
 import { branch, inactivityDays, InspectionError, issueOf, parseConfig, retention, type Repository } from "../git/model.ts";
@@ -22,6 +23,7 @@ import { folderPicker } from "./folder.ts";
 import { memoStore } from "./memos.ts";
 import type { CleanupPreview, CleanupResult } from "./cleanup.ts";
 import { removalStore } from "./removal.ts";
+import { historyActions } from "./history.ts";
 
 const name = z.string().trim().min(1).max(100);
 const registration = z.strictObject({
@@ -121,11 +123,19 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   function detail(id: string): Detail {
     const row = findRow(id);
     const task = row.progress?.task;
-    const place = row.archived === "task" && state.rows.find(r => r.id === row.snapshot.worktreeId && !r.archived);
-    const resumeHead = place && task && place.snapshot.presence === "registered" &&
+    const place = row.archived === "task" ? state.rows.find(r => r.id === row.snapshot.worktreeId && !r.archived)
+      : !row.archived && !task ? row : undefined;
+    const resumeHead = row.archived === "task" && place && task && place.snapshot.presence === "registered" &&
       (!place.progress?.task || place.progress.task.taskId === task.taskId) &&
       taskAt(db, task.taskId)?.revision === task.revision ? place.snapshot.head : null;
-    return { sequence, row, resumeHead, events: timeline(db, row), activity: activityHistory(db, id), ...progressHistory(db, row) };
+    const project = place && state.projects.find(p => p.id === place.projectId);
+    const actions = place && project ? historyActions(db, place, project) : null;
+    const archived = actions?.undoBlocked === null && (!row.archived || actions.id === id)
+      ? state.rows.find(r => r.id === actions.id)?.progress?.task : null;
+    const undoArchive = archived && actions ? { key: actions.key, taskId: archived.taskId,
+      revision: archived.revision, title: archived.title } : null;
+    return { sequence, row, resumeHead, historyActions: actions?.id === id ? actions : null,
+      undoArchive, events: timeline(db, row), activity: activityHistory(db, id), ...progressHistory(db, row) };
   }
 
   function changeQuestion(place: string, input: unknown) {
@@ -190,14 +200,40 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     if (cleaning) throw new RequestError(409, "削除対象を確認中です。");
     const command = association.parse(input);
     const place = command.worktreeId;
-    if (findRow(place).archived) throw new RequestError(409, "登録中の場所を指定してください。");
+    const row = findRow(place);
+    if (row.archived) throw new RequestError(409, "登録中の場所を指定してください。");
+    const task = id === "new" ? null : taskId.parse(id);
+    if (command.action === "archive" || command.action === "undoArchive") {
+      // 表示後の未コミット変更、同じパスでの作り直しも先に再走査する。
+      await schedule([registered(row.projectId)], new Set([row.snapshot.path]));
+      const current = findRow(place);
+      const s = current.snapshot;
+      const project = state.projects.find(p => p.id === current.projectId && p.monitoring);
+      if (!project || current.archived || s.presence !== "registered" || !s.head || s.path !== row.snapshot.path) {
+        throw new RequestError(409, "登録中のワークツリーを確認できません。再取得してください。");
+      }
+      const digest = await archiveDigest(git, s.path, s.changes).catch(() => null);
+      if (command.action === "undoArchive") {
+        const actions = historyActions(db, current, project, digest);
+        if (actions?.key !== command.historyKey || actions.undoBlocked !== null) {
+          throw new RequestError(409, actions?.undoBlocked ?? "保管した作業が変わりました。履歴を確認してください。");
+        }
+      }
+      const head = await verifyHead(place);
+      if (cleaning || findRow(place) !== current || !head || head !== s.head ||
+          !associate(db, task, command, new Date(now()).toISOString(), head, { digest })) {
+        throw new RequestError(409, "作業またはワークツリーの状態が変わりました。再取得してください。");
+      }
+      progressChanged(place);
+      return;
+    }
     const candidate = "requestId" in command && command.action !== "keep"
       ? detail(place).reports.find(r => r.requestId === command.requestId) : undefined;
-    const head = command.action === "keep" || command.action === "archive" ? null :
+    const head = command.action === "keep" ? null :
       await verifyHead(place, candidate?.head, candidate && { stage: candidate.stage,
         taskId: command.action === "attach" ? command.primary?.taskId : candidate.taskId ?? undefined });
     if (cleaning) throw new RequestError(409, "削除対象を確認中です。");
-    if (!associate(db, id === "new" ? null : taskId.parse(id), command, new Date(now()).toISOString(), head)) {
+    if (!associate(db, task, command, new Date(now()).toISOString(), head)) {
       throw new RequestError(409, "作業ID、現在の版と先端を確認して選び直してください。");
     }
     progressChanged(place);

@@ -21,6 +21,8 @@ export interface BoardRow {
   projectId: RepositoryId;
   snapshot: Snapshot;
   archived: "ended" | "stopped" | "task" | null;
+  /** 完了・中止後も現在のワークツリーに関連付いている作業履歴。 */
+  alsoCurrent?: true;
   progress?: Progress;
   stalledSince?: string;
   endedAt: string | null;
@@ -136,11 +138,21 @@ export interface Board extends Diagnostics {
 export interface Detail {
   sequence: number;
   resumeHead: string | null;
+  historyActions: HistoryActions | null;
+  undoArchive: { key: string; taskId: string; revision: number; title: string } | null;
   row: BoardRow;
   events: Snapshot[];
   activity: ActivityRecord[];
   reports: ReportRecord[];
   links: Link[];
+}
+
+export interface HistoryActions {
+  id: string;
+  key: string;
+  /** 手動保管でのみ設定。null のとき実行できる。 */
+  undoBlocked?: string | null;
+  cleanupBlocked: string | null;
 }
 
 export interface Recheck {

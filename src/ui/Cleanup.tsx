@@ -9,6 +9,7 @@ import "./cleanup.css";
 export interface Selection {
   mode: "single" | "candidates";
   ids: string[];
+  historyKey?: string;
 }
 
 export function CandidateBar({ ids, checked, change, review }: {
@@ -106,6 +107,7 @@ export function Cleanup({ selection, close, finished }: {
             {status?.removed && !status.error && <p className="removed"><CheckCircle2 /> {status.branchRemoved ?
               "作業フォルダとローカルブランチを削除しました。" : "作業フォルダを削除しました。"}</p>}
             {!result && !item.blocked && <>
+              {selection.historyKey && <p>現在のワークツリーの状態</p>}
               <p className="muted">{stages[item.stage]} ・ {item.sessions.length ?
                 [...new Set(item.sessions.map(s => products[s.source] + " " + states[s.state]))].join("、") : "稼働通知なし"}</p>
               <p className={item.integrated ? "muted" : "warning"}>{item.integrated ? "取り込み済み" : "取り込み未確認"}

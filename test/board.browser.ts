@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { receive } from "../src/activity/receive.ts";
+import { applyEvents } from "../src/activity/store.ts";
 import { publish } from "../src/activity/files.ts";
 import { serve } from "../src/board/server.ts";
 import { boardService, type BoardService } from "../src/board/service.ts";
@@ -175,6 +176,95 @@ test("削除候補外は狭幅の詳細から確認し、作業終了を明示�
   assert.match(git(main, "branch", "--list", "probe"), /probe/);
   await page.keyboard.press("Escape");
   await page.locator(".row").filter({ hasText: "probe" }).waitFor({ state: "hidden" });
+});
+
+test("作業履歴で取り消しと削除の案内を広幅・狭幅に表示する", async t => {
+  const page = await browser(t, samples(t, true, undefined, "archived"));
+  await page.locator(".switch").getByText("作業履歴").click();
+  const detail = page.locator(".inspector");
+  const row = page.locator(".row").filter({ hasText: "繰り返し予定" });
+  const undo = detail.getByRole("button", { name: "履歴への移動を取り消す" });
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 980 : 840 });
+    await row.click();
+    await undo.waitFor();
+    assert.ok(await undo.isEnabled());
+    assert.ok(await detail.getByText("ワークツリーを削除").isEnabled());
+    await checkWidths(page);
+    if (width !== 320) await capture(page, "archive-" + width);
+    await detail.getByText("ワークツリーを削除").scrollIntoViewIfNeeded();
+    await checkWidths(page);
+    if (width === 390) await capture(page, "archive-cleanup");
+    await page.keyboard.press("Escape");
+    await detail.waitFor({ state: "hidden" });
+  }
+});
+
+test("作業履歴から完了のまま戻し、再保管後に狭幅の履歴から現在の場所だけを削除する", async t => {
+  const { service, id, linked, advance, extra, db } = await cleanupLab(t, true);
+  const original = service.detail(id);
+  const page = await browser(t, service);
+  const row = page.locator(".row").filter({ hasText: "probe" });
+  const detail = page.locator(".inspector");
+  const undo = detail.getByRole("button", { name: "履歴への移動を取り消す" });
+  const remove = detail.getByText("ワークツリーを削除");
+  const openHistory = async () => {
+    await page.keyboard.press("Escape");
+    await page.locator(".switch").getByText("作業履歴").click();
+    await page.locator("h1").getByText("連携診断").waitFor();
+    await row.click();
+    await detail.getByText("作業履歴", { exact: true }).waitFor();
+  };
+  await row.click();
+  await detail.getByText("履歴へ移す").click();
+  await undo.waitFor();
+  await undo.click();
+  await detail.getByText("履歴へ移す").waitFor();
+  assert.deepEqual(service.detail(id).row.progress, original.row.progress);
+  await detail.getByText("履歴へ移す").click();
+  await undo.waitFor();
+  await openHistory();
+  await undo.click();
+  await detail.getByText("履歴へ移す").waitFor();
+  assert.deepEqual(service.detail(id).reports, original.reports);
+  assert.equal(await page.locator(".row[aria-pressed=true]").getAttribute("id"), id);
+  await page.locator(".metrics").getByText("削除候補").click();
+  await row.waitFor();
+  await detail.getByText("履歴へ移す").click();
+  await undo.waitFor();
+  await page.setViewportSize({ width: 390, height: 840 });
+  await openHistory();
+  await undo.waitFor();
+  await remove.click();
+  const dialog = page.locator(".cleanup");
+  await dialog.getByText("現在のワークツリーの状態").waitFor({ timeout: 20000 });
+  await dialog.getByText("キャンセル").click();
+  assert.ok(existsSync(linked));
+  // 同じ履歴を開いたままでも、現在の行だけに届いた稼働通知を反映する。
+  const notify = (kind: "turn.started" | "session.ended") => {
+    advance(2000);
+    applyEvents(db, [{ schemaVersion: 1, worktreeId: id, source: "claude", eventId: `evt_${kind.replace(".", "_")}`,
+      kind, sessionKey: "session_archive", observedAt: new Date().toISOString() }]);
+    service.tick();
+  };
+  notify("turn.started");
+  await detail.getByText(/処理中、回答待ち/).waitFor();
+  assert.ok(await remove.isDisabled());
+  notify("session.ended");
+  await remove.click();
+  const submit = dialog.getByText("1件を削除する");
+  await submit.waitFor({ timeout: 20000 });
+  assert.ok(await submit.isDisabled());
+  await dialog.getByLabel(/候補外の作業/).check();
+  await submit.click();
+  await dialog.getByText("作業フォルダを削除しました。").waitFor({ timeout: 20000 });
+  await checkWidths(page);
+  await dialog.getByRole("button", { name: "閉じる" }).last().click();
+  assert.ok(!existsSync(linked) && existsSync(extra));
+  await row.filter({ hasText: "片付け試験" }).click();
+  await detail.getByText("作業履歴", { exact: true }).waitFor();
+  assert.equal(await undo.count(), 0);
+  assert.equal(await remove.count(), 0);
 });
 
 test("メモの追加、検索、編集、移動、ピン留め、原文コピーと削除を確認する", async t => {

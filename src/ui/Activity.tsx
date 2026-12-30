@@ -73,7 +73,8 @@ export function ActivityCell({ row }: { row: BoardRow }) {
     return badges.length ? [{ s, badges }] : [];
   });
   const count = row.sessions.filter(s => !visible.some(v => v.s === s) && s.state !== "ended" && s.state !== "moved").length;
-  const archived = row.archived === "task" ? "保管済み" : row.archived === "ended" ? "登録終了" : "監視停止";
+  const archived = row.alsoCurrent ? "一覧にも表示" : row.archived === "task" ? "保管済み" :
+    row.archived === "ended" ? "登録終了" : "監視停止";
   return <span className="activity">
     {task && <>
       <span>{products[task.source]}</span>
