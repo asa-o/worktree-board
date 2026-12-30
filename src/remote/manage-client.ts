@@ -11,6 +11,8 @@ export async function exchange(code: string) {
   return session.expires;
 }
 export function request(path: string, body?: object) {
+  // 移行後の日常操作は通常のログインだけで利用できる。許可は API が判定する。
+  if (["subscriptions", "subscriptions/test", "notices/read"].includes(path) && !session) return fetchOwner(path, body);
   if (!session || auth.currentUser?.uid !== session.uid || Date.now() >= session.expires) return Promise.reject(new ApiError(428));
   return fetchOwner(path, body, { "X-Board-Session": session.token });
 }

@@ -25,7 +25,7 @@ export class ApiError extends Error {
   code: number;
   retry: number;
   constructor(code: number, retry = 15000) {
-    super(code === 428 ? "管理画面で本人確認とコードの引き換えをやり直してください。" :
+    super(code === 428 ? "本人確認の有効期限が切れました。もう一度確認してください。" :
       code === 401 || code === 403 ? "閲覧できません。許可された Google アカウントでログインしてください。" :
       code === 409 ? "登録済みか上限に達しています。" : code === 400 ? "入力項目を確認してください。" : "通信できません。");
     this.code = code; this.retry = retry;

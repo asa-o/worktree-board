@@ -7,16 +7,18 @@ import { editViewer, viewerEmail, viewerLimit } from "../../../src/cloud-contrac
 import { hash, Refusal } from "./core.ts";
 
 // 管理者を変更しても以前の許可を引き継がない。メールアドレスを文書パスに含めない。
-const permissions = (db: Firestore, owner: string) => db.doc("management/viewers-" + hash(owner));
+export const permissions = (db: Firestore, owner: string) => db.doc("management/viewers-" + hash(owner));
 const stored = z.strictObject({
   entries: z.array(z.strictObject({ id, email: viewerEmail, uid: z.string().min(1).max(128).nullable() })).max(viewerLimit),
 });
-function entries(data: unknown) {
+export function entries(data: unknown) {
   if (data === undefined) return [];
   const result = stored.safeParse(data);
   if (!result.success) throw new Refusal(503);
   return result.data.entries;
 }
+
+export const personalRef = (db: Firestore, owner: string) => db.doc("management/personal-" + hash(owner));
 
 // 管理セッションを照合した要求だけを受け取る。応答に Firebase の UID は載せない。
 export async function viewers(db: Firestore, owner: DecodedIdToken, method: string, body: unknown) {
@@ -24,6 +26,7 @@ export async function viewers(db: Firestore, owner: DecodedIdToken, method: stri
   if (method !== "GET" && method !== "POST") throw new Refusal(405);
   const change = method === "POST" ? editViewer.parse(body) : undefined;
   const list = change ? await db.runTransaction(async tx => {
+    if ((await tx.get(personalRef(db, owner.uid))).exists) throw new Refusal();
     const list = entries((await tx.get(ref)).data());
     if (change.action === "add") {
       if (!owner.email || change.email === owner.email.toLowerCase()) throw new Refusal(400);

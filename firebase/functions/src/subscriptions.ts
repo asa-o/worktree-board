@@ -4,7 +4,7 @@ import { allowed, defaults, list, subscribe, targetDevice, type Registered } fro
 import type { Kind } from "../../../src/cloud-contract/notices.ts";
 import { env, hash, iso, Refusal } from "./core.ts";
 
-export type Subscription = Registered & { active: boolean; fid: string; recent?: Record<string, number[]> };
+export type Subscription = Registered & { uid?: string; active: boolean; fid: string; recent?: Record<string, number[]> };
 export type Attempt = {
   generation: number; count: number; next: string | null; lease?: string; finishedAt?: string;
   status: "pending" | "leased" | "accepted" | "retry" | "expired" | "invalid" | "skipped" | "failed";
@@ -28,11 +28,12 @@ export function targets(items: Subscription[], kind: Kind, deviceId: string | nu
   return { delivery, nextAttemptAt: Object.keys(delivery).length ? iso(now) : null };
 }
 
-export async function subscriptions(db: Firestore, method: string, input: unknown, now: number, test: boolean) {
+export async function subscriptions(db: Firestore, method: string, input: unknown, now: number, test: boolean, uid?: string, owner?: string) {
+  const own = (sub: { uid?: string }) => !uid || sub.uid === uid || !sub.uid && uid === owner;
   const subs = db.collection("subscriptions");
   if (method === "GET" && !test) {
     const docs = await subs.where("active", "==", true).limit(5).get();
-    return list.parse({ enabled: enabled(), items: docs.docs.map(d => {
+    return list.parse({ enabled: enabled(), items: docs.docs.filter(d => own(d.data())).map(d => {
       const { id, name, settings, updatedAt, generation } = d.data();
       return { id, name, settings, updatedAt, generation };
     }) });
@@ -43,7 +44,7 @@ export async function subscriptions(db: Firestore, method: string, input: unknow
     const key = hash(randomUUID());
     await db.runTransaction(async tx => {
       const sub = (await tx.get(subs.doc(id))).data() as Subscription;
-      if (!enabled() || !sub?.active || Date.parse(sub.updatedAt) <= now - lifetime) throw new Refusal(409);
+      if (!enabled() || !sub?.active || !own(sub) || Date.parse(sub.updatedAt) <= now - lifetime) throw new Refusal(409);
       tx.create(db.collection("notices").doc(key), {
         kind: "test", signal: null, slotId: null, deviceId: null, occurredAt: iso(now), createdAt: iso(now),
         readAt: null, expiresAt: iso(now + 14 * 86400000), historyOnly: false,
@@ -56,6 +57,7 @@ export async function subscriptions(db: Firestore, method: string, input: unknow
   const ref = subs.doc(data.id);
   return db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data() as Subscription | undefined;
+    if (current && !own(current)) throw new Refusal();
     if (data.action === "disable") {
       if (current?.active) tx.set(ref, { active: false, disabledAt: iso(now) });
       return { ok: true };
@@ -69,7 +71,7 @@ export async function subscriptions(db: Firestore, method: string, input: unknow
     if (all.some(d => d.id !== data.id && d.get("fid") === data.fid)) throw new Refusal(409);
     if (data.action === "enable") {
       if (current || all.length >= 5) throw new Refusal(409);
-      tx.create(ref, { active: true, name: data.name, fid: data.fid, id: data.id,
+      tx.create(ref, { ...(uid && { uid }), active: true, name: data.name, fid: data.fid, id: data.id,
         generation: 1, settings: defaults, updatedAt: iso(now) });
       return { generation: 1 };
     }

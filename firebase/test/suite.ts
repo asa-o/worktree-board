@@ -62,3 +62,4 @@ test("C2 失効済みのセッションを拒否", async () => {
   assert.equal((await call(token, "summary")).status, 401);
 });
 import "./delivery.ts";
+import "./personal.ts";

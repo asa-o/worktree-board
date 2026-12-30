@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, login, renew, logout } from "./client.ts";
 import { exchange, clear, request } from "./manage-client.ts";
+import { Accounts, Migration, usePersonal } from "./Personal.tsx";
+import type { PersonalInfo } from "../cloud-contract/personal.ts";
 import { Connections } from "./Connections.tsx";
 import { Viewers } from "./Viewers.tsx";
 import { stopListening } from "./messaging.ts";
@@ -11,14 +13,14 @@ import { refresh, useAccess, useData } from "./data.ts";
 import { History } from "./History.tsx";
 import "./style.css";
 
-function Settings({ admin }: { admin: string }) {
+function Settings({ admin, info, recovery }: { admin: string; info: PersonalInfo | undefined; recovery: boolean }) {
   const { view, error } = useData();
   usePush(!!view);
   const [notice, open] = useState("");
   if (!view) return <p>{error || "取得中…"}</p>;
   return <>
-    <Viewers admin={admin} />
-    <Connections data={view.summary} refresh={refresh} />
+    {info?.personal ? <Accounts info={info} data={view.summary} recovery={recovery} /> :
+      <><Viewers admin={admin} /><Connections data={view.summary} refresh={refresh} /></>}
     <Push data={view.summary} />
     <History id={notice} version={view.summary.now} open={open} rows={[]} jump={() => {}}
       read={id => request("notices/read", { id }).then(() => { refresh(); })} />
@@ -27,6 +29,7 @@ function Settings({ admin }: { admin: string }) {
 function Manage() {
   const [user, set] = useState<User | null>();
   const role = useAccess(user?.uid);
+  const info = usePersonal(role === "admin");
   const [until, expires] = useState(0);
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
@@ -45,7 +48,11 @@ function Manage() {
     {role === "error" && <p role="alert">権限を確認できません。再読み込みしてください。</p>}
     {(role === "viewer" || role === "denied") &&
       <p>共有管理は管理者専用です。管理者の Google アカウントでログインしてください。</p>}
-    {user && role === "admin" && (until ? <Settings admin={user.email ?? "現在のアカウント"} /> :
+    {user && role === "admin" && !until && info && !info.personal && <Migration info={info} />}
+    {user && role === "admin" && (until || info?.personal) &&
+      <Settings key={user.uid + until} admin={user.email ?? "現在のアカウント"} info={info} recovery={!!until} />}
+    {user && role === "admin" && !until && (!info?.personal || info.owner) && <>
+      <h2>{info?.personal ? "全端末紛失時の復旧" : "従来の共有管理"}</h2>
       <form onSubmit={async e => {
         e.preventDefault();
         const code = String(new FormData(e.currentTarget).get("code")).trim();
@@ -57,7 +64,7 @@ function Manage() {
       }}>
         <label>管理用の引換コード<input name="code" type="password" autoComplete="off" required /></label>
         <button className="primary" disabled={busy}>再認証して管理を開始</button>
-      </form>)}
+      </form></>}
     {error && <p role="alert">{error}</p>}
     {user && <button onClick={() => { end(); void logout(); }}>ログアウト</button>}
     <a href="/">閲覧画面へ</a>
