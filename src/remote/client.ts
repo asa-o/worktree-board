@@ -1,3 +1,4 @@
+import { disconnect } from "./notification-client.ts";
 import { initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, signOut } from "firebase/auth";
 import { demo, endpoint, target, web } from "../cloud-contract/environment.ts";
@@ -14,25 +15,34 @@ export const auth = getAuth(app);
 if (testing) connectAuthEmulator(auth, "http://127.0.0.1:19099", { disableWarnings: true });
 export const login = () => signInWithPopup(auth, new GoogleAuthProvider());
 export const renew = () => reauthenticateWithPopup(auth.currentUser!, new GoogleAuthProvider());
-export const logout = () => signOut(auth);
+export async function logout() {
+  const cleanup = disconnect().catch(() => {});
+  // ブラウザの購読解除が応答しない場合もログアウトを妨げない。
+  await Promise.all([signOut(auth), Promise.race([cleanup, new Promise(done => setTimeout(done, 3000))])]);
+}
 
 export class ApiError extends Error {
   code: number;
-  constructor(code: number) {
-    super(code === 428 ? "本人確認を更新して、もう一度操作してください。" :
+  retry: number;
+  constructor(code: number, retry = 15000) {
+    super(code === 428 ? "管理画面で本人確認とコードの引き換えをやり直してください。" :
       code === 401 || code === 403 ? "閲覧できません。本人のアカウントでログインしてください。" :
       code === 409 ? "登録済みか上限に達しています。" : code === 400 ? "入力項目を確認してください。" : "通信できません。");
-    this.code = code;
+    this.code = code; this.retry = retry;
   }
 }
-export async function request(path: string, body?: object) {
+export function request(path: string, body?: object, signal?: AbortSignal) {
+  if (body && path !== "v2/queries") throw new ApiError(403);
+  return fetchOwner(path, body, {}, signal);
+}
+export async function fetchOwner(path: string, body?: object, headers: Record<string, string> = {}, signal?: AbortSignal) {
   const user = auth.currentUser;
   if (!user) throw new ApiError(401);
   const token = await user.getIdToken();
-  const res = await fetch(base + path, { method: body ? "POST" : "GET", redirect: "error", cache: "no-store",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-    body: body ? JSON.stringify(body) : null, signal: AbortSignal.timeout(12000) });
+  const res = await fetch((path.startsWith("v2/") ? base.slice(0, -3) : base) + path, { method: body ? "POST" : "GET", redirect: "error", cache: "no-store",
+    headers: { ...headers, "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: body ? JSON.stringify(body) : null, signal: AbortSignal.any([AbortSignal.timeout(12000), ...(signal ? [signal] : [])]) });
   if (auth.currentUser !== user) throw new ApiError(401);
-  if (!res.ok) throw new ApiError(res.status);
+  if (!res.ok) throw new ApiError(res.status, (Number(res.headers.get("Retry-After")) || 15) * 1000);
   return res.json() as Promise<unknown>;
 }

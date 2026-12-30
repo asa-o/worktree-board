@@ -13,7 +13,7 @@ export const limit = 512 * 1024;
 
 // 画面の表示用文字列とは独立に判定する。任意項目を信用しない。
 const privateText = /[\p{Cc}\p{Cf}\\]|(?:[a-z]:|~|\.\.?)\/|:\/\/|@|www\.|(?:repo|task|turn|wt|session|evt|req)_[\w-]+|[a-f\d]{32,}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|(?:password|secret|token|api[_ -]?key)\s*[:=]|bearer\s|-----begin|(?:sk-|gh[pousr]_|github_pat_|AIza|ya29\.|eyJ|AKIA)[\w.-]{8,}/iu;
-function safe(n: number, branch = false) {
+export function safe(n: number, branch = false) {
   return z.string().refine(s => {
     const value = s.normalize("NFKC");
     return !!value.trim() && [...s].length <= n && !privateText.test(value) &&

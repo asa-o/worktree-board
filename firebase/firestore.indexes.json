@@ -41,6 +41,42 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "progressEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "slotId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "placeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "order",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "graphRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "deviceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "active",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "deadline",
+          "order": "ASCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": [
@@ -87,6 +123,31 @@
     {
       "collectionGroup": "notices",
       "fieldPath": "signal",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "viewDetails",
+      "fieldPath": "details",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "progressEvents",
+      "fieldPath": "item",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "graphPages",
+      "fieldPath": "page",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "graphRequests",
+      "fieldPath": "target",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "graphRoots",
+      "fieldPath": "places",
       "indexes": []
     }
   ]

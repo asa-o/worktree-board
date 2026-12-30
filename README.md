@@ -6,19 +6,23 @@ Windows 上で複数の Git リポジトリを横断し、Worktree を基準と�
 
 [進捗報告と引き継ぎ](docs/phase-4.md) ｜ [フックの設定](docs/phase-3.md) ｜ [画面の使い方](docs/phase-2.md) ｜ [仕様](docs/specification.md) ｜ [自動更新の設計](docs/automation.md) ｜ [データとGitの設計](docs/architecture.md) ｜ [実装計画](docs/implementation-plan.md)
 
-**任意の Firebase 連携**　既定では無効です。複数 PC の一覧と通知を使う場合は[導入・停止・復旧の手順](docs/firebase-operations.md)、[設定の配置と公開範囲](docs/firebase-environment.md)、[試験結果と未確認事項](docs/firebase-results.md)を参照してください。ローカル版の起動には Firebase の設定もログインも不要です。
+**任意の Firebase 連携**　既定では無効です。複数 PC の一覧と通知を使う場合は[導入・停止・復旧の手順](docs/firebase-operations.md)、[設定の配置と公開範囲](docs/firebase-environment.md)、[試験結果と未確認事項](docs/unified-results.md)を参照してください。ローカル版の起動には Firebase の設定もログインも不要です。
 
 ![架空の4プロジェクトの一覧。先頭の行では Codex が承認要求、Claude が処理中。「カレンダーの祝日表示」は設計中で回答待ち](docs/board.png)
 
 ## 複数 PC の状況を確認する
 
-**次期版の設計案**　ローカル版の一覧と右ペインを使い、2台のワークツリー・進捗・Git 履歴を PC とスマホで確認できるようにする計画です。[統合ボードの画面設計](docs/unified-board.md) ｜ [実装順と受け入れ試験](docs/unified-board-plan.md)
+本人用の[統合ボード](docs/unified-board.md)では、同じブランチでも PC ごとに行が分かれます。例えば「机」で Codex が回答を待っている間に、「ノート」で進んだレビューの報告や検証を確認できます。スマホでは行をタップすると詳細に移り、戻ると絞り込みと位置が復元されます。
 
-本人用の画面では、共有を許可したプロジェクトだけを PC ごとに表示します。稼働、報告、検証、Git、所在はそれぞれ個別に確認できます。上部の集計を押して一覧を絞り込み、通知からは発生時と現在の状態を見比べられます。
+![架空の「旅の手帳」を2台で作業中の一覧と報告](docs/remote.png)
 
-![架空の PC を表示した本人用画面。レビュー待ちの作業と Git の詳細](docs/remote.png)
+行の「Git ツリー」はその作業場所の先端から親をたどります。「Git 履歴」は両 PC のブランチやタグを並べて比較できます。通信が途絶えた PC では、取得済みのページに前回の時刻が表示されます。
 
-[スマホ幅での表示例](docs/remote-narrow.png) ｜ [共有の設定・試験・解除](docs/firebase-results.md) ｜ [同期の仕様](docs/firebase-sync.md) ｜ [通知の条件](docs/firebase-notifications.md)
+![机のツリーとノートのマージコミット](docs/remote-graph.png)
+
+[スマホの一覧](docs/remote-narrow.png) ｜ [スマホのコミット詳細](docs/remote-graph-narrow.png) ｜ [実装と試験結果](docs/unified-results.md)
+
+各 PC で `npm run board -- --share` を使い、共有するプロジェクトと項目を選びます。既存の枠には進捗の詳細・時系列・Git 履歴を自動で追加しません。閲覧画面から開発データや共有設定を変更する操作はできません。登録・解除・既読・通知先の変更には[管理画面と本人確認](docs/firebase-operations.md)を使います。
 
 通知先を登録した後は、[端末ごとの通知設定](docs/notifications.png)で種類、対象 PC、プロジェクト、休止時間を選べます。通知を有効にしていない場合も、本人用画面で履歴を確認できます。
 

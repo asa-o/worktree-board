@@ -103,6 +103,8 @@ test("C1・C3・C15 配置と再起動、接続先変更での送信停止、ロ
   }, lab.data);
   const first = start();
   assert.equal(first.api({ kind: "preview", project, allow: [] }).preview?.rows.length, 26);
+  const preview = first.api({ kind: "preview", project, allow: [], options: ["detail"] }).preview!;
+  assert.deepEqual(preview.details?.map(r => r.placeId), preview.rows.map(r => r.placeId));
   assert.equal(connected, 0);
   assert.ok(!existsSync(state));
   const pending = first.api({ kind: "prepare", project, allow: [] }).pending!;

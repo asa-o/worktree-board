@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { titles } from "../cloud-contract/notices.ts";
 import type { Summary } from "../cloud-contract/owner.ts";
 import { defaults, list, type Preferences } from "../cloud-contract/push.ts";
-import { ApiError, request } from "./client.ts";
-import { available, connect, current, disable, message, stopListening } from "./messaging.ts";
+import { request } from "./manage-client.ts";
+import { ApiError } from "./client.ts";
+import { current, message } from "./notification-client.ts";
+import { available, connect, disable, stopListening } from "./messaging.ts";
 import { refresh } from "./data.ts";
 
 export function Push({ data }: { data: Summary }) {
@@ -89,22 +91,17 @@ export function Push({ data }: { data: Summary }) {
 }
 
 export function usePush(active: boolean) {
-  const [banner, set] = useState("");
   useEffect(() => {
     if (!active) return;
-    const onNotice = (event: Event) => set((event as CustomEvent<string>).detail);
     const check = () => {
       const id = current()?.id;
       if (id && "Notification" in window && Notification.permission !== "granted") void disable(id).catch(() => {});
     };
     window.addEventListener("focus", check);
-    window.addEventListener("board-notice", onNotice);
     void connect().catch(check);
     return () => {
       stopListening();
       window.removeEventListener("focus", check);
-      window.removeEventListener("board-notice", onNotice);
     };
   }, [active]);
-  return { banner, clear: () => set("") };
 }

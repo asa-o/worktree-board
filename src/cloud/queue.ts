@@ -1,13 +1,16 @@
+import { details } from "./details.ts";
+import { collectTimeline } from "./timeline.ts";
+import { decodeWire as decode, wire as packet, type Wire as Packet } from "../cloud-contract/progress.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { Board } from "../board/model.ts";
-import { checkSignal, decode, limit, packet, receipt, type Health, type Packet, type Signal } from "../cloud-contract/sync.ts";
+import { checkSignal, limit, receipt, type Health, type Signal } from "../cloud-contract/sync.ts";
 import { hash } from "./credentials.ts";
 import { extract } from "./extract.ts";
 import { collect } from "./signals.ts";
 import { aliases, bindings, stop, transaction, type Binding } from "./state.ts";
 
 export type Pending = { seq: number; body: string; fingerprint: string; slot: string };
-function fingerprint(rows: ReturnType<typeof extract>["rows"]) {
+function fingerprint(rows: unknown) {
   return hash(JSON.stringify(rows, (k, value) => k === "observedAt" || k === "at" ? undefined : value));
 }
 
@@ -44,7 +47,7 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
   return transaction(db, () => {
     reconcile(db, source, board);
     const sender = db.prepare("SELECT * FROM sender").get()!;
-    const all = bindings(db);
+    const all = bindings(db).filter(b => !db.prepare("SELECT 1 FROM hold WHERE slot=? AND until>?").get(b.slot, now));
     const retiring = all.find(b => b.status === "retiring");
     const old = db.prepare("SELECT * FROM packet").get() as Pending | undefined;
     const previous = old && decode(Buffer.from(old.body));
@@ -64,7 +67,7 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
     }
     if (retiring) return persist({ ...common, kind: "retire", slotId: retiring.slot });
     // 所有者の許可をサーバーで照合できるまでは、一覧も履歴も送信しない。
-    const verify = db.prepare("SELECT slot FROM binding WHERE status='active' AND paired=0 LIMIT 1").get();
+    const verify = db.prepare("SELECT slot FROM binding WHERE status='active' AND paired=0 AND slot NOT IN (SELECT slot FROM hold WHERE until>?) LIMIT 1").get(now);
     if (verify) {
       const id = String(verify.slot);
       return persist({ ...common, kind: "pulse", health: { [id]: "pending" } }, "", id);
@@ -76,13 +79,25 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
     for (const b of active.sort((a, b) => a.last - b.last)) {
       const slotId = b.slot;
       collect(db, source, board, b, now);
-      const value = extract(board, b.project, b.allow, aliases(db, slotId));
+      const identify = aliases(db, slotId);
+      const value = extract(board, b.project, b.allow, identify);
       const signals = db.prepare("SELECT payload FROM signal WHERE slot=? AND expires>? ORDER BY rowid LIMIT 20")
         .all(slotId, now).map(r => checkSignal(JSON.parse(String(r.payload)) as Signal, value.rows));
-      const key = fingerprint(value.rows);
-      const p: Packet = { ...common, kind: "replace", slotId, rows: value.rows, signals,
+      let p: Packet = { ...common, kind: "replace", slotId, rows: value.rows, signals,
         quality: value.partial ? "partial" : "complete" };
+      if (b.permission) {
+        const extended = b.permission.options.includes("detail") && !value.partial ?
+          details(board, b.project, value.rows, identify) : null;
+        p = { ...p, v: 2, details: extended };
+        if (Buffer.byteLength(JSON.stringify(p)) > limit) p.details = null;
+      }
+      const key = fingerprint([value.rows, p.v === 2 ? p.details : null]);
       const oversized = value.rows.length > 200 || Buffer.byteLength(JSON.stringify(p)) > limit;
+      if (!value.partial && !oversized && p.v === 2 && b.permission?.options.includes("timeline")) {
+        const heads = new Map(board.rows.filter(r => r.projectId === b.project && !r.archived && r.snapshot.worktreeId)
+          .map(r => [identify(r.snapshot.worktreeId!), r.snapshot.head]));
+        collectTimeline(db, source, b, value.rows, p.details, now, heads);
+      }
       const warning = oversized ? "上限超過" : value.partial ? "一部取得失敗" : "";
       const recovered = b.warning && !warning;
       db.prepare("UPDATE binding SET warning=?, omitted=? WHERE slot=?").run(warning, value.omitted, slotId);
@@ -90,7 +105,7 @@ export function prepare(db: DatabaseSync, source: DatabaseSync, board: Board, no
       health[slotId] = status(b);
       if (oversized || value.partial) {
         // 部分観測では確定した最後の全件を保持。既知の行の削除や未確定行の追加はしない。
-        if (signals.length) jobs.push({ p: { ...p, rows: [], quality: "partial" }, key: "", priority: 0 });
+        if (signals.length) jobs.push({ p: { ...p, rows: [], quality: "partial", ...(p.v === 2 && { details: null }) }, key: "", priority: 0 });
       } else if (signals.length || recovered || !b.last || now - b.last >= 300000 ||
           key !== b.fingerprint && now - b.last >= 10000) {
         jobs.push({ p, key, priority: signals.length ? 0 : 1 });
@@ -137,5 +152,13 @@ export function reject(db: DatabaseSync, item: Pending, code: number) {
       db.prepare("UPDATE sender SET pulse=?,seen=?,warning='共有許可の照合が必要です'").run(Date.now(), Date.now());
       db.exec("UPDATE binding SET fingerprint='' WHERE status='active'");
     }
+  });
+}
+
+export function postpone(db: DatabaseSync, item: Pending, now: number) {
+  transaction(db, () => {
+    if (!item.slot || !db.prepare("DELETE FROM packet WHERE seq=?").run(item.seq).changes) return;
+    db.prepare("INSERT OR REPLACE INTO hold VALUES(?,?)").run(item.slot, now + 60000);
+    db.prepare("UPDATE binding SET paired=0, warning='v2 非対応・送信保留' WHERE slot=?").run(item.slot);
   });
 }

@@ -1,3 +1,6 @@
+import { decodeWire } from "../src/cloud-contract/progress.ts";
+import { eventBatch } from "../src/cloud/timeline.ts";
+import { postpone } from "../src/cloud/queue.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { openBoard } from "../src/git/database.ts";
@@ -107,4 +110,84 @@ test("C6 対応表喪失時は再送を中止。拒否された解除を繰り�
   assert.equal(JSON.parse(item.body).kind, "retire");
   reject(f.current(), item, 403);
   assert.equal(f.send(), undefined);
+});
+
+test("C21・C22・C32 v2 の詳細と送信位置を別 DB に保存し、未対応のときは保留", t => {
+  const f = setup(t);
+  f.current().prepare("INSERT INTO view_grant VALUES(?,?)").run(f.slot, JSON.stringify({
+    slotId: f.slot, fields: [], options: ["detail", "timeline"], rows: 26, omitted: 0,
+  }));
+  const item = f.send()!;
+  const p = decodeWire(Buffer.from(item.body));
+  assert.ok(p && p.v === 2 && p.details && p.details.length === p.rows.length);
+  assert.equal(p.signals.length, 0);
+  f.ack(item);
+  const batch = eventBatch(f.current(), p.deviceId)!;
+  assert.ok(batch.items.every(m => m.kind === "initial"));
+  f.restart();
+  assert.deepEqual(eventBatch(f.current(), p.deviceId), batch);
+  f.current().exec("DELETE FROM milestones");
+  const r = f.board.rows.find(r => r.projectId === f.project)!;
+  r.sessions = [{ source: "codex", parent: null, state: "running", awaitingReply: true,
+    at: new Date().toISOString(), key: "架空の非公開キー", missingReport: false }];
+  const next = f.send(11000)!;
+  const changed = eventBatch(f.current(), p.deviceId)!;
+  assert.equal(changed.items.length, 1);
+  assert.equal(changed.items[0]?.kind, "activity");
+  assert.equal(changed.items[0]?.detail?.wait, "codex");
+  assert.doesNotMatch(next.body + JSON.stringify(changed), /非公開|session_|wt_|repo_|task_|path|subject/);
+  postpone(f.current(), next, Date.now() + 11000);
+  assert.equal(f.send(5000), undefined);
+  f.restart();
+  const resume = f.send(61000)!;
+  assert.equal(JSON.parse(resume.body).kind, "pulse");
+  f.ack(resume);
+  assert.equal(JSON.parse(f.send()!.body).v, 2);
+  assert.equal(f.source.prepare("PRAGMA user_version").get()!.user_version, 4);
+  f.board.projects[0]!.monitoring = false;
+  assert.equal(JSON.parse(f.send()!.body).kind, "retire");
+  assert.equal(f.current().prepare("SELECT count(*) AS n FROM milestones").get()!.n, 0);
+});
+
+test("C22・C26 先頭の時系列が再試行待ちでも別枠の履歴を送れ、復帰時は同じ順序で再送する", t => {
+  const f = setup(t), next = randomUUID();
+  const db = f.current();
+  db.prepare("INSERT INTO binding(slot,project,allow,status,paired) VALUES(?,?,'[]','active',1)").run(next, f.board.projects[1]!.id);
+  for (const slotId of [f.slot, next]) {
+    db.prepare("INSERT INTO view_grant VALUES(?,?)").run(slotId, JSON.stringify({
+      slotId, fields: [], options: ["timeline"], rows: 26, omitted: 0,
+    }));
+  }
+  const item = f.send()!;
+  const { deviceId } = JSON.parse(item.body);
+  f.ack(item);
+  f.ack(f.send()!);
+  const first = eventBatch(db, deviceId)!;
+  assert.ok(first.items.length > 0);
+  const other = eventBatch(db, deviceId, [first.slotId])!;
+  assert.notEqual(other.slotId, first.slotId);
+  assert.ok(other.items.length > 0);
+  assert.equal(eventBatch(db, deviceId, [first.slotId, other.slotId]), undefined);
+  assert.deepEqual(eventBatch(db, deviceId), first);
+});
+
+test("C22 観測済みの枠で時系列の読み取り位置を失ったら欠落と現在値を一度だけ送る", t => {
+  const f = setup(t);
+  f.current().prepare("INSERT INTO view_grant VALUES(?,?)").run(f.slot, JSON.stringify({
+    slotId: f.slot, fields: [], options: ["timeline"], rows: 26, omitted: 0,
+  }));
+  const item = f.send()!;
+  f.ack(item);
+  const { deviceId } = JSON.parse(item.body);
+  const initial = eventBatch(f.current(), deviceId)!.items[0]!;
+  assert.equal(initial.kind, "initial");
+  f.current().exec("DELETE FROM milestones; DELETE FROM cursor WHERE kind='timeline'");
+  f.restart();
+  f.send(11000);
+  const values = eventBatch(f.current(), deviceId)!.items.filter(m => m.placeId === initial.placeId);
+  assert.deepEqual(values.map(m => m.kind), ["gap", "initial"]);
+  assert.ok(values[0]!.order > initial.order);
+  f.current().exec("DELETE FROM milestones");
+  f.send(11000);
+  assert.equal(eventBatch(f.current(), deviceId), undefined);
 });

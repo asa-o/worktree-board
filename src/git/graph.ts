@@ -67,8 +67,20 @@ async function snapshot(git: Git, cwd: string, common: string, worktree?: Worktr
   if (worktree && !entries.some(w => !w.bare && !w.prunable && w.path === worktree.path &&
       w.branch === worktree.branch && w.head === worktree.head)) throw new InspectionError("unstable");
   const detached = [...new Set(entries.flatMap(w => w.detached && w.head ? [w.head] : []))];
-  const version = createHash("sha256").update(JSON.stringify([refs, detached, shallow, worktree?.branch, worktree?.head])).digest("hex");
-  return { refs, detached, shallow: shallow === "true", version };
+  const base = createHash("sha256").update(JSON.stringify([refs, detached, shallow]));
+  const versionFor = (w?: Worktree) => base.copy().update(JSON.stringify([w?.branch, w?.head])).digest("hex");
+  return { refs, detached, entries, shallow: shallow === "true", version: versionFor(worktree), versionFor };
+}
+
+// 参照の読み取りはリポジトリごとにまとめる。各場所の祖先は閲覧時だけ取得する。
+export async function graphVersions(git: Git, cwd: string, common: string, rows: (Worktree & { worktreeId: string | null })[]) {
+  const state = await snapshot(git, cwd, common);
+  const places = new Map<string, string>();
+  for (const row of rows) {
+    if (row.worktreeId && state.entries.some(e => !e.bare && !e.prunable && e.path === row.path &&
+      e.head === row.head && e.branch === row.branch)) places.set(row.worktreeId, state.versionFor(row));
+  }
+  return { project: state.version, places };
 }
 
 function parseCommits(log: string, refs: Map<string, CommitRef[]>) {

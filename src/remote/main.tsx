@@ -1,50 +1,48 @@
-import { useEffect, useRef, useState } from "react";
+import { ProjectGraphs } from "./Graphs.tsx";
+import { useNavigation } from "./navigation.ts";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { Bell, CircleAlert, Monitor, Radio, RefreshCw } from "lucide-react";
 import { connection } from "../cloud-contract/notices.ts";
 import { auth, login, logout } from "./client.ts";
-import { Connections } from "./Connections.tsx";
 import { combine, format, refresh, useData } from "./data.ts";
 import { Work } from "./Work.tsx";
 import { History } from "./History.tsx";
-import { Push, usePush } from "./Push.tsx";
-import { current, disable, message, serviceWorker } from "./messaging.ts";
+import { current, message, serviceWorker } from "./notification-client.ts";
+import { first } from "./seen.ts";
 import { payload } from "../cloud-contract/push.ts";
 import "./style.css";
 
-const route = () => /^#\/notifications\/([a-f0-9]{64})$/.exec(location.hash)?.[1] ?? "";
 function Board() {
   const { view, error, now } = useData();
-  const { banner, clear } = usePush(!!view);
-  const [tab, show] = useState(route() ? "通知" : "作業");
-  const [notice, focus] = useState(route);
-  const [selected, select] = useState("");
-  const [scope, filter] = useState("すべて");
-  const position = useRef(0);
+  const [banner, setBanner] = useState("");
   useEffect(() => {
-    function navigate() { focus(route()); show("通知"); refresh(); }
-    window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
-  }, []);
-  function open(id: string) {
-    history.replaceState(null, "", id ? "/#/notifications/" + id : "/");
-    focus(id); show("通知");
-  }
-  function change(name: string) {
-    if (notice) open("");
-    show(name);
-  }
-  function choose(key: string) {
-    if (!selected && key) position.current = scrollY;
-    select(key);
-    if (!key || matchMedia("(max-width: 800px)").matches) {
-      requestAnimationFrame(() => window.scrollTo(0, key ? 0 : position.current));
-    }
-  }
+    if (!view || !current()) return;
+    let active = true;
+    let off: (() => void) | undefined;
+    void import("firebase/messaging").then(async ({ getMessaging, isSupported, onMessage }) => {
+      if (!await isSupported() || !active) return;
+      off = onMessage(getMessaging(), async notification => {
+        const value = payload.safeParse(notification.data);
+        const subscription = current();
+        if (!value.success || !subscription || document.hidden || !await first(value.data.id)) return;
+        if (!active || current()?.id !== subscription.id) return;
+        setBanner(value.data.id); refresh();
+      });
+    }).catch(() => {});
+    return () => { active = false; off?.(); };
+  }, [!!view]);
+  const nav = useNavigation();
+  const { page: { tab, notice }, go, openNotice: open } = nav;
+  const [scope, filter] = useState("すべて");
+  const change = (tab: string) => go({ tab, notice: "", ...(tab === "Git 履歴" && !nav.page.graph &&
+    { graph: rows.find(r => r.key === nav.page.selected)?.slot.groupId ?? "" }) });
   if (!view) return <main><article>{error || "作業状況を確認中…"}{error && <button onClick={refresh}>再取得</button>}</article></main>;
   const data = view.summary;
   const rows = combine(view, now, !!error);
+  // 表示先の解除時には、戻る操作用に保持した通知も破棄する。
+  const noticeScope = data.devices.flatMap(pc => [pc.deviceId, ...Object.keys(pc.slots)]).sort().join("/");
   const disconnected = data.devices.filter(d => Object.keys(d.slots).length && connection(d.lastSeen, now) === "offline").length;
   const stats = [
     { name: "要確認", n: rows.filter(r => r.review).length, Icon: CircleAlert },
@@ -54,24 +52,27 @@ function Board() {
   ];
   return <main>
     <div className="line top">
-      <nav>{["作業", "通知", "接続と設定"].map(s => <button key={s} aria-pressed={tab === s}
+      <nav>{["作業", "Git 履歴", "通知"].map(s => <button key={s} aria-pressed={tab === s}
         onClick={() => change(s)}>{s}{s === "通知" && !!data.unread && " " + data.unread}</button>)}</nav>
       <button className="plain" onClick={refresh}><RefreshCw />再取得</button>
     </div>
     {error && <p role="alert">{error}　最終取得 {format(view.last)}</p>}
-    {banner && <button className="primary" onClick={() => { open(banner); clear(); }}>確認が必要な作業があります</button>}
+    <small className="fetched">画面の最終取得 {format(view.last)}</small>
+    {banner && <button className="primary" onClick={() => { open(banner); setBanner(""); }}>確認が必要な作業があります</button>}
     <div hidden={tab !== "作業"}>
       <div className="stats">{stats.map(({ name, Icon, n }) => <button key={name}
         className={scope === name ? "marked" : ""} onClick={() => {
           if (name === "未読") open("");
-          else { filter(scope === name ? "すべて" : name); choose(""); }
+          else { filter(scope === name ? "すべて" : name); }
         }}><span><Icon />{name}</span><b>{error && name !== "未読" ? "—" : n}</b></button>)}</div>
       <small>全 PC の集計 · 通信途絶は PC 数、未読は通知数です。絞り込みは一覧に適用します。</small>
-      <Work data={data} rows={rows} scope={scope} filter={filter} selected={selected} choose={choose} now={now} />
+      <Work history={view.history} data={data} rows={rows} scope={scope} filter={filter} nav={nav} now={now} />
     </div>
-    {tab === "通知" && <History id={notice} rows={rows} version={data.now} open={open}
-      jump={key => { change("作業"); filter("すべて"); choose(key); }} />}
-    {tab === "接続と設定" && <div className="stack"><Connections data={data} refresh={refresh} /><Push data={data} /></div>}
+    <div hidden={tab !== "Git 履歴"}>
+      <ProjectGraphs view={view} nav={nav} now={now} offline={!!error} rows={rows} />
+    </div>
+    <History key={noticeScope} visible={tab === "通知"} id={notice} rows={rows} version={data.now} open={open}
+      jump={key => go({ tab: "作業", selected: key, tree: false })} />
   </main>;
 }
 
@@ -81,8 +82,6 @@ function App() {
   const [exiting, hide] = useState(false);
   async function leave() {
     hide(true);
-    const own = current();
-    if (own) await disable(own.id).catch(() => {});
     try { await logout(); }
     finally { hide(false); }
   }

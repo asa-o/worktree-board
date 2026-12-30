@@ -19,9 +19,9 @@
 
 各 PC のローカル運用を維持し、許可したプロジェクトの最新状態を本人用 PWA に集約する。[F0〜F5 の実装と検証記録](firebase-results.md)、[導入と復旧](firebase-operations.md)、[作業指示書](firebase-handoff.md)、[全体設計](firebase.md)、[同期と認証](firebase-sync.md)、[通知の判断表](firebase-notifications.md)、[受け入れ試験 C1〜C15](firebase-plan.md)を参照。ローカル版の導入に Firebase は不要。
 
-### 次期計画　2台のワークツリーと Git 履歴を統合する
+### 統合ボード　2台のワークツリーと Git 履歴を統合する
 
-F6〜F12 は設計段階。ローカル版の閲覧 UI を共通化し、PC ごとの履歴を同じ画面に並べる。スマホでは同じ情報を閲覧専用でたどる。[画面と動作](unified-board.md)、[通信・保存・権限](unified-board-sync.md)、[作業順と C16〜C32](unified-board-plan.md)を参照。
+F6〜F12 は[ローカル実装とエミュレーター試験](unified-results.md)を実施。ローカル版の閲覧 UI を共通化し、PC ごとの履歴を同じ画面に並べる。スマホでは同じ情報を閲覧専用でたどる。[画面と動作](unified-board.md)、[通信・保存・権限](unified-board-sync.md)、[作業順と C16〜C32](unified-board-plan.md)を参照。
 
 <a id="phase-0"></a>
 ## 段階0　連携方式を確かめる

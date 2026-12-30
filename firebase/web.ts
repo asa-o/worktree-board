@@ -11,7 +11,7 @@ export async function buildWeb(outDir: string, config: ReturnType<typeof web.par
     logLevel: "error", configFile: false, envDir: false, publicDir: false, root: resolve("src/remote"),
     define: { __BOARD_WEB__: JSON.stringify(client) },
     build: { outDir, emptyOutDir: true, sourcemap: false, rolldownOptions: {
-      input: { main: resolve("src/remote/index.html"), sw: resolve("src/remote/sw.ts") },
+      input: { main: resolve("src/remote/index.html"), manage: resolve("src/remote/manage.html"), sw: resolve("src/remote/sw.ts") },
       output: { entryFileNames: chunk => chunk.name === "sw" ? "sw.js" : "assets/[name]-[hash].js" },
       onLog(level, log, forward) {
         if (log.code === "MODULE_LEVEL_DIRECTIVE" && log.message.includes("lucide-react")) return;

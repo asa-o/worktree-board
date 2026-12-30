@@ -29,6 +29,11 @@ async function browser(t: TestContext, service: BoardService, zoom = 1, animate 
     viewport: { width: 1440, height: 980 }, timezoneId: "Asia/Tokyo", locale: "ja-JP",
   }).catch(async error => { await server.close(); lab.close(); throw error; });
   const errors: string[] = [];
+  // C32 共有を使わない通常起動から終了まで、画面の外部通信を検知する。
+  context.on("request", request => {
+    const url = new URL(request.url());
+    if (/^https?:$/.test(url.protocol) && url.origin !== server.origin) errors.push("外部通信");
+  });
   t.after(async () => {
     await context.close();
     await server.close();

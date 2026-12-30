@@ -112,7 +112,7 @@ async function measure(browser: Browser, lab: Lab, config: string, file: string,
     const refresh = await scan;
     const board = service.list(false);
     assert.equal(await page.locator(".row .main-badge").count(), 4);
-    assert.equal(await page.locator(".metrics b").last().innerText(), "68");
+    assert.equal(await page.locator(".metrics button").filter({ hasText: "履歴内" }).locator("b").innerText(), "68");
     assert.ok(!board.partial && board.rows.length === 104 && board.rows.every(r => r.snapshot.changes));
     assert.equal(board.rows.filter(r => r.snapshot.integration.state === "outside").length, 32);
     assert.equal(board.rows.filter(r => r.snapshot.integration.state === "included").length, 20);
