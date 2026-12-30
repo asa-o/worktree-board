@@ -429,6 +429,8 @@ nav .share-switch[aria-checked=true] > span { background: #36be99; }
 .row[aria-busy] { cursor: default; }
 .settings input, .settings select { min-width: 0; width: 100%; }
 .settings label { min-width: 0; }
+.settings label:has(> input[type=checkbox]) { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 34px; }
+.settings input[type=checkbox] { width: 17px; height: 17px; flex: none; margin: 0; accent-color: #0b7063; }
 .override { margin-top: 10px; }
 .override summary { color: var(--teal); font-weight: 600; }
 .override form { padding-top: 12px; gap: 8px; }

@@ -1,10 +1,34 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import test from "node:test";
 import { api, auth, checkHosts, firestore, origin } from "./demo.ts";
 
 checkHosts();
+test("Hosting のボード・共有管理と公開ファイルに検索除外を指定", async () => {
+  const policy = "noindex, nofollow, nosnippet";
+  const assets = readdirSync(new URL("../hosting/dist/assets/", import.meta.url)).map(name => "/assets/" + name);
+  const paths = ["/", "/index.html", "/manage.html", "/board-config.json", "/sw.js", "/manifest.webmanifest", "/board.svg", ...assets];
+  for (const path of paths) {
+    const res = await fetch(origin + path, { redirect: "error" });
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get("x-robots-tag"), policy, path);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", path);
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer", path);
+    assert.equal(res.headers.get("x-frame-options"), "DENY", path);
+    assert.equal(res.headers.get("cache-control"), "no-cache", path);
+    const body = await res.text();
+    if (path === "/" || path.endsWith(".html")) {
+      const head = body.split("</head>")[0]!;
+      assert.ok(head.includes(`<meta name="robots" content="${policy}">`), path);
+      assert.doesNotMatch(body, /Worktree Board|共有管理|ログイン|本人確認|manifest\.webmanifest/);
+    }
+  }
+  assert.ok(assets.some(path => path.endsWith(".css")));
+  assert.ok(assets.some(path => path.endsWith(".js")));
+});
+
 test("C2 四つのエミュレーターに接続し、直接アクセスと未認証を拒否", async () => {
-  assert.match(await (await fetch(origin)).text(), /Worktree Board/);
+  assert.match(await (await fetch(origin)).text(), /<div id="root"><\/div>/);
   const sign = await fetch(auth + "/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-only", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: '{"returnSecureToken":true}',
   });
@@ -39,3 +63,4 @@ test("C2 失効済みのセッションを拒否", async () => {
   assert.equal((await call(token, "summary")).status, 401);
 });
 import "./delivery.ts";
+import "./personal.ts";

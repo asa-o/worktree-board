@@ -21,5 +21,5 @@ export const registration2 = z.strictObject({
 }).refine(p => unique(p.slots.map(s => s.slotId)));
 export const grant2 = z.strictObject({ ...grant.shape, registration: registration2 })
   .refine(g => Object.keys(g.groups).length === g.registration.slots.length && g.registration.slots.every(s => g.groups[s.slotId]));
-export const summary2 = summary.extend({ v: z.literal(2), history: z.boolean(), grants: z.record(id, permission) });
+export const summary2 = summary.extend({ display: z.record(id, id).optional(), v: z.literal(2), history: z.boolean(), grants: z.record(id, permission) });
 export const pairing = z.strictObject({ deviceId: id, slot: permission });

@@ -111,6 +111,9 @@ test("C1・C3・C15 配置と再起動、接続先変更での送信停止、ロ
   assert.ok(matches && pending);
   assert.doesNotMatch(JSON.stringify(pending), /secret|repo_|wt_|session_|\.git/);
   first.close();
+  // 旧設定に公開先を追加しても同じ送信資格と未完了の登録を復元する。
+  writeFileSync(join(config, "firebase-target.json"),
+    JSON.stringify({ projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com" }));
   const second = start();
   assert.ok(second.api().pending?.deviceId === pending.deviceId);
   const slot = pending.slots[0]!.slotId;

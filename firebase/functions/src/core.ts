@@ -22,6 +22,7 @@ export function database() {
 }
 
 export type Stored = Device & {
+  uid?: string; personalOwner?: string;
   digest: string; seq: number; active: boolean; lastDigest?: string; offlineAt?: string | null;
 };
 

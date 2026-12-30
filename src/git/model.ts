@@ -9,6 +9,7 @@ export const branch = z.string().min(1).refine(name =>
 const repository = z.strictObject({
   path: z.string().min(1).refine(path => path.trim() !== "" && !path.includes("\0")),
   name: z.string().trim().min(1).optional(),
+  localOnly: z.boolean().optional(),
   target: branch.optional(),
   parents: z.record(branch, branch).default({}),
   worktreeParents: z.record(worktreeId, branch).default({}),

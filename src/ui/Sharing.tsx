@@ -5,10 +5,10 @@ import type { Project } from "../board/model.ts";
 import type { LocalInfo } from "../cloud/local.ts";
 import type { Field } from "../cloud-contract/sync.ts";
 import { fieldLabels } from "../cloud-contract/labels.ts";
-import { api, embedded, notifyHost } from "./api.ts";
+import { api, embedded, enroll, notifyHost } from "./api.ts";
 
 function Switch({ data, busy, update }: { data: LocalInfo; busy: boolean; update: (input: object) => void }) {
-  const on = data.bindings.some(b => b.status === "active");
+  const on = data.automatic ? !data.paused : data.bindings.some(b => b.status === "active");
   const count = data.bindings.filter(b => b.status === "active" || b.status === "paused").length;
   return <button type="button" role="switch" aria-label="この PC のデータ共有" aria-checked={on}
     className="share-switch" disabled={busy} title={"許可済みの" + count + "件の送信を" + (on ? "停止" : "再開") + "します。共有済みデータは残ります。"}
@@ -39,19 +39,21 @@ export function ShareControl({ settings, editing }: { settings: () => void; edit
     catch { fail(true); }
     finally { wait(false); }
   }
-  const ready = data?.bindings.some(b => b.status === "active" || b.status === "paused");
+  const ready = data?.automatic || data?.bindings.some(b => b.status === "active" || b.status === "paused");
   return <div className="share-control">
     {ready && data ? <>
       <Switch data={data} busy={busy} update={change} />
       <button aria-label="共有設定" title="共有設定" onClick={settings}><SlidersHorizontal /></button>
     </> : <button onClick={settings}><CloudOff />{data?.enabled ? "共有 オフ" : embedded ? "共有を確認" : "共有設定"}<SlidersHorizontal /></button>}
-    {(error || (data?.enabled && (data.message || data.bindings.some(b => b.status === "blocked")))) &&
+    {(error || (data?.enabled && (data.message || data.issues?.length || data.bindings.some(b => b.status === "blocked" && b.warning !== "この PC のみ")))) &&
       <button className="share-error" onClick={settings}>{error ? "変更を確認できません" : "共有設定を確認"}</button>}
   </div>;
 }
 
 export function Sharing({ projects }: { projects: Project[] }) {
   const [data, set] = useState<LocalInfo>();
+  const [desktop, create] = useState(false);
+  const [logon, start] = useState(false);
   const [project, choose] = useState("");
   const [extra, setExtra] = useState<Option[]>([]);
   const valid = options.safeParse(extra).success;
@@ -66,13 +68,51 @@ export function Sharing({ projects }: { projects: Project[] }) {
     finally { wait(false); }
   }
   useEffect(() => { void update(); }, []);
+  const candidates = projects.filter(p => !p.localOnly && !data?.excluded?.includes(p.id) && !data?.bindings.some(b => b.project === p.id));
   const paused = data?.bindings.some(b => b.status === "paused");
   return <section className="sharing">
     <p>この PC から本人用の Firebase に送るプロジェクトと項目を選びます。</p>
     {error && <p role="alert">{error}</p>}
     {data?.message && <p className="warning">{data.message}</p>}
     {data?.enabled && <>
-      {(paused || data.bindings.some(b => b.status === "active")) && <>
+      {embedded && !data.automatic && <article>
+        <h3>監視中のプロジェクトを自動共有</h3>
+        <p>新規対象 {candidates.length} 件　{candidates.map(p => p.name).join("、")}</p>
+        <p>今後の追加分も対象です。表示名、機能名、ブランチ、比較先、稼働・待ち、段階、検証結果、Git 判定と件数、所在、最終活動と今後の推移を共有します。既存の許可と一時停止は維持します。</p>
+        <p>秘密を完全には検出できません。ソース、メモ、パス、リモート URL は対象外です。</p>
+        <div className="share-fields">
+          <label><input type="checkbox" checked={desktop} onChange={e => create(e.target.checked)} />デスクトップにショートカットを作成</label>
+          <label><input type="checkbox" checked={logon} onChange={e => start(e.target.checked)} />Windows ログオン時にボードを起動</label>
+        </div>
+        <button className="primary" disabled={busy} onClick={async () => {
+          wait(true); fail("");
+          try {
+            await enroll();
+            await update();
+            if (desktop || logon) await api("shortcuts", { desktop, logon });
+          }
+          catch (e) { fail((e as Error).message); }
+          finally { wait(false); }
+        }}>この PC で自動共有を使う</button>
+      </article>}
+      {data.automatic && <strong>自動共有を設定済み</strong>}
+      {embedded && <details><summary>プロジェクトごとの除外・再開</summary>
+        {projects.map(p => {
+          const excluded = data.excluded?.includes(p.id);
+          return <p key={p.id}>{p.name}　{p.localOnly ? "この PC のみ（登録済みタブで変更）" :
+            <button disabled={busy || p.id.startsWith("repo_pending_")} onClick={() =>
+              update({ kind: excluded ? "include" : "exclude", project: p.id })}>
+              {excluded ? "自動共有の対象に戻す" : "この PC のみ"}</button>}</p>;
+        })}
+      </details>}
+      {data.issues?.map(issue => <div key={issue.project} className="warning">
+        {projects.find(p => p.id === issue.project)?.name}　{issue.warning}
+        {issue.warning === "接続先が変わりました" && <>
+          <button disabled={busy} onClick={() => update({ kind: "renamed", project: issue.project })}>改名として続ける</button>
+          <button disabled={busy} onClick={() => update({ kind: "separate", project: issue.project })}>別プロジェクトにする</button>
+        </>}
+      </div>)}
+      {(data.automatic || paused || data.bindings.some(b => b.status === "active")) && <>
         <Switch data={data} busy={busy} update={update} />
         <p>設定は次回の起動にも引き継ぎます。オンの間は、ブラウザを閉じてもこの PC でボードが動いている限り送信が続きます。</p>
         <p>オフにするとこの PC からの更新を止めます。共有済みのデータは残ります。オンに戻すと、オフ中の変更も含め、許可した現在の状態や Git 履歴を共有します。</p>
@@ -92,12 +132,13 @@ export function Sharing({ projects }: { projects: Project[] }) {
               remove(""); void update({ kind: "stop", slot: b.slot });
             }}>解除して削除</button></div>)}
       </div>)}
+      {!data.automatic && <>
       {data.pending && <label>管理画面に貼り付ける登録情報
         <textarea readOnly rows={5} onFocus={e => e.currentTarget.select()} value={JSON.stringify(data.pending)} />
       </label>}
       <label>共有するプロジェクト<select value={project} disabled={busy} onChange={e => {
         choose(e.target.value); change([]); setExtra([]); void update();
-      }}><option value="">選択してください</option>{projects.filter(p => !data.bindings.some(b => b.project === p.id))
+      }}><option value="">選択してください</option>{candidates
         .map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       <p>基本項目は別 ID、稼働、段階、検証結果、Git 判定と件数、所在、時刻です。秘密の自動検出には限界があります。任意項目は今後の変更も共有します。</p>
       <div className="share-fields">{(Object.keys(fieldLabels) as Field[]).map(k => <label key={k}>
@@ -124,6 +165,7 @@ export function Sharing({ projects }: { projects: Project[] }) {
         <button className="primary" disabled={busy} onClick={() => {
           void update({ kind: "prepare", project, allow, options: extra }); choose(""); change([]); setExtra([]);
         }}>登録情報を作る</button>
+      </>}
       </>}
       <button className="link" disabled={busy} onClick={() => update()}>状態を更新</button>
     </>}

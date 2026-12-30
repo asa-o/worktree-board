@@ -1,3 +1,4 @@
+import { shortcutOptions, type Launcher } from "./startup.ts";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -54,6 +55,8 @@ function stream(service: BoardService, res: ServerResponse) {
 
 async function route(service: BoardService, request: IncomingMessage, response: ServerResponse, sharing?: import("../cloud/local.ts").LocalApi) {
   const { method, url } = request;
+  if (url === "/api/live" && method === "GET") return sharing?.live?.() ?? null;
+  if (url === "/api/connect" && method === "POST" && sharing?.connect) return sharing.connect(await body(request));
   if (url === "/api/sharing" && (method === "GET" || method === "POST")) {
     return sharing ? sharing(method === "POST" ? await body(request) : undefined) :
       { enabled: false, bindings: [], message: "デバッグ起動では共有は無効です。接続先を設定し、永続 DB で npm run board を起動してください。" };
@@ -114,7 +117,7 @@ async function route(service: BoardService, request: IncomingMessage, response: 
 }
 
 export async function serve(service: BoardService, port: number, files = assets(), sharing?: import("../cloud/local.ts").LocalApi,
-  hosting?: string) {
+  hosting?: string, launcher?: Launcher) {
   const token = randomBytes(32).toString("base64url");
   const invitation = randomBytes(32).toString("base64url");
   const server = createServer(async (request, response) => {
@@ -138,6 +141,12 @@ export async function serve(service: BoardService, port: number, files = assets(
           (method !== "GET" && headers.origin !== origin)) {
         throw new RequestError(403, "許可されていない接続です。");
       }
+      if (hosting && launcher && url === "/pc/open" && method === "POST") {
+        if (headers.authorization !== "Bearer " + launcher.proof) throw new RequestError(401, "呼び出し資格を確認してください。");
+        launcher.open();
+        response.writeHead(204);
+        return response.end();
+      }
       // 親には API の鍵を渡さない。埋め込み先の同一オリジンからだけ起動情報を交換できる。
       if (hosting && url === "/pc/connect" && method === "POST" && headers["sec-fetch-site"] === "same-origin") {
         // 起動し直すと以前の URL は使えない。接続先にだけ失効を通知できるようにする。
@@ -151,6 +160,12 @@ export async function serve(service: BoardService, port: number, files = assets(
       }
       if (!url?.startsWith("/api/")) throw new RequestError(404, "ページが見つかりません。");
       if (headers.authorization !== "Bearer " + token) throw new RequestError(401, "起動時の URL を開き直してください。");
+      if (url === "/api/shortcuts" && method === "POST" && hosting && launcher && sharing?.().automatic) {
+        const options = shortcutOptions.parse(await body(request));
+        try { launcher.shortcuts(options); }
+        catch { throw new RequestError(409, "接続済みです。ショートカットを作成できません。既存のリンクと保存先を確認してください。"); }
+        return json(200, { ok: true });
+      }
       const result = await route(service, request, response, sharing);
       if (!response.headersSent) json(200, result);
     } catch (error) {

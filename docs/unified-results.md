@@ -2,6 +2,14 @@
 
 [計画と試験条件](unified-board-plan.md) ｜ [運用](firebase-operations.md)
 
+## 2026年12月30日　ボードと共有管理の検索除外
+
+[検索除外の設定](firebase-operations.md#検索結果に載せないための設定)を追加した。`npm run typecheck`、`npm run test:firebase` の設定・配備準備2件とエミュレーター16件が成功した。
+
+- 初回は HTML に指定があっても HTTP ヘッダーが返らず、[配信試験](../firebase/test/suite.ts)が失敗した。Windows の Firebase CLI 15.39.0 でパス区切りが変換され、従来の `**` が一致しないことを再現。全パスを表す正規表現 `^.*$` に変更し、CLI の配備用変換でも5つのヘッダーが維持された。
+- 再試験では `/`、`/index.html`、`/manage.html`、公開設定、Service Worker、マニフェスト、アイコン、HTML から直接参照する JS・CSS の計17経路で検索除外と既存の4ヘッダーを確認した。HTML には JavaScript の実行前から検索除外の指定がある。
+- 別途、ループバック上で架空の独自ドメインと標準2ドメインの Host を使い、各4経路で同じく HTTP 200 と検索除外を確認した。ホスト別の配信拒否は未実装。本番配備、本番のヘッダー、実際の検索結果は未確認。
+
 ## 2026年12月30日　管理者と許可アカウントで同じボードを閲覧
 
 既存の所有者を管理者として維持し、[管理画面での追加・削除](firebase-operations.md#許可アカウント)と[閲覧経路の認可](unified-board-sync.md#viewer)を追加した。共有データや PC の登録形式は維持した。

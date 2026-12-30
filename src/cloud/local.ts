@@ -1,3 +1,6 @@
+import { liveView, type LiveView } from "../cloud-contract/live.ts";
+import { aliases } from "./state.ts";
+import { automatic, connection } from "./connect.ts";
 import { details } from "./details.ts";
 import { options, registration2 } from "../cloud-contract/view.ts";
 import { randomUUID } from "node:crypto";
@@ -14,24 +17,28 @@ import type { BoardService } from "../board/service.ts";
 import { bindings, openState, setSharing, stop, transaction, type Binding } from "./state.ts";
 
 export interface LocalInfo {
+  excluded?: string[]; issues?: { project: string; warning: string }[];
+  automatic?: boolean; paused?: boolean;
   enabled: boolean; message?: string; pending?: Registration | ReturnType<typeof registration2.parse>; bindings: Binding[];
   preview?: ReturnType<typeof extract> & { details?: ReturnType<typeof details> };
 }
-export type LocalApi = (input?: unknown) => LocalInfo;
+export type LocalApi = ((input?: unknown) => LocalInfo) & { live?: () => LiveView | null; connect?: (input: unknown) => Promise<unknown> };
 export function shareBoard(file: string, source: DatabaseSync, service: BoardService) {
   return localShare(file, service.confirmed, (db, key) => sender(db, source, service, file, key));
 }
 const action = z.union([
   z.strictObject({ kind: z.enum(["preview", "prepare"]), project: repositoryId, allow: fields, options: options.default([]) }),
   z.strictObject({ kind: z.enum(["start", "stop"]), slot: id }),
+  z.strictObject({ kind: z.enum(["exclude", "include", "renamed", "separate"]), project: repositoryId }),
   z.strictObject({ kind: z.literal("sharing"), on: z.boolean() }),
 ]);
 
 export function localShare(file: string, board: () => Board,
-  connect: (db: DatabaseSync, value: Credentials) => ReturnType<typeof sender>, local?: string) {
+  connect: (db: DatabaseSync, value: Credentials) => Omit<ReturnType<typeof sender>, "ready"> & { ready?: () => boolean }, local?: string) {
   let db: DatabaseSync | undefined;
   let key: Credentials | undefined;
-  let worker: ReturnType<typeof sender> | undefined;
+  let worker: ReturnType<typeof connect> | undefined;
+  let pairing: ReturnType<typeof connection> | undefined;
   let error = "";
   function init(create: boolean) {
     if (db) return;
@@ -41,6 +48,7 @@ export function localShare(file: string, board: () => Board,
       db = openState(state, value.deviceId, value.created);
       key = value;
       worker = connect(db, value);
+      pairing = connection(db, file, key, () => worker?.changed(true));
     }
   }
   if (file !== ":memory:") {
@@ -54,7 +62,33 @@ export function localShare(file: string, board: () => Board,
       if ("project" in a) {
         const b = board();
         if (a.project.startsWith("repo_pending_") || !b.projects.some(p => p.monitoring && p.id === a.project)) throw new RequestError(400, "監視状態を確認してください。");
-        if (a.kind === "preview") {
+        if (!("allow" in a)) {
+          init(true);
+          const store = db!;
+          transaction(store, () => {
+            if (a.kind === "exclude") store.prepare("INSERT OR IGNORE INTO excluded VALUES(?)").run(a.project);
+            if (a.kind === "include") {
+              store.prepare("DELETE FROM excluded WHERE project=?").run(a.project);
+              store.prepare("UPDATE binding SET status='active',warning='' WHERE project=? AND warning='この PC のみ'").run(a.project);
+            }
+            if (a.kind === "renamed" || a.kind === "separate") {
+              const row = store.prepare("SELECT slot FROM autolink WHERE project=? AND warning='接続先が変わりました'").get(a.project);
+              if (!row) throw new RequestError(409, "接続先を再確認してください。");
+              if (a.kind === "separate") {
+                store.prepare("UPDATE binding SET project='',warning='旧接続先の履歴' WHERE slot=?").run(row.slot!);
+                store.prepare("DELETE FROM autolink WHERE project=?").run(a.project);
+              } else {
+                store.prepare("UPDATE autolink SET stamp=NULL,linked=0,warning='' WHERE project=?").run(a.project);
+                store.prepare("UPDATE binding SET status='active',warning='' WHERE slot=? AND warning='接続先が変わりました'").run(row.slot!);
+              }
+            }
+            if (automatic(store).paused) setSharing(store, false);
+          });
+          worker?.changed(true);
+        } else if (b.projects.find(p => p.id === a.project)?.localOnly ||
+            db?.prepare("SELECT 1 FROM excluded WHERE project=?").get(a.project)) {
+          throw new RequestError(409, "この PC のみのプロジェクトです。");
+        } else if (a.kind === "preview") {
           const temporary = new Map<string, string>();
           const identify = (raw: string) => {
             if (!temporary.has(raw)) temporary.set(raw, randomUUID());
@@ -78,7 +112,7 @@ export function localShare(file: string, board: () => Board,
         }
       } else if (a.kind === "sharing") {
         const store = db;
-        if (!store || !bindings(store).some(b => b.status === "active" || b.status === "paused")) {
+        if (!store || !automatic(store).enabled && !bindings(store).some(b => b.status === "active" || b.status === "paused")) {
           throw new RequestError(409, "共有するプロジェクトを先に登録してください。");
         }
         transaction(store, () => setSharing(store, a.on));
@@ -102,7 +136,34 @@ export function localShare(file: string, board: () => Board,
     const state = db?.prepare("SELECT warning,gap,dropped FROM sender").get();
     const message = [state?.warning, state?.gap ? "履歴の空白を検出" : "",
       state?.dropped ? "期限・上限による通知除外 " + state.dropped + " 件" : ""].filter(Boolean).join(" · ");
-    return { enabled: true, message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
+    const auto = db && automatic(db);
+    const excluded = db?.prepare("SELECT project FROM excluded").all().map(v => String(v.project)) ?? [];
+    const issues = (db?.prepare("SELECT project,warning FROM autolink WHERE warning!=''").all() as LocalInfo["issues"])
+      ?.filter(issue => !excluded.includes(issue.project) && board().projects.some(p => p.id === issue.project && p.monitoring && !p.localOnly));
+    return { enabled: true, excluded, ...(issues && { issues }), ...(auto?.enabled && { automatic: true, paused: !!auto.paused }), message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
   };
-  return { api, close() { worker?.close(); db?.close(); } };
+  api.live = () => {
+    const store = db;
+    if (!store || !key || !automatic(store).enabled) return null;
+    const confirmed = board();
+    const paused = !!automatic(store).paused;
+    const slots = paused || !worker?.ready?.() ? [] : transaction(store, () => bindings(store).flatMap(b => {
+      if (b.status !== "active" || !store.prepare("SELECT 1 FROM binding WHERE paired=1 AND slot=?").get(b.slot) ||
+          !confirmed.projects.some(p => p.id === b.project && p.monitoring && !p.localOnly) ||
+          store.prepare("SELECT 1 FROM excluded WHERE project=?").get(b.project)) return [];
+      const identify = aliases(store, b.slot);
+      const value = extract(confirmed, b.project, b.allow, identify);
+      if (value.partial || value.rows.length > 200) return [];
+      return [{ slotId: b.slot, rows: value.rows, details: b.permission?.options.includes("detail") ?
+        details(confirmed, b.project, value.rows, identify) : null }];
+    }));
+    return liveView.parse({ deviceId: key.deviceId, slots, paused });
+  };
+  api.connect = async input => {
+    if (error) throw new RequestError(409, error);
+    init((input as { kind?: string })?.kind === "invite");
+    if (!pairing) throw new RequestError(409, "未接続です。");
+    return pairing.run(input);
+  };
+  return { api, close() { pairing?.close(); worker?.close(); db?.close(); } };
 }

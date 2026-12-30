@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { demo } from "../../src/cloud-contract/environment.ts";
+import { demo, demoOrigin } from "../../src/cloud-contract/environment.ts";
 
-export const origin = "http://127.0.0.1:15000";
+export const origin = demoOrigin;
 export const api = "http://127.0.0.1:15001/" + demo + "/asia-northeast1/";
 export const auth = "http://127.0.0.1:19099";
 export const firestore = "http://127.0.0.1:18080/v1/projects/" + demo + "/databases/(default)/documents";

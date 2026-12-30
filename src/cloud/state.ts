@@ -35,6 +35,12 @@ export function openState(state: string, device: string, create: boolean) {
     db.exec("CREATE TABLE IF NOT EXISTS hold(slot TEXT PRIMARY KEY, until INTEGER NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS view_grant(slot TEXT PRIMARY KEY, value TEXT NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS graph_position(slot TEXT, version TEXT, offset INTEGER, PRIMARY KEY(slot,version,offset))");
+    db.exec(`CREATE TABLE IF NOT EXISTS automatic(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER DEFAULT 0,
+      paused INTEGER DEFAULT 0, pending TEXT, protected BLOB);
+      CREATE TABLE IF NOT EXISTS excluded(project TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS autolink(project TEXT PRIMARY KEY, slot TEXT UNIQUE, stamp TEXT, linked INTEGER, warning TEXT DEFAULT '');
+      CREATE TABLE IF NOT EXISTS completion(ticket TEXT PRIMARY KEY);
+      INSERT OR IGNORE INTO automatic(id) VALUES(1)`);
     setupTimeline(db);
     // 旧版では起動ごとに送信を許可していた。移行だけでは送信を開始しない。
     if (db.prepare("PRAGMA user_version").get()?.user_version === 0) {
@@ -73,6 +79,7 @@ export function bindings(db: DatabaseSync): Binding[] {
 
 // 呼び出し側のトランザクションで全枠を同時に切り替える。解除要求は独立して残す。
 export function setSharing(db: DatabaseSync, on: boolean) {
+  db.prepare("UPDATE automatic SET paused=? WHERE enabled=1").run(Number(!on));
   if (on) {
     db.exec("UPDATE binding SET status='active',paired=0,last=0,fingerprint='' WHERE status='paused'");
   } else {
@@ -85,6 +92,8 @@ export function setSharing(db: DatabaseSync, on: boolean) {
 }
 
 export function stop(db: DatabaseSync, slot: string) {
+  db.prepare("INSERT OR IGNORE INTO excluded SELECT project FROM binding WHERE slot=? AND project!=''").run(slot);
+  db.prepare("DELETE FROM autolink WHERE slot=?").run(slot);
   for (const table of ["graph_position", "recent", "milestones", "hold", "view_grant", "packet", "aliases", "cursor", "signal", "delayed", "stalled"]) db.prepare("DELETE FROM " + table + " WHERE slot=?").run(slot);
   db.prepare("DELETE FROM packet WHERE slot=''").run();
   db.prepare("UPDATE binding SET status='retiring', project='', allow='[]', warning='',fingerprint='',mapped=0 WHERE slot=?").run(slot);

@@ -57,6 +57,50 @@ export async function api<T>(path: string, input?: object, method = input ? "POS
   return data as T;
 }
 
+// PC 側で抽出した共有可能な行だけを、認証時に確定した親へ渡す。
+if (embedded && hosting && key) {
+  let loading = false;
+  const publish = async () => {
+    if (loading || document.hidden) return;
+    loading = true;
+    try {
+      const value = await api("live");
+      window.parent.postMessage({ board: "live", value }, hosting);
+    } catch { window.parent.postMessage({ board: "live", value: null }, hosting); }
+    finally { loading = false; }
+  };
+  void publish();
+  setInterval(publish, 3000);
+  document.addEventListener("visibilitychange", publish);
+}
+
+if (embedded && hosting && key) window.addEventListener("message", event => {
+  const { data } = event;
+  if (event.origin !== hosting || event.source !== window.parent || data?.board !== "prove" ||
+      typeof data.ticket !== "string" || data.ticket.length !== 36) return;
+  const reply = (ok: boolean) => window.parent.postMessage({ board: "proved", ticket: data.ticket, ok }, hosting);
+  void api("connect", { kind: "prove", ticket: data.ticket }).then(() => reply(true), () => reply(false));
+});
+
+export async function enroll() {
+  if (!embedded || !key || !hosting) throw new Error("PC の起動 URL から開いてください。");
+  const request = await api<{ ticket: string }>("connect", { kind: "invite" });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => end("承認がタイムアウトしました。"), 120000);
+    function end(error?: string) {
+      clearTimeout(timer);
+      window.removeEventListener("message", receive);
+      if (error) reject(new Error(error)); else resolve();
+    }
+    function receive(e: MessageEvent) {
+      if (e.source === window.parent && e.origin === hosting && e.data?.board === "approval" && e.data.ticket === request.ticket) end(e.data.error);
+    }
+    window.addEventListener("message", receive);
+    window.parent.postMessage({ board: "approve", request }, hosting);
+  });
+  await api("connect", { kind: "complete", ticket: request.ticket });
+}
+
 // Authorization を URL に含めずに SSE を受け取る。接続し直したら必ず一覧を取り直す。
 function subscribe(update: (message: Update, signal: AbortSignal) => Promise<void>, status: (message: string) => void) {
   const controller = new AbortController();

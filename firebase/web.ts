@@ -1,15 +1,16 @@
 import { build } from "vite";
 import { writeFileSync, readFileSync, copyFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { target, web } from "../src/cloud-contract/environment.ts";
+import { boardOrigin, demo, demoOrigin, target, web } from "../src/cloud-contract/environment.ts";
 
 export async function buildWeb(outDir: string, config: ReturnType<typeof web.parse> & { region: string }) {
   const { region, ...properties } = config;
   const client = web.parse(properties);
   target.parse({ region, projectId: client.projectId });
+  const origin = client.projectId === demo ? demoOrigin : boardOrigin(client.authDomain);
   await build({
     logLevel: "error", configFile: false, envDir: false, publicDir: false, root: resolve("src/remote"),
-    define: { __BOARD_WEB__: JSON.stringify(client) },
+    define: { __BOARD_WEB__: JSON.stringify(client), __BOARD_ORIGIN__: JSON.stringify(origin) },
     build: { outDir, emptyOutDir: true, sourcemap: false, rolldownOptions: {
       input: { main: resolve("src/remote/index.html"), manage: resolve("src/remote/manage.html"), sw: resolve("src/remote/sw.ts") },
       output: { entryFileNames: chunk => chunk.name === "sw" ? "sw.js" : "assets/[name]-[hash].js" },

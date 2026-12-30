@@ -11,9 +11,14 @@ import type { Request } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { decode, limit } from "../../../src/cloud-contract/sync.ts";
 import { database, env, Refusal } from "./core.ts";
+import { boardDomain, demo, demoOrigin } from "../../../src/cloud-contract/environment.ts";
 import { ingestPacket } from "./ingest.ts";
 import { ownerRoute } from "./owner.ts";
-import { checkViewer, viewers } from "./viewers.ts";
+import { attach, scope } from "./automatic.ts";
+import { approve, connect } from "./connect.ts";
+import { begin, finish, info, migrate, permitted, prove } from "./personal.ts";
+import { subscriptions } from "./subscriptions.ts";
+import { checkViewer, personalRef, viewers } from "./viewers.ts";
 
 // 閲覧できる経路を列挙し、新しい管理用 GET が自動で公開されるのを防ぐ。
 const readable = new Set(["/v1/access", "/v1/summary", "/v2/summary", "/v1/snapshots", "/v2/snapshots",
@@ -39,13 +44,35 @@ async function request(req: Request, owner: boolean) {
     const now = Date.now();
     const reading = req.method === "GET" && (readable.has(req.path) || /^\/v2\/queries\/[^/]+$/.test(req.path));
     const viewing = reading || (req.method === "POST" && req.path === "/v2/queries");
-    const admin = token.uid === env.BOARD_OWNER_UID;
+    const root = env.BOARD_OWNER_UID;
+    const data = (await personalRef(db, root).get()).data() as Parameters<typeof permitted>[2];
+    const admin = permitted(root, token, data);
+    if (data && !admin) throw new Refusal();
+    if (admin && req.method === "GET" && req.path === "/v1/personal") return info(db, root, token, data);
+    if (data && !viewing) {
+      if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
+      if (req.path === "/v1/subscriptions" || req.path === "/v1/subscriptions/test") {
+        return subscriptions(db, req.method, req.body, now, req.path.endsWith("/test"), token.uid, root);
+      }
+      if (req.method !== "POST") throw new Refusal();
+      if (req.path === "/v1/notices/read") return ownerRoute(req.method, req.path, req.body, req.query, now);
+      checkOwner(token.uid, token, true, now);
+      if (req.path === "/v1/personal/approve") {
+        if (env.BOARD_V2_ENABLED === "false") throw new Refusal(426);
+        return approve(db, root, token, req.body, now);
+      }
+      if (req.path === "/v1/personal/begin") return begin(db, root, token, req.body, now);
+      if (req.path === "/v1/personal/finish") return finish(db, root, token, req.body, now, req.get("X-Board-Session"));
+      if (req.path === "/v2/session" && token.uid === root) return exchange(db, root, token.auth_time, req.body, now);
+      throw new Refusal();
+    }
     if (viewing && !admin) await checkViewer(db, env.BOARD_OWNER_UID, token);
-    else checkOwner(env.BOARD_OWNER_UID, token, !viewing, now);
+    else checkOwner(data ? token.uid : root, token, !viewing, now);
     if (reading && req.path === "/v1/access") return { admin };
     if (!viewing) {
       if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
       if (req.method === "POST" && req.path === "/v2/session") return exchange(db, token.uid, token.auth_time, req.body, now);
+      if (req.method === "POST" && req.path === "/v1/personal/migrate") return migrate(db, root, req.body);
       await manage(db, token.uid, token.auth_time, req.get("X-Board-Session"), now);
       if (req.path === "/v1/viewers") return viewers(db, token, req.method, req.body);
     }
@@ -53,6 +80,19 @@ async function request(req: Request, owner: boolean) {
     return ownerRoute(req.method, req.path, req.body, req.query, now);
   }
   if (req.path.startsWith("/v2/") && env.BOARD_V2_ENABLED === "false") throw new Refusal(426);
+  if (req.method === "POST" && req.path === "/v2/scope") return scope(db, env.BOARD_OWNER_UID, bearer, req.body);
+  if (req.method === "POST" && req.path === "/v2/project") {
+    if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
+    return attach(db, env.BOARD_OWNER_UID, bearer, req.body);
+  }
+  if (req.method === "POST" && req.path === "/v2/connect") {
+    if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
+    return connect(db, env.BOARD_OWNER_UID, bearer, req.body, Date.now());
+  }
+  if (req.method === "POST" && req.path === "/v2/prove") {
+    if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
+    return prove(db, env.BOARD_OWNER_UID, bearer, req.body, Date.now());
+  }
   if (req.method === "POST" && req.path === "/v2/pair") {
     const data = pairing.parse(req.body);
     return db.runTransaction(async tx => {
@@ -85,12 +125,18 @@ async function request(req: Request, owner: boolean) {
   return ingestPacket(db, packet, bearer, req.rawBody);
 }
 
+function allowedOrigin(origin: string | undefined): origin is string {
+  if (!origin || origin !== env.BOARD_WEB_ORIGIN) return false;
+  if (origin === demoOrigin) return env.GCLOUD_PROJECT === demo;
+  return origin.startsWith("https://") && boardDomain.safeParse(origin.slice("https://".length)).success;
+}
+
 export function httpHandler(owner: boolean) {
   return async (req: Request, res: import("firebase-functions/v2/https").Response) => {
     res.set("Cache-Control", "private, no-store");
     if (owner) {
-      if (!req.headers.origin || req.headers.origin !== env.BOARD_WEB_ORIGIN) { res.sendStatus(403); return; }
-      res.set("Access-Control-Allow-Origin", env.BOARD_WEB_ORIGIN).set("Vary", "Origin");
+      if (!allowedOrigin(req.headers.origin)) { res.sendStatus(403); return; }
+      res.set("Access-Control-Allow-Origin", req.headers.origin).set("Vary", "Origin");
       if (req.method === "OPTIONS") {
         res.set("Access-Control-Allow-Methods", "GET, POST").set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Board-Session");
         res.sendStatus(204);

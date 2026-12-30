@@ -1,3 +1,4 @@
+import type { LiveView } from "../cloud-contract/live.ts";
 import { summary2, type Permission } from "../cloud-contract/view.ts";
 import { snapshot2, allowedText } from "../cloud-contract/progress.ts";
 import { live } from "../board-view/local.ts";
@@ -120,18 +121,38 @@ export const format = (at: string | number) => new Intl.DateTimeFormat("ja-JP", 
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 }).format(new Date(at));
 
-export function combine({ summary, cache, grants }: View, now: number, offline: boolean) {
-  return summary.devices.flatMap(pc => Object.entries(pc.slots).flatMap(([id, slot]) => {
+// クラウドで確認した実枠と保存済みの履歴はそのまま、表示用のグループだけを置き換える。
+export function presentation(view: View): View {
+  const display = (view.summary as Summary & { display?: Record<string, string> }).display;
+  if (!display) return view;
+  const cache = new Map(view.cache);
+  const devices = view.summary.devices.map(pc => ({ ...pc, slots: Object.fromEntries(Object.entries(pc.slots).map(([id, slot]) => {
+    const groupId = display[id];
+    if (!groupId) return [id, slot];
     const item = cache.get(id);
-    if (!item || item.deviceId !== pc.deviceId || item.version !== slot.version || slot.groupId !== item.groupId) return [];
-    if (!retained(slot, now)) return [];
-    const { status, fresh } = freshness(pc.lastSeen, slot, now, offline);
+    if (item) cache.set(id, { ...item, groupId });
+    return [id, { ...slot, groupId }];
+  })) }));
+  return { ...view, summary: { ...view.summary, devices }, cache };
+}
+
+export function combine({ summary, cache, grants }: View, now: number, offline: boolean, local?: LiveView) {
+  return summary.devices.flatMap(pc => Object.entries(pc.slots).flatMap(([id, slot]) => {
+    const own = local?.deviceId === pc.deviceId;
+    const here = own && !local.paused ? local.slots.find(s => s.slotId === id) : undefined;
+    const current = here && here.rows.every(r => allowedText(slot.fields, r.text)) ? here : undefined;
+    const saved = cache.get(id);
+    const item = current ?? (saved && saved.deviceId === pc.deviceId && saved.version === slot.version &&
+      slot.groupId === saved.groupId && retained(slot, now) ? saved : undefined);
+    if (!item) return [];
+    const { status, fresh } = current ? { status: "この PC の最新", fresh: true } :
+      own && local.paused ? { status: "共有停止中", fresh: false } : freshness(pc.lastSeen, slot, now, offline);
     const group = summary.groups.find(g => g.groupId === slot.groupId)?.name;
     return item.rows.map(r => {
       const grant = grants[id];
       const detail = grant?.options.includes("detail") ? item.details?.find(d => d.placeId === r.placeId) : undefined;
       const value = fromShared(pc.deviceId, id, r, detail);
-      return { grant, detail, key: value.key, value, pc, slot, slotId: id, group, r, status, fresh, received: item.receivedAt,
+      return { grant, detail, key: value.key, value, pc, slot, slotId: id, group, r, status, fresh, received: saved?.receivedAt ?? summary.now, local: !!current,
         running: fresh && value.activity.some(live),
         review: fresh && value.priority < 5 };
     });

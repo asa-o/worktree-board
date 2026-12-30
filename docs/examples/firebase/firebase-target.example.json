@@ -1,4 +1,5 @@
 {
   "projectId": "demo-worktree-board",
-  "region": "asia-northeast1"
+  "region": "asia-northeast1",
+  "boardDomain": "board.example.com"
 }

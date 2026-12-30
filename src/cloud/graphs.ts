@@ -89,7 +89,7 @@ export async function readJob(db: DatabaseSync, service: Service, input: unknown
   }
 }
 
-export function graphWorker(db: DatabaseSync, service: Service, file: string, credentials: Credentials) {
+export function graphWorker(db: DatabaseSync, service: Service, file: string, credentials: Credentials, ready = () => true) {
   const { deviceId, secret } = credentials;
   const base = endpoint(credentials.target, "ingest").replace(/v1\/$/, "v2/");
   const seen = new Map<string, { scan: string; content: string; at: number }>();
@@ -141,7 +141,7 @@ export function graphWorker(db: DatabaseSync, service: Service, file: string, cr
     }
   }
   async function tick() {
-    if (busy || closed || Date.now() < after) return;
+    if (busy || closed || !ready() || Date.now() < after) return;
     busy = true;
     const signal = controller.signal;
     const valid = () => !closed && !signal.aborted && identity(file) === credentials.fileId;
