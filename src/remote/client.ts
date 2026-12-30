@@ -15,6 +15,13 @@ export const auth = getAuth(app);
 if (testing) connectAuthEmulator(auth, "http://127.0.0.1:19099", { disableWarnings: true });
 export const login = () => signInWithPopup(auth, new GoogleAuthProvider().setCustomParameters({ prompt: "select_account" }));
 export const renew = () => reauthenticateWithPopup(auth.currentUser!, new GoogleAuthProvider());
+export async function recent() {
+  const user = auth.currentUser;
+  if (!user) throw new Error();
+  const age = Date.now() - Date.parse((await user.getIdTokenResult()).authTime);
+  if (!(age >= -5000 && age < 270000)) await renew();
+  if (auth.currentUser !== user) throw new Error();
+}
 export async function logout() {
   const cleanup = disconnect().catch(() => {});
   // ブラウザの購読解除が応答しない場合もログアウトを妨げない。

@@ -13,6 +13,7 @@ import { decode, limit } from "../../../src/cloud-contract/sync.ts";
 import { database, env, Refusal } from "./core.ts";
 import { ingestPacket } from "./ingest.ts";
 import { ownerRoute } from "./owner.ts";
+import { approve, connect } from "./connect.ts";
 import { begin, finish, info, migrate, permitted, prove } from "./personal.ts";
 import { subscriptions } from "./subscriptions.ts";
 import { checkViewer, personalRef, viewers } from "./viewers.ts";
@@ -54,6 +55,10 @@ async function request(req: Request, owner: boolean) {
       if (req.method !== "POST") throw new Refusal();
       if (req.path === "/v1/notices/read") return ownerRoute(req.method, req.path, req.body, req.query, now);
       checkOwner(token.uid, token, true, now);
+      if (req.path === "/v1/personal/approve") {
+        if (env.BOARD_V2_ENABLED === "false") throw new Refusal(426);
+        return approve(db, root, token, req.body, now);
+      }
       if (req.path === "/v1/personal/begin") return begin(db, root, token, req.body, now);
       if (req.path === "/v1/personal/finish") return finish(db, root, token, req.body, now, req.get("X-Board-Session"));
       if (req.path === "/v2/session" && token.uid === root) return exchange(db, root, token.auth_time, req.body, now);
@@ -73,6 +78,10 @@ async function request(req: Request, owner: boolean) {
     return ownerRoute(req.method, req.path, req.body, req.query, now);
   }
   if (req.path.startsWith("/v2/") && env.BOARD_V2_ENABLED === "false") throw new Refusal(426);
+  if (req.method === "POST" && req.path === "/v2/connect") {
+    if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
+    return connect(db, env.BOARD_OWNER_UID, bearer, req.body, Date.now());
+  }
   if (req.method === "POST" && req.path === "/v2/prove") {
     if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
     return prove(db, env.BOARD_OWNER_UID, bearer, req.body, Date.now());

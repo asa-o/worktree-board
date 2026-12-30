@@ -1,8 +1,32 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { invitation as enrollment } from "../cloud-contract/connect.ts";
+import { id } from "../cloud-contract/sync.ts";
+import { personalInfo } from "../cloud-contract/personal.ts";
+import { fetchOwner, recent } from "./client.ts";
 import { X } from "lucide-react";
 import type { Navigation } from "./navigation.ts";
 
 const storage = "board.pc";
+let manager: Window | null;
+export function openManager() {
+  // 起動情報を別タブの sessionStorage に複製しない。
+  let saved: string | null = null;
+  try { saved = sessionStorage.getItem(storage); sessionStorage.removeItem(storage); } catch { /* 保存不可 */ }
+  manager = window.open("/manage.html", "_blank");
+  if (saved) try { sessionStorage.setItem(storage, saved); } catch { /* 保存不可 */ }
+}
+async function approve(value: unknown) {
+  const ticket = enrollment.parse(value);
+  const info = personalInfo.parse(await fetchOwner("personal"));
+  if (!info.personal) {
+    if (!info.owner || info.legacy.length) throw new Error("共有管理で旧閲覧者の許可を確認し、個人用に移行してください。");
+    if (!confirm("このボードを個人用に移行し、確認した範囲で自動共有を開始しますか？")) throw new Error("移行を中止しました。");
+  }
+  await recent();
+  if (!info.personal) await fetchOwner("personal/migrate", { remove: [] });
+  const result = await fetchOwner("personal/approve", ticket) as { ticket: string };
+  if (result.ticket !== ticket.ticket) throw new Error();
+}
 function parse(fragment: string) {
   const found = /^#pc=([1-9]\d{0,4})\.([\w-]{43})(&motion=on)?$/.exec(fragment);
   if (!found || Number(found[1]) > 65535) return;
@@ -75,6 +99,11 @@ export function ComputerFrame({ link, nav, leave, disconnect, retry, enterUrl }:
   }, [state]);
   useLayoutEffect(() => {
     function receive(event: MessageEvent) {
+      if (ready && manager && event.source === manager && event.origin === location.origin &&
+          event.data?.board === "prove" && id.safeParse(event.data.ticket).success) {
+        frame.current?.contentWindow?.postMessage({ board: "prove", ticket: event.data.ticket }, link.origin);
+        return;
+      }
       if (event.origin !== link.origin || event.source !== frame.current?.contentWindow) return;
       if (event.data?.board === "ready") {
         invitation = undefined;
@@ -85,12 +114,28 @@ export function ComputerFrame({ link, nav, leave, disconnect, retry, enterUrl }:
         forgetComputer();
         setState("expired");
       }
+      if (ready && event.data?.board === "proved" && id.safeParse(event.data.ticket).success) {
+        manager?.postMessage({ board: "proved", ticket: event.data.ticket, ok: event.data.ok === true }, location.origin);
+      }
       if (!visible || !ready) return;
       switch (event.data?.board) {
         case "all": nav.go({ tab: "作業", notice: "" }); break;
         case "notices": nav.openNotice(""); break;
         case "logout": leave(); break;
-        case "manage": window.open("/manage.html", "_blank", "noopener,noreferrer"); break;
+        case "manage": openManager(); break;
+        case "approve": {
+          const request = enrollment.safeParse(event.data.request);
+          if (!request.success) break;
+          const source = frame.current!.contentWindow!;
+          const finish = (error?: string) => {
+            if (source === frame.current?.contentWindow) source.postMessage({
+              board: "approval", ticket: request.data.ticket, error,
+            }, link.origin);
+          };
+          void approve(request.data).then(() => finish(), e => finish(e instanceof Error && /^(共有管理で|移行を中止)/.test(e.message) ?
+            e.message : "接続を承認できません。本人確認とネットワークを確認してください。"));
+          break;
+        }
       }
     }
     window.addEventListener("message", receive);

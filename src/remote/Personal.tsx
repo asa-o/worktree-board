@@ -4,17 +4,9 @@ import { connectAuthEmulator, GoogleAuthProvider, inMemoryPersistence, initializ
 import { id } from "../cloud-contract/sync.ts";
 import { personalInfo, type Action, type PersonalInfo } from "../cloud-contract/personal.ts";
 import type { Summary } from "../cloud-contract/owner.ts";
-import { auth, fetchOwner, renew, settings, testing } from "./client.ts";
+import { fetchOwner, recent, settings, testing } from "./client.ts";
 import { request } from "./manage-client.ts";
 import { refresh } from "./data.ts";
-
-export async function recent() {
-  const user = auth.currentUser;
-  if (!user) throw new Error();
-  const age = Date.now() - Date.parse((await user.getIdTokenResult()).authTime);
-  if (!(age >= -5000 && age < 270000)) await renew();
-  if (auth.currentUser !== user) throw new Error();
-}
 
 async function additional() {
   const app = initializeApp(settings, crypto.randomUUID());

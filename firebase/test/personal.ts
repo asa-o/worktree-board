@@ -5,6 +5,39 @@ import { database } from "../functions/src/core.ts";
 import { personalRef } from "../functions/src/viewers.ts";
 import { code, fixture, login, rawCall } from "./client.ts";
 import { uid } from "./demo.ts";
+import { type Invitation } from "../../src/cloud-contract/connect.ts";
+
+function invite(pc: ReturnType<typeof fixture>): Invitation {
+  return { ticket: randomUUID(), deviceId: pc.deviceId, digest: pc.digest, expires: Date.now() + 240000, scope: "standard-v1" };
+}
+
+test("起動した PC だけで承認を確定し、期限・取り違え・失効・再送を区別", async t => {
+  const db = database();
+  const root = await login();
+  const pc = fixture(randomUUID()), other = fixture(randomUUID());
+  const request = invite(pc);
+  const device = db.doc("devices/" + pc.deviceId);
+  assert.equal((await rawCall(root, "personal/migrate", { remove: [] })).status, 200);
+  t.after(async () => { await personalRef(db, uid).delete(); await device.delete(); });
+  const accept = (input: object) => rawCall(root, "personal/approve", input);
+  const complete = (input: object) => rawCall(pc.secret, "v2/connect", input);
+  assert.equal((await complete(request)).status, 403);
+  assert.equal((await accept({ ...request, expires: 1 })).status, 410);
+  assert.equal((await accept({ ...request, scope: "all" })).status, 400);
+  assert.equal((await rawCall(await login("denied"), "personal/approve", request)).status, 403);
+  assert.equal((await accept(request)).status, 200);
+  assert.equal((await device.get()).exists, false);
+  assert.equal((await rawCall(other.secret, "v2/connect", request)).status, 401);
+  assert.equal((await complete({ ...request, deviceId: other.deviceId })).status, 403);
+  const result = await complete(request);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), await (await complete(request)).json());
+  assert.equal((await device.get()).get("uid"), uid);
+  assert.equal((await accept(request)).status, 409);
+  await device.update({ active: false });
+  assert.equal((await complete(request)).status, 403);
+  assert.equal((await accept(invite(pc))).status, 409);
+});
 
 test("個人用への移行は旧許可を確認し、別ログインと登録 PC の一回の承認を照合する", async t => {
   const db = database();

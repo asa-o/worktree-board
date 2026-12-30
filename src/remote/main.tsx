@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { Bell, GitBranch, GitGraph, LayoutGrid, LogOut, Monitor, RefreshCw, Settings2 } from "lucide-react";
 import { Brand, ProjectMark, useMotion } from "../board-view/List.tsx";
-import { ComputerFrame, Connect, forgetComputer, useComputer } from "./Computer.tsx";
+import { ComputerFrame, Connect, openManager, forgetComputer, useComputer } from "./Computer.tsx";
 import { auth, login, logout } from "./client.ts";
 import { combine, format, refresh, useAccess, useData } from "./data.ts";
 import { useFilters, Work } from "./Work.tsx";
@@ -118,7 +118,8 @@ function Board({ user, leave }: { user: User; leave: () => void }) {
             <p>{selected?.name ?? "全プロジェクト"}<span className="slash"> / </span>最終取得 {format(view.last)}</p>
           </div>
           <div className="actions">
-            {role === "admin" && <a className="secondary" href="/manage.html" target="_blank" rel="noreferrer"><Settings2 />共有管理</a>}
+            {role === "admin" && <a className="secondary" href="/manage.html" target="_blank" rel="noreferrer"
+              onClick={e => { if (pc.link) { e.preventDefault(); openManager(); } }}><Settings2 />共有管理</a>}
             <button className="primary" onClick={refresh}><RefreshCw />再取得</button>
           </div>
         </div>

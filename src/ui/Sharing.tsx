@@ -5,10 +5,10 @@ import type { Project } from "../board/model.ts";
 import type { LocalInfo } from "../cloud/local.ts";
 import type { Field } from "../cloud-contract/sync.ts";
 import { fieldLabels } from "../cloud-contract/labels.ts";
-import { api, embedded, notifyHost } from "./api.ts";
+import { api, embedded, enroll, notifyHost } from "./api.ts";
 
 function Switch({ data, busy, update }: { data: LocalInfo; busy: boolean; update: (input: object) => void }) {
-  const on = data.bindings.some(b => b.status === "active");
+  const on = data.automatic ? !data.paused : data.bindings.some(b => b.status === "active");
   const count = data.bindings.filter(b => b.status === "active" || b.status === "paused").length;
   return <button type="button" role="switch" aria-label="この PC のデータ共有" aria-checked={on}
     className="share-switch" disabled={busy} title={"許可済みの" + count + "件の送信を" + (on ? "停止" : "再開") + "します。共有済みデータは残ります。"}
@@ -39,7 +39,7 @@ export function ShareControl({ settings, editing }: { settings: () => void; edit
     catch { fail(true); }
     finally { wait(false); }
   }
-  const ready = data?.bindings.some(b => b.status === "active" || b.status === "paused");
+  const ready = data?.automatic || data?.bindings.some(b => b.status === "active" || b.status === "paused");
   return <div className="share-control">
     {ready && data ? <>
       <Switch data={data} busy={busy} update={change} />
@@ -66,13 +66,27 @@ export function Sharing({ projects }: { projects: Project[] }) {
     finally { wait(false); }
   }
   useEffect(() => { void update(); }, []);
+  const candidates = projects.filter(p => !data?.bindings.some(b => b.project === p.id));
   const paused = data?.bindings.some(b => b.status === "paused");
   return <section className="sharing">
     <p>この PC から本人用の Firebase に送るプロジェクトと項目を選びます。</p>
     {error && <p role="alert">{error}</p>}
     {data?.message && <p className="warning">{data.message}</p>}
     {data?.enabled && <>
-      {(paused || data.bindings.some(b => b.status === "active")) && <>
+      {embedded && !data.automatic && <article>
+        <h3>監視中のプロジェクトを自動共有</h3>
+        <p>新規対象 {candidates.length} 件　{candidates.map(p => p.name).join("、")}</p>
+        <p>今後の追加分も対象です。表示名、機能名、ブランチ、比較先、稼働・待ち、段階、検証結果、Git 判定と件数、所在、最終活動と今後の推移を共有します。既存の許可と一時停止は維持します。</p>
+        <p>秘密を完全には検出できません。ソース、メモ、パス、リモート URL は対象外です。</p>
+        <button className="primary" disabled={busy} onClick={async () => {
+          wait(true); fail("");
+          try { await enroll(); await update(); }
+          catch (e) { fail((e as Error).message); }
+          finally { wait(false); }
+        }}>この PC で自動共有を使う</button>
+      </article>}
+      {data.automatic && <strong>自動共有を設定済み</strong>}
+      {(data.automatic || paused || data.bindings.some(b => b.status === "active")) && <>
         <Switch data={data} busy={busy} update={update} />
         <p>設定は次回の起動にも引き継ぎます。オンの間は、ブラウザを閉じてもこの PC でボードが動いている限り送信が続きます。</p>
         <p>オフにするとこの PC からの更新を止めます。共有済みのデータは残ります。オンに戻すと、オフ中の変更も含め、許可した現在の状態や Git 履歴を共有します。</p>
@@ -92,6 +106,7 @@ export function Sharing({ projects }: { projects: Project[] }) {
               remove(""); void update({ kind: "stop", slot: b.slot });
             }}>解除して削除</button></div>)}
       </div>)}
+      {!data.automatic && <>
       {data.pending && <label>管理画面に貼り付ける登録情報
         <textarea readOnly rows={5} onFocus={e => e.currentTarget.select()} value={JSON.stringify(data.pending)} />
       </label>}
@@ -124,6 +139,7 @@ export function Sharing({ projects }: { projects: Project[] }) {
         <button className="primary" disabled={busy} onClick={() => {
           void update({ kind: "prepare", project, allow, options: extra }); choose(""); change([]); setExtra([]);
         }}>登録情報を作る</button>
+      </>}
       </>}
       <button className="link" disabled={busy} onClick={() => update()}>状態を更新</button>
     </>}

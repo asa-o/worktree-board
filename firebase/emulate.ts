@@ -29,7 +29,7 @@ try {
       "BOARD_" + k + "_SERVICE_ACCOUNT=board-" + k.toLowerCase() + "@" + demo + ".iam.gserviceaccount.com"),
   ].join("\n"));
   const params = ["--project", demo, "--only", "auth,firestore,functions,hosting"];
-  const entry = process.argv[2] === "--load" ? "load" : "suite";
+  const entry = process.argv[2] === "--load" ? "load" : process.argv[2] === "--personal" ? "personal" : "suite";
   const command = 'node --test "' + resolve("firebase/test/" + entry + ".ts") + '"';
   execFileSync(process.execPath, [cli, "emulators:exec", ...params, command], { cwd, env, stdio: "inherit", windowsHide: true });
 } catch { process.exitCode = 1; }

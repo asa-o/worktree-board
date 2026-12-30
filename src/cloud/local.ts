@@ -1,3 +1,4 @@
+import { automatic, connection } from "./connect.ts";
 import { details } from "./details.ts";
 import { options, registration2 } from "../cloud-contract/view.ts";
 import { randomUUID } from "node:crypto";
@@ -14,10 +15,11 @@ import type { BoardService } from "../board/service.ts";
 import { bindings, openState, setSharing, stop, transaction, type Binding } from "./state.ts";
 
 export interface LocalInfo {
+  automatic?: boolean; paused?: boolean;
   enabled: boolean; message?: string; pending?: Registration | ReturnType<typeof registration2.parse>; bindings: Binding[];
   preview?: ReturnType<typeof extract> & { details?: ReturnType<typeof details> };
 }
-export type LocalApi = (input?: unknown) => LocalInfo;
+export type LocalApi = ((input?: unknown) => LocalInfo) & { connect?: (input: unknown) => Promise<unknown> };
 export function shareBoard(file: string, source: DatabaseSync, service: BoardService) {
   return localShare(file, service.confirmed, (db, key) => sender(db, source, service, file, key));
 }
@@ -32,6 +34,7 @@ export function localShare(file: string, board: () => Board,
   let db: DatabaseSync | undefined;
   let key: Credentials | undefined;
   let worker: ReturnType<typeof sender> | undefined;
+  let pairing: ReturnType<typeof connection> | undefined;
   let error = "";
   function init(create: boolean) {
     if (db) return;
@@ -41,6 +44,7 @@ export function localShare(file: string, board: () => Board,
       db = openState(state, value.deviceId, value.created);
       key = value;
       worker = connect(db, value);
+      pairing = connection(db, file, key, () => worker?.changed(true));
     }
   }
   if (file !== ":memory:") {
@@ -78,7 +82,7 @@ export function localShare(file: string, board: () => Board,
         }
       } else if (a.kind === "sharing") {
         const store = db;
-        if (!store || !bindings(store).some(b => b.status === "active" || b.status === "paused")) {
+        if (!store || !automatic(store).enabled && !bindings(store).some(b => b.status === "active" || b.status === "paused")) {
           throw new RequestError(409, "共有するプロジェクトを先に登録してください。");
         }
         transaction(store, () => setSharing(store, a.on));
@@ -102,7 +106,14 @@ export function localShare(file: string, board: () => Board,
     const state = db?.prepare("SELECT warning,gap,dropped FROM sender").get();
     const message = [state?.warning, state?.gap ? "履歴の空白を検出" : "",
       state?.dropped ? "期限・上限による通知除外 " + state.dropped + " 件" : ""].filter(Boolean).join(" · ");
-    return { enabled: true, message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
+    const auto = db && automatic(db);
+    return { enabled: true, ...(auto?.enabled && { automatic: true, paused: !!auto.paused }), message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
   };
-  return { api, close() { worker?.close(); db?.close(); } };
+  api.connect = async input => {
+    if (error) throw new RequestError(409, error);
+    init((input as { kind?: string })?.kind === "invite");
+    if (!pairing) throw new RequestError(409, "未接続です。");
+    return pairing.run(input);
+  };
+  return { api, close() { pairing?.close(); worker?.close(); db?.close(); } };
 }
