@@ -17,6 +17,8 @@
 
 ## Firebase ボードと任意のデータ共有・スマホ通知
 
+**検討案（未実装）**　[1人で複数の PC を使うための自動共有](personal-board-automation.md)に、本人確認の簡略化、登録済みプロジェクトの自動照合、既存データの移行と受け入れ条件をまとめた。
+
 Firebase の同じサイトでこの PC の操作と全 PC の閲覧を行う。共有は開発 PC ごとにオン・オフできる。[F0〜F5 の実装と検証記録](firebase-results.md)、[導入と復旧](firebase-operations.md)、[作業指示書](firebase-handoff.md)、[全体設計](firebase.md)、[同期と認証](firebase-sync.md)、[通知の判断表](firebase-notifications.md)、[受け入れ試験 C1〜C15](firebase-plan.md)を参照。デバッグ用の `--local` は Firebase の設定不要。
 
 ### 統合ボード　2台のワークツリーと Git 履歴を統合する
