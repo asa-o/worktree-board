@@ -9,6 +9,8 @@ export type Git = (cwd: string, args: string[], mode?: boolean | "removal") => P
 
 // 常駐版と連携は監視先を開く前に、絶対パスの PATH 要素から一度だけ Git を選ぶ。
 let executable = "git";
+export class GitNotFound extends Error {}
+
 export function findGit(search: string) {
   for (const item of search.split(delimiter)) {
     const dir = item.replace(/^"(.+)"$/, "$1");
@@ -18,7 +20,7 @@ export function findGit(search: string) {
       if (statSync(path).isFile()) return path;
     } catch { /* PATH に残った無効な要素は飛ばす。 */ }
   }
-  throw new Error("Git が見つかりません。");
+  throw new GitNotFound("Git が見つかりません。");
 }
 
 export async function pinGit() {

@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][ValidatePattern('^w0-[A-Za-z0-9_-]{6}$')][string]$Build)
+﻿param([Parameter(Mandatory)][ValidatePattern('^w[01]-[A-Za-z0-9_-]{6}$')][string]$Build)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot "out\$Build"
 $inputDir = (Resolve-Path -LiteralPath (Join-Path $dir 'input')).Path
@@ -6,7 +6,9 @@ $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).S
 $gitDir = Split-Path (Split-Path $git)
 if ((Split-Path $git -Leaf) -ne 'git.exe' -or !(Test-Path -LiteralPath "$gitDir\cmd\git.exe") -or
     !(Test-Path -LiteralPath "$gitDir\mingw64\bin\git.exe")) { throw 'Git for Windows を確認してください。' }
-foreach ($version in '0.0.1', '0.0.2') {
+$resident = $Build.StartsWith('w1-')
+$versions = if ($resident) { @('0.0.1') } else { @('0.0.1', '0.0.2') }
+foreach ($version in $versions) {
     $installer = Get-Item -LiteralPath "$inputDir\$version\BoardProbe-x64.exe"
     if ($installer.VersionInfo.FileVersion -ne $version -or !(Test-Path -LiteralPath "$($installer.FullName).sig")) {
         throw '署名と版を確認してください。'
@@ -15,7 +17,8 @@ foreach ($version in '0.0.1', '0.0.2') {
 $id = [guid]::NewGuid().ToString()
 $tests = New-Item -ItemType Directory -Path "$dir\tests-$id"
 $result = New-Item -ItemType Directory -Path "$dir\result-$id"
-Copy-Item -LiteralPath "$PSScriptRoot\guest.mjs" -Destination $tests.FullName
+$guest = if ($resident) { 'resident-guest.mjs' } else { 'guest.mjs' }
+Copy-Item -LiteralPath "$PSScriptRoot\$guest" -Destination "$tests\guest.mjs"
 
 function Invoke-SandboxTool([string[]]$Options) {
     $output = wsb.exe @Options --id $id --raw 2>&1
@@ -44,7 +47,7 @@ try {
     Invoke-SandboxTool @('share', '-f', $gitDir, '-s', 'C:\Git')
     Invoke-SandboxTool @('share', '-f', $tests.FullName, '-s', 'C:\Tests')
     Invoke-SandboxTool @('share', '-f', $result.FullName, '-s', 'C:\Result', '-w')
-    Write-Output '標準ユーザーで初回導入・更新・中断復旧を検査'
+    Write-Output '標準ユーザーで署名を照合して導入し、試験を開始'
     # アカウント作成も実行もネットワークを切った新品の VM 内に限定する。
     $standard = {
 $ErrorActionPreference='Stop'
@@ -61,6 +64,9 @@ if (!(Test-Path -LiteralPath $node)) { exit 6 }
 & $node --disable-warning=ExperimentalWarning C:\Tests\guest.mjs
 exit $LASTEXITCODE
     }.ToString().Trim()
+    if ($resident) {
+        $standard = $standard.Replace('Worktree Board 試験', 'Worktree Board W1')
+    }
     $bootstrap = {
 $ErrorActionPreference='Stop'
 if (!(Test-Path C:\Input\verify.exe) -or !(Test-Path C:\Tests\guest.mjs)) { exit 11 }
@@ -83,7 +89,7 @@ exit $run.ExitCode
         }
     }
     if ($metrics.phase -ne '完了') { throw '試験が完了していません。' }
-    Invoke-GuestCommand 'powershell.exe -NoProfile -NonInteractive -Command "$left=@(Get-Process -Name board-probe,node,verify,BoardProbe-x64 -ErrorAction SilentlyContinue).Count; exit $left"'
+    Invoke-GuestCommand 'powershell.exe -NoProfile -NonInteractive -Command "$left=@(Get-Process -Name board-probe,node,verify,BoardProbe-x64,worktree-board,resident-test -ErrorAction SilentlyContinue).Count; exit $left"'
     Write-Output '残留プロセス 0 件'
 } finally {
     Invoke-SandboxTool @('stop')

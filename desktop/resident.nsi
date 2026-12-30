@@ -1,0 +1,31 @@
+Unicode true
+RequestExecutionLevel user
+Name "Worktree Board 試験版"
+OutFile "${DEST}\BoardProbe-x64.exe"
+InstallDir "$LOCALAPPDATA\Worktree Board W1"
+SetCompressor /SOLID zlib
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "Worktree Board Probe"
+VIAddVersionKey "FileDescription" "Worktree Board 試験版"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" "Worktree Board"
+
+Section
+  IfFileExists "$INSTDIR\*.*" failed
+  SetOutPath "$INSTDIR\versions\${VERSION}"
+  IfErrors failed
+  File /r "${PAYLOAD}\*.*"
+  IfErrors failed
+  SetOutPath "$INSTDIR"
+  File "${PAYLOAD}\..\WebView2Loader.dll"
+  File "${PAYLOAD}\..\worktree-board.exe"
+  IfErrors failed
+  IfSilent done
+  Exec '"$INSTDIR\worktree-board.exe" --setup'
+done:
+  SetErrorLevel 0
+  Quit
+failed:
+  SetErrorLevel 1
+  Quit
+SectionEnd

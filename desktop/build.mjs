@@ -6,6 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { rolldown } from "rolldown";
 
+const resident = process.argv[2] === "--resident";
+assert.equal(process.argv.length, resident ? 3 : 2);
 const cwd = import.meta.dirname;
 const root = dirname(cwd);
 const env = { ...process.env };
@@ -34,14 +36,14 @@ const cli = join(cwd, "node_modules/@tauri-apps/cli/tauri.js");
 check(process.execPath, [cli, "--version"], "tauri-cli 2.13.1");
 const out = join(cwd, "out");
 mkdirSync(out, { recursive: true });
-const build = mkdtempSync(join(out, "w0-"));
+const build = mkdtempSync(join(out, resident ? "w1-" : "w0-"));
 const vm = join(build, "input");
 const payload = join(build, "payload");
 mkdirSync(vm);
 mkdirSync(payload);
 copyFileSync(process.execPath, join(payload, "node.exe"));
 copyFileSync(license, join(payload, "NODE-LICENSE"));
-writeFileSync(join(payload, "target.json"), JSON.stringify({
+if (!resident) writeFileSync(join(payload, "target.json"), JSON.stringify({
   projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com",
 }));
 const assets = join(root, "dist/assets");
@@ -51,14 +53,14 @@ for (const name of readdirSync(assets)) {
   if (!/^[\w.-]+\.(?:js|css)$/.test(name)) throw new Error("未確認の画面資源です。");
   copyFileSync(join(assets, name), join(payload, "dist/assets", name));
 }
-const bundle = await rolldown({ input: join(cwd, "entry.ts"), platform: "node", onwarn(warning, warn) {
+const bundle = await rolldown({ input: join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node", onwarn(warning, warn) {
   if (warning.code === "UNRESOLVED_IMPORT") throw new Error("未解決の依存があります。");
   warn(warning);
 } });
 try {
   const result = await bundle.write({ dir: payload, format: "esm",
-    entryFileNames: "board.mjs", chunkFileNames: "lib-[hash].mjs" });
-  assert.ok(result.output.some(item => item.type === "chunk" && item.isDynamicEntry));
+    entryFileNames: resident ? "resident.mjs" : "board.mjs", chunkFileNames: "lib-[hash].mjs" });
+  if (!resident) assert.ok(result.output.some(item => item.type === "chunk" && item.isDynamicEntry));
   for (const item of result.output) {
     assert.ok(item.type === "chunk" && !item.code.includes(root.replaceAll("\\", "/")));
   }
@@ -72,18 +74,24 @@ const signer = (...args) => run(process.execPath, [cli, "signer", ...args], true
 try {
   signer("generate", "--ci", "-w", key);
   env.W0_PUBLIC_KEY = readFileSync(key + ".pub", "utf8").trim();
-  for (const version of ["0.0.1", "0.0.2"]) {
+  for (const version of resident ? ["0.0.1"] : ["0.0.1", "0.0.2"]) {
     const dest = join(vm, version);
     mkdirSync(dest);
     env.TAURI_CONFIG = JSON.stringify({ version });
-    run("cargo", ["build", "--release", "--locked"]);
+    const features = resident ? ["--features", "resident", "--bin", "worktree-board", "--bin", "verify"] : [];
+    run("cargo", ["build", "--release", "--locked", ...features]);
     const loader = join(bin, "WebView2Loader.dll");
     assert.equal(hash(loader), "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5");
-    copyFileSync(loader, join(payload, "WebView2Loader.dll"));
-    copyFileSync(join(bin, "board-probe.exe"), join(payload, "board-probe.exe"));
+    if (resident) {
+      copyFileSync(loader, join(build, "WebView2Loader.dll"));
+      copyFileSync(join(bin, "worktree-board.exe"), join(build, "worktree-board.exe"));
+    } else {
+      copyFileSync(loader, join(payload, "WebView2Loader.dll"));
+      copyFileSync(join(bin, "board-probe.exe"), join(payload, "board-probe.exe"));
+    }
     if (version === "0.0.1") copyFileSync(join(bin, "verify.exe"), verify);
     run("makensis.exe", ["/V2", "/INPUTCHARSET", "UTF8", "/DVERSION=" + version,
-      "/DDEST=" + dest, "/DPAYLOAD=" + payload, "probe.nsi"]);
+      "/DDEST=" + dest, "/DPAYLOAD=" + payload, resident ? "resident.nsi" : "probe.nsi"]);
     const file = join(dest, "BoardProbe-x64.exe");
     signer("sign", "-f", key, "-p", "", "--app-version", version, file);
     run(verify, [version, "check"]);
@@ -94,6 +102,18 @@ try {
     try { unlinkSync(file); } catch (error) { if (error.code !== "ENOENT") throw error; }
   }
   rmdirSync(temp);
+}
+
+if (resident) {
+  // 試験バイナリは NSIS に含めず、Sandbox の検査にだけ使う。
+  const report = execFileSync("cargo", ["test", "--locked", "--release", "--features", "resident",
+    "--bin", "worktree-board", "--no-run", "--message-format=json"], { cwd, env, encoding: "utf8" });
+  const binary = report.trim().split("\n").map(line => JSON.parse(line)).find(
+    entry => entry.target?.name === "worktree-board" && entry.profile?.test && entry.executable);
+  assert.ok(binary);
+  copyFileSync(binary.executable, join(vm, "resident-test.exe"));
+  console.log("常駐試験版の署名を確認しました。", build);
+  process.exit(0);
 }
 
 // 新旧の一式入れ替えと署名後の変更を検査する。実行はしない。

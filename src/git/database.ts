@@ -69,6 +69,8 @@ END;
 export { StorageError };
 
 // ポートが違っても同じ保存先の集約は一つ。専用の空ファイルをロックし、異常終了時は OS に解放を任せる。
+export class WriterBusy extends StorageError {}
+
 export function lockWriter(path: string) {
   if (path === ":memory:") return;
   const lock = new DatabaseSync(databasePath(path + ".writer", [], false), { timeout: 0 });
@@ -77,7 +79,7 @@ export function lockWriter(path: string) {
     return lock;
   } catch {
     lock.close();
-    throw new StorageError("同じ保存先を使用中です。起動済みのボードの URL を確認してください。");
+    throw new WriterBusy("同じ保存先を使用中です。起動済みのボードの URL を確認してください。");
   }
 }
 

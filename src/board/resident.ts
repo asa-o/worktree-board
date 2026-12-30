@@ -1,0 +1,60 @@
+import { createInterface } from "node:readline";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { boardOrigin } from "../cloud-contract/environment.ts";
+import { configuredTarget } from "../cloud/credentials.ts";
+import { WriterBusy } from "../git/database.ts";
+import { GitNotFound, pinGit } from "../git/read.ts";
+import { boardFile } from "../git/storage.ts";
+import { runBoard } from "./runtime.ts";
+import { openBrowser } from "./startup.ts";
+
+// 親との専用パイプには状態だけを流す。URL や API の鍵を親に渡さない。
+function signal(code: "ready" | "local" | "stopped" | "git-missing" | "git-unsupported" |
+  "port-busy" | "db-busy" | "startup-failed" | "scan-failed") {
+  process.stdout.write(code + "\n");
+}
+
+export async function resident(dist: string) {
+  if (process.stdin.isTTY || process.stdout.isTTY) throw new Error("常駐アプリから起動してください。");
+  const commands = createInterface({ input: process.stdin });
+  let closed = false;
+  const stopped = new Promise<void>(resolve => {
+    commands.once("close", () => { closed = true; resolve(); });
+  });
+  try {
+    const { values } = parseArgs({ options: {
+      local: { type: "boolean" }, db: { type: "string" }, config: { type: "string" }, port: { type: "string" },
+    } });
+    const port = z.coerce.number().int().min(0).max(65535).parse(values.port ?? 47831);
+    const file = boardFile(values.db);
+    try {
+      await pinGit();
+    } catch (error) {
+      signal(error instanceof GitNotFound ? "git-missing" : "git-unsupported");
+      return;
+    }
+    if (closed) return;
+    let hosting: string | undefined;
+    if (!values.local && file !== ":memory:") {
+      const target = configuredTarget();
+      if (target?.boardDomain) hosting = boardOrigin(target.boardDomain);
+    }
+    await runBoard({ file, port, config: values.config, hosting, dist }, async ({ service, server }) => {
+      if (closed) return;
+      commands.on("line", line => {
+        if (line === "open" && !closed) openBrowser(server.launch);
+      });
+      signal(hosting ? "ready" : "local");
+      void service.rescan({}).catch(() => { if (!closed) signal("scan-failed"); });
+      await stopped;
+    });
+    signal("stopped");
+  } catch (error) {
+    signal(error instanceof WriterBusy ? "db-busy" :
+      (error as NodeJS.ErrnoException)?.code === "EADDRINUSE" ? "port-busy" : "startup-failed");
+  } finally {
+    commands.close();
+    process.stdin.destroy();
+  }
+}

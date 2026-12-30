@@ -12,6 +12,20 @@ tauri = { version = "=2.13.1", default-features = false, features = ["wry", "cus
 minisign-verify = "0.2"
 base64 = "0.22"
 
+tauri-plugin-single-instance = { version = "=2.5.5", optional = true }
+tauri-plugin-autostart = { version = "=2.7.0", optional = true }
+
+windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_UI_WindowsAndMessaging"] }
+windows-registry = { version = "=0.6.1", optional = true }
+
+[features]
+resident = ["tauri/tray-icon", "dep:tauri-plugin-autostart", "dep:tauri-plugin-single-instance", "dep:windows-registry", "dep:windows-sys"]
+
+[[bin]]
+name = "worktree-board"
+path = "src/resident.rs"
+required-features = ["resident"]
+
 [profile.release]
 opt-level = 1
 strip = true
