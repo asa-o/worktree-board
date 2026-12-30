@@ -306,11 +306,25 @@ mod tests {
         assert_eq!(current(&root).unwrap(), "0.0.1");
         let step = |s: &str| fs::write(r"C:\Result\update.txt", s).unwrap();
         step("署名の確認");
-        drop(fixture(Path::new(r"C:\Input\0.0.2")));
+        let mut candidate = fixture(Path::new(r"C:\Input\0.0.2"));
+        candidate.source = Some(Client::new());
+        step("取得後の撤回");
+        let file = root.join("offline-test/updates/stable/latest.json");
+        let current_manifest = fs::read(&file).unwrap();
+        let signature = fs::read_to_string(r"C:\Input\0.0.1\BoardProbe-x64.exe.sig").unwrap();
+        let withdrawn = serde_json::json!({"version":"0.0.1","platforms":{"windows-x86_64":{
+            "url":"https://board.example.com/downloads/0.0.1/WorktreeBoard-x64-setup.exe","signature":signature}}});
+        fs::write(&file, withdrawn.to_string()).unwrap();
+        let client = candidate.source.as_ref().unwrap();
+        assert_eq!(tauri::async_runtime::block_on(latest(client)).unwrap().version, "0.0.1");
+        assert!(candidate.install("00000000-0000-0000-0000-000000000000".into()).is_err());
+        assert!(!root.join(RECORD).exists() && !root.join("versions/0.0.2").exists());
+        fs::write(&file, current_manifest).unwrap();
+        drop(candidate);
         exercise(&root, step);
     }
 
-    fn fixture(input: &Path) -> std::sync::Arc<Package> {
+    fn fixture(input: &Path) -> Package {
         let app = tauri::test::mock_builder().plugin(tauri_plugin_updater::Builder::new().build())
             .build(tauri::generate_context!()).unwrap();
         let verifier = updater(app.handle()).unwrap();
@@ -327,7 +341,7 @@ mod tests {
         wrong.version = "0.0.3".into();
         wrong.platforms.windows.url = wrong.platforms.windows.url.replace("0.0.2", "0.0.3");
         assert!(accept(&verifier, wrong, &bytes).is_err());
-        std::sync::Arc::new(accept(&verifier, manifest, &bytes).unwrap())
+        accept(&verifier, manifest, &bytes).unwrap()
     }
     fn exercise(root: &Path, step: impl Fn(&str)) {
         step("常駐の開始");
@@ -352,7 +366,30 @@ mod tests {
         tx.send(Action::Quit).unwrap();
         supervisor.join().unwrap();
         assert_eq!(current(&root).unwrap(), "0.0.2");
-        assert_eq!(Journal::load(&root).unwrap().unwrap().phase, Phase::Confirmed);
+        let confirmed = Journal::load(root).unwrap().unwrap();
+        assert_eq!(confirmed.phase, Phase::Confirmed);
+
+        // 展開後に候補の実行領域を使えなくなった状態だけを再現する。
+        // 実データは操作せず、直前に確定した版と控えで再検査する。
+        step("候補を起動できない場合の復帰");
+        let mut broken = Journal { old: confirmed.new, new: "0.0.3".into(),
+            check: confirmed.check, phase: Phase::Prepared };
+        broken.mark(root, Phase::Prepared).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (report, ready) = mpsc::channel();
+        let supervisor = thread::spawn(move || {
+            crate::supervisor::supervise(rx, |s| { let _ = report.send(s.to_owned()); });
+        });
+        loop {
+            let message = ready.recv_timeout(Duration::from_secs(55)).unwrap();
+            step(&message);
+            if message == "起動済み" { break; }
+        }
+        tx.send(Action::Quit).unwrap();
+        supervisor.join().unwrap();
+        assert_eq!(current(root).unwrap(), "0.0.2");
+        assert_eq!(Journal::load(root).unwrap().unwrap().phase, Phase::Failed);
+        assert!(recover(root, "0.0.2").unwrap().is_none());
         step("ok");
     }
 

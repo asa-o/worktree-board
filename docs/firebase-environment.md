@@ -14,6 +14,8 @@ Windows の本人専用、リポジトリ・共有フォルダ・クラウド同
     firebase-target.json      配備用 PC と各送信 PC
     firebase-web.json         配備用 PC のみ
     firebase-server.json      配備用 PC のみ
+    windows.json              Windows 版の公開開始時から配備用 PC のみ
+    windows\<版>\             各版の署名済み本体と更新署名のみ
   state\<ローカル DB ごとの ID>\
     sender.dpapi              送信 PC が自動生成
     sync.sqlite               同期位置・共有枠・再送待ち
@@ -32,6 +34,8 @@ Windows の本人専用、リポジトリ・共有フォルダ・クラウド同
 - `state` は同一 PC の異なるボード DB 間でも分ける。別ユーザー、別 PC、実装用の一時 DB へコピーしない。秘密、対応表、旧キューを失った場合は再登録する。
 
 ## 読み込みと配備の境界
+
+[Windows 版の配布検査](../firebase/windows.ts)を使う場合は、公開開始時に `firebase-server.json` の `windowsRequired` を `true` に固定する。既定は `false`。`windows.json` は承認済みの配布先、発行元の証明書指紋、更新用公開鍵、保持一覧とハッシュ、配布中の版を指定する管理ファイル。公開するのは `downloads/<版>/` の `WorktreeBoard-x64-setup.exe` と `.exe.sig`、生成した `updates/stable/latest.json`。秘密鍵・証明書の秘密部分・署名パスワードをこの領域に置かない。[配布の停止と復旧](windows-release.md)を参照。
 
 | 実行場面 | 読み込みを許すもの | 禁止すること |
 | --- | --- | --- |

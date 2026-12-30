@@ -65,7 +65,7 @@ export function createLab() {
     let board: string | undefined;
     const build = process.env.WTB_PROBE_BUILD;
     if (build) {
-      if (process.platform !== "win32" || !/^w4-[a-zA-Z0-9_-]{6}$/.test(build)) throw new ProbeError("W4 の試験版を指定してください");
+      if (process.platform !== "win32" || !/^w[45]-[a-zA-Z0-9_-]{6}$/.test(build)) throw new ProbeError("W4 または W5 の試験版を指定してください");
       const src = join(import.meta.dirname, "../../desktop/out", build);
       const dir = join(env.LOCALAPPDATA, "連携 試験");
       bridge = join(dir, "worktree-board-bridge.exe");
