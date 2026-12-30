@@ -54,6 +54,8 @@
 
 ## 開発 PC で開く
 
+Windows の新しい PC では、信頼できる配布元から受け取った接続先を `npm run board -- --import-target "D:\サンプル\firebase-target.json" --open` で初回だけ取り込めます。既存設定がある PC は `npm run board -- --open` で開けます。ログオン時起動とデスクトップのショートカットは初回接続で選べます。スマホではサイトを開くだけです。
+
 Windows の PowerShell で Node.js 24.12 以上の 24 系と Git を使います。[Firebase の配備と接続先の設定](docs/firebase-operations.md)を済ませてください。
 
 ```powershell
@@ -68,7 +70,7 @@ npm run board
 
 設定、SQLite、受信箱は既定で `%LOCALAPPDATA%\WorktreeBoard\` に保存します。版1〜5の DB には[版6への移行前に控えを作ります](docs/phase-5.md#更新と復旧)。画像のデータは試験専用です。
 
-**PC の再起動後に接続できないとき**は、ターミナルに表示された最新の URL を開きます。[「起動 URL を入力」から接続し直す](docs/pc-reconnect.png)こともできます。Firefox で端末へのアクセスを許可しても接続できない場合は、[PC 側も更新して再起動します](docs/firebase-operations.md#この-pc-に接続できないとき)。
+**PC の再起動後に接続できないとき**は、作成したショートカットまたはターミナルに表示された最新の URL から開き直します。[「起動 URL を入力」から接続し直す](docs/pc-reconnect.png)こともできます。Firefox で端末へのアクセスを許可しても接続できない場合は、[PC 側も更新して再起動します](docs/firebase-operations.md#この-pc-に接続できないとき)。
 
 **デバッグ用のローカル起動** は `npm run board -- --local` です。Firebase への接続や送信を行わず、保存した共有設定も変更しません。接続先の設定がない場合や不正な場合も、案内を表示してこの方法で起動します。保存せずに試す場合は `npm run board -- --db :memory:` を使います。この場合はフックと進捗報告を受信せず、メモも終了時に消えます。
 

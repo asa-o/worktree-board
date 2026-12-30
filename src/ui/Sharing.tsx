@@ -52,6 +52,8 @@ export function ShareControl({ settings, editing }: { settings: () => void; edit
 
 export function Sharing({ projects }: { projects: Project[] }) {
   const [data, set] = useState<LocalInfo>();
+  const [desktop, create] = useState(false);
+  const [logon, start] = useState(false);
   const [project, choose] = useState("");
   const [extra, setExtra] = useState<Option[]>([]);
   const valid = options.safeParse(extra).success;
@@ -78,9 +80,17 @@ export function Sharing({ projects }: { projects: Project[] }) {
         <p>新規対象 {candidates.length} 件　{candidates.map(p => p.name).join("、")}</p>
         <p>今後の追加分も対象です。表示名、機能名、ブランチ、比較先、稼働・待ち、段階、検証結果、Git 判定と件数、所在、最終活動と今後の推移を共有します。既存の許可と一時停止は維持します。</p>
         <p>秘密を完全には検出できません。ソース、メモ、パス、リモート URL は対象外です。</p>
+        <div className="share-fields">
+          <label><input type="checkbox" checked={desktop} onChange={e => create(e.target.checked)} />デスクトップにショートカットを作成</label>
+          <label><input type="checkbox" checked={logon} onChange={e => start(e.target.checked)} />Windows ログオン時にボードを起動</label>
+        </div>
         <button className="primary" disabled={busy} onClick={async () => {
           wait(true); fail("");
-          try { await enroll(); await update(); }
+          try {
+            await enroll();
+            await update();
+            if (desktop || logon) await api("shortcuts", { desktop, logon });
+          }
           catch (e) { fail((e as Error).message); }
           finally { wait(false); }
         }}>この PC で自動共有を使う</button>
