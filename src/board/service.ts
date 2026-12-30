@@ -151,6 +151,25 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     if (changed.size) notify([...changed]);
   }
 
+  function changeArchive(id: string, input: unknown) {
+    const { action } = z.strictObject({ action: z.enum(["archive", "restore"]) }).parse(input);
+    const row = findRow(id);
+    if (row.archiveAction !== action || editing) {
+      throw new RequestError(409, "作業場所の状態が変わりました。一覧で確認してください。");
+    }
+    const place = row.snapshot.worktreeId;
+    const observation = place ? null : Number(id.slice("ob_".length));
+    if (action === "archive") {
+      db.prepare("INSERT INTO place_archives(worktree_id,observation_id,archived_at) VALUES(?,?,?)")
+        .run(place, observation, new Date(now()).toISOString());
+    } else {
+      db.prepare("DELETE FROM place_archives WHERE worktree_id=? OR observation_id=?").run(place, observation);
+    }
+    state = readState(db, config.repositories);
+    refreshActivity(now());
+    notify();
+  }
+
   function progressChanged(place: string) {
     const before = state;
     state = readState(db, config.repositories);
@@ -372,14 +391,18 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   async function checkRegistrations() {
     for (const repo of config.repositories) {
       const project = state.projects.find(p => p.monitoring && p.path === repo.path);
-      const rows = state.rows.filter(row => row.projectId === project?.id && !row.archived);
+      const rows = state.rows.filter(row => row.projectId === project?.id && (!row.archived || row.archiveAction === "restore"));
       let changed = true;
       try {
         const refs = await snapshot(git, repo.path);
         const list = parseList(refs.list);
-        changed = !!project?.issues.length || list.length !== rows.length || rows.some(({ snapshot: s }) =>
-          s.presence !== "registered" || targetChanged(s, refs.refs) || !list.some(entry => entry.path === s.path && entry.head === s.head &&
-            entry.branch === s.branch && entry.locked === s.locked && entry.prunable === s.prunable));
+        changed = !!project?.issues.length || list.length !== rows.length || rows.some(({ snapshot: s, archived }) => {
+          const entry = list.find(item => item.path === s.path);
+          // 保管中もフォルダの復帰と登録の消失を検知する。残った登録だけで毎回全件走査しない。
+          if (archived) return !entry?.prunable || (!s.worktreeId && (entry.branch !== s.branch || entry.head !== s.head));
+          return !entry || s.presence !== "registered" || targetChanged(s, refs.refs) || entry.head !== s.head ||
+            entry.branch !== s.branch || entry.locked !== s.locked || entry.prunable !== s.prunable;
+        });
       } catch { /* 通常の走査で取得失敗を記録する。 */ }
       if (changed && !editing && config.repositories.includes(repo)) background([repo]);
     }
@@ -589,11 +612,13 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     }
   }
 
-  // 登録終了後の再照合は保存済みの先端だけを使い、最後の観測を書き換えない。
+  // 履歴の再照合は保存済みの先端だけを使い、最後の観測を書き換えない。
   async function recheck(id: string): Promise<Recheck> {
     const row = findRow(id);
     const { head, target } = row.snapshot;
-    if (row.archived !== "ended" || !head || !target) throw new RequestError(400, "再照合できる記録がありません。");
+    if (!(row.archived === "ended" || row.archived === "manual") || !head || !target) {
+      throw new RequestError(400, "再照合できる記録がありません。");
+    }
     const repo = registered(row.projectId);
     const observedAt = new Date().toISOString();
     let targetHead: string | null = null;
@@ -617,7 +642,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   }
 
   return { changes, diagnostics, list, confirmed, detail, rescan, configure, recheck, commits, worktreeCommits, historyVersions, correct, changeLink,
-    changeQuestion, cleanup, memos: memoStore(db, now),
+    changeQuestion, changeArchive, cleanup, memos: memoStore(db, now),
     pickFolder: folderPicker(options.pickFolder), watch, tick, close, keep, setInactivity, removal,
     idle: async () => { await reporting; await running; } };
 }

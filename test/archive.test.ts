@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { applyEvents } from "../src/activity/store.ts";
@@ -67,6 +67,24 @@ test("A6 完了時と手動保管時の Git を分け、再起動後も版・終
   await assert.rejects(undo(reopened));
 });
 
+test("A6 作業の保管後にフォルダを失っても、場所の保管と取り消しは作業履歴に作用しない", async t => {
+  const { service, id, root, linked } = await cleanupLab(t, true);
+  const { saved } = await archive(service, id);
+  renameSync(linked, join(root, "一時退避"));
+  await service.rescan({});
+  const task = history(service, id);
+  assert.equal(task.row.archiveAction, undefined);
+  assert.equal(task.historyActions, null);
+  assert.equal(task.undoArchive, null);
+  assert.throws(() => service.changeArchive(task.row.id, { action: "archive" }), /状態が変わり/);
+  service.changeArchive(id, { action: "archive" });
+  assert.equal(service.detail(id).row.archiveAction, "restore");
+  assert.deepEqual(history(service, id).row, saved.row);
+  service.changeArchive(id, { action: "restore" });
+  assert.equal(service.detail(id).row.progress?.task, undefined);
+  assert.deepEqual(history(service, id).row, saved.row);
+});
+
 test("A6 未完了の保管を取り消すと履歴の重複がなくなり、次の保管には古い画面から操作できない", async t => {
   const { service, id, linked, head, git, main } = await cleanupLab(t, true);
   const taskId = service.detail(id).row.progress!.task!.taskId;
@@ -99,6 +117,7 @@ test("A6 版4で既に保管した中止の記録も、当時の観測と現在�
   const id = repositories[0]!.worktrees.find(row => !row.main)!.worktreeId!;
   const report = applyReport(old, "codex", { worktreeId: id, head, stage: "cancelled", title: "中止した作業",
     requestId: "req_legacy", create: true, expectedRevision: 0 }, observedAt, head);
+  old.exec("DROP TRIGGER restore_place; DROP TABLE place_archives");
   old.exec("ALTER TABLE bindings DROP COLUMN hook_worktree_id; ALTER TABLE bindings DROP COLUMN target_at");
   old.exec("DROP INDEX place_links; ALTER TABLE task_worktrees DROP COLUMN archive_digest; ALTER TABLE task_worktrees DROP COLUMN archive_observation_id");
   old.prepare("UPDATE task_worktrees SET ended_at=?, reason='archived', last_revision=1").run(observedAt);

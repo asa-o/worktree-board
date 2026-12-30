@@ -86,13 +86,14 @@ test("初期化時に別用途や将来版の DB を更新しない", t => {
   }
 });
 
-for (const version of [1, 2, 3, 4, 5]) test("版" + version + "の WAL を含む整合した控えを残し、作業場所IDと履歴を維持したまま版6に移行する", async t => {
+for (const version of [1, 2, 3, 4, 5, 6]) test("版" + version + "の WAL を含む整合した控えを残し、作業場所IDと履歴を維持したまま版7に移行する", async t => {
   const { data, run, configs } = gitLab(t);
   const path = join(data, "旧版.sqlite");
   const old = openBoard(path);
   try {
     const expected = await scan(old, configs({}), { git: run });
-    old.exec("ALTER TABLE bindings DROP COLUMN hook_worktree_id; ALTER TABLE bindings DROP COLUMN target_at");
+    old.exec("DROP TRIGGER restore_place; DROP TABLE place_archives");
+    if (version < 6) old.exec("ALTER TABLE bindings DROP COLUMN hook_worktree_id; ALTER TABLE bindings DROP COLUMN target_at");
     if (version < 5) old.exec("DROP INDEX place_links; ALTER TABLE task_worktrees DROP COLUMN archive_digest; ALTER TABLE task_worktrees DROP COLUMN archive_observation_id");
     if (version < 4) old.exec("DROP TABLE memos");
     else old.exec("INSERT INTO memos(id,body,updated_at) VALUES('memo_1','移行前のメモ','2026-12-01')");
@@ -121,6 +122,7 @@ for (const version of [1, 2, 3, 4, 5]) test("版" + version + "の WAL を含む
         state: "idle", hook_worktree_id: null, target_at: null });
       assert.equal(current.prepare("SELECT count(*) n FROM memos").get()!.n, version < 4 ? 0 : 1);
       assert.ok(current.prepare("SELECT archive_observation_id,archive_digest FROM task_worktrees"));
+      assert.equal(current.prepare("SELECT count(*) n FROM place_archives").get()!.n, 0);
       assert.deepEqual(history(current), [expected]);
       assert.equal(current.prepare("SELECT count(*) n FROM events").get()!.n, version === 1 ? 0 : 1);
       assert.equal(current.prepare("SELECT count(*) n FROM reports").get()!.n, 0);
@@ -134,6 +136,29 @@ for (const version of [1, 2, 3, 4, 5]) test("版" + version + "の WAL を含む
       assert.deepEqual(history(backup), [expected]);
     } finally { backup.close(); }
   } finally { old.close(); }
+});
+
+test("統合前に作業場所の保管だけを追加した版5からも保管先を維持して移行する", async t => {
+  const { data, run, configs } = gitLab(t);
+  const path = join(data, "場所の保管.sqlite");
+  const old = openBoard(path);
+  const expected = await scan(old, configs({}), { git: run });
+  const place = expected.repositories[0]!.worktrees[0]!.worktreeId;
+  try {
+    old.prepare("INSERT INTO place_archives(worktree_id,archived_at) VALUES(?,?)").run(place, expected.observedAt);
+    old.exec("ALTER TABLE bindings DROP COLUMN hook_worktree_id; ALTER TABLE bindings DROP COLUMN target_at");
+    old.exec("DROP INDEX place_links; ALTER TABLE task_worktrees DROP COLUMN archive_digest; ALTER TABLE task_worktrees DROP COLUMN archive_observation_id");
+    old.exec("PRAGMA user_version=5");
+  } finally { old.close(); }
+  const current = openBoard(path);
+  try {
+    assert.equal(current.prepare("PRAGMA user_version").get()!.user_version, boardVersion);
+    assert.equal(current.prepare("SELECT worktree_id FROM place_archives").get()!.worktree_id, place);
+    assert.ok(current.prepare("SELECT archive_observation_id,archive_digest FROM task_worktrees"));
+    assert.ok(current.prepare("SELECT hook_worktree_id,target_at FROM bindings"));
+    assert.deepEqual(history(current), [expected]);
+    assert.equal(readdirSync(data).filter(file => file.includes(".v5-")).length, 1);
+  } finally { current.close(); }
 });
 
 test("保存途中の異常は全体をロールバックし、同じ走査IDで再試行できる", async t => {

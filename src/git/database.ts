@@ -8,7 +8,7 @@ import type { RepositoryId, WorktreeId } from "../contracts.ts";
 import type { Discovery, Inspection, Observation, RepositoryResult, Scan } from "./model.ts";
 
 const application = 0x57544244;
-export const boardVersion = 6;
+export const boardVersion = 7;
 const schema = `
 CREATE TABLE repositories (
   id TEXT PRIMARY KEY, common_dir TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
@@ -53,6 +53,19 @@ CREATE TABLE memos (
 CREATE INDEX by_memo_scope ON memos(repo_id, pinned DESC, updated_at DESC);
 `;
 
+// 表示先だけを変える。初回から管理先を確認できない登録は観測を直接保管する。
+const placeArchiveSchema = `
+CREATE TABLE place_archives (
+  worktree_id TEXT UNIQUE REFERENCES worktrees(id) ON DELETE CASCADE,
+  observation_id INTEGER UNIQUE REFERENCES observations(id) ON DELETE CASCADE,
+  archived_at TEXT NOT NULL,
+  CHECK ((worktree_id IS NULL) <> (observation_id IS NULL))
+) STRICT;
+CREATE TRIGGER restore_place AFTER UPDATE OF last_seen ON worktrees BEGIN
+  DELETE FROM place_archives WHERE worktree_id=NEW.id;
+END;
+`;
+
 export { StorageError };
 
 // ポートが違っても同じ保存先の集約は一つ。専用の空ファイルをロックし、異常終了時は OS に解放を任せる。
@@ -82,6 +95,7 @@ export function openBoard(path: string, readOnly = false) {
       db.exec(memoSchema);
       db.exec(archiveSchema);
       db.exec(turnTargetSchema);
+      db.exec(placeArchiveSchema);
       db.exec("PRAGMA application_id=" + application + "; PRAGMA user_version=" + boardVersion + "; COMMIT");
     } else if (app !== application || typeof version !== "number" || version < 1 || version > boardVersion) {
       throw new StorageError("未対応のデータベースです");
@@ -92,8 +106,11 @@ export function openBoard(path: string, readOnly = false) {
       if (version === 1) db.exec(activitySchema);
       if (version < 3) db.exec(progressSchema);
       if (version < 4) db.exec(memoSchema);
-      if (version < 5) db.exec(archiveSchema);
-      db.exec(turnTargetSchema);
+      // 統合前に場所の保管だけを追加した版5では、作業の保管用の列が未追加。
+      const placeOnly = version === 5 && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='place_archives'").get();
+      if (version < 5 || placeOnly) db.exec(archiveSchema);
+      if (version < 6) db.exec(turnTargetSchema);
+      if (!placeOnly) db.exec(placeArchiveSchema);
       db.exec("PRAGMA user_version=" + boardVersion + "; COMMIT");
     }
     if (!readOnly) db.exec("PRAGMA journal_mode=WAL");

@@ -20,7 +20,8 @@ export interface BoardRow {
   id: string;
   projectId: RepositoryId;
   snapshot: Snapshot;
-  archived: "ended" | "stopped" | "task" | null;
+  archived: "ended" | "stopped" | "task" | "manual" | null;
+  archiveAction?: "archive" | "restore";
   /** 完了・中止後も現在のワークツリーに関連付いている作業履歴。 */
   alsoCurrent?: true;
   progress?: Progress;

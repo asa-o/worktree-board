@@ -80,6 +80,7 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     const edit = /^\/api\/repositories\/([\w-]+)$/.exec(url!);
     const remove = /^\/api\/repositories\/([\w-]+)\/erasure$/.exec(url!);
     const check = /^\/api\/worktrees\/([\w-]+)\/recheck$/.exec(url!);
+    const archive = /^\/api\/worktrees\/([\w-]+)\/archive$/.exec(url!);
     const question = /^\/api\/worktrees\/([\w-]+)\/question$/.exec(url!);
     const task = /^\/api\/tasks\/([\w-]+)\/(reports|links)$/.exec(url!);
     if (method === "POST" && (url === "/api/folder" || url === "/api/cleanup/preview")) {
@@ -97,6 +98,7 @@ async function route(service: BoardService, request: IncomingMessage, response: 
     else if (method === "POST" && url === "/api/retention") service.keep(input);
     else if (method === "POST" && url === "/api/inactivity") service.setInactivity(input);
     else if (method === "POST" && question) service.changeQuestion(question[1]!, input);
+    else if (method === "POST" && archive) service.changeArchive(archive[1]!, input);
     else if (method === "POST" && remove) service.removal(remove[1]!, input);
     else if (method === "POST" && task && task[2] === "reports") return service.correct(task[1]!, input);
     else if (method === "POST" && task) await service.changeLink(task[1]!, input);

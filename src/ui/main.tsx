@@ -16,7 +16,7 @@ import { GitHistory, WorktreeGraph } from "./GitHistory.tsx";
 import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
   branchName, categories, changed, changes, changeText, initial, isTargetBranch,
-  loadFilters, orders, products, select, stages, type Filters,
+  loadFilters, orders, products, select, stages, titleLabel, type Filters,
 } from "./view.ts";
 import "./style.css";
 import { MemoButton, Memos } from "./Memos.tsx";
@@ -139,7 +139,7 @@ function Row({ row, project, selected, choose }: {
     <span className="change">取得中</span>
   </div>;
   return <ListRow value={value} id={id} selected={selected} choose={() => choose(id)} project={project.name}
-    caption={s.bare ? "管理用リポジトリ" : task ? undefined : "先端の件名"}>
+    caption={task && !s.bare ? undefined : titleLabel(row)}>
     {s.bare ? <span className="bare">作業ファイルなし</span> : <>
       <ActivityCell row={row} />
       <span className="comparison">
@@ -167,7 +167,7 @@ function Empty({ board, filters, reset, register }: {
     <button className="primary" onClick={register}><Plus />プロジェクトを登録</button>
   </div>;
   if (!board.rows.length && filters.history) return <div className="empty"><History /><h2>履歴はまだありません</h2>
-    <p>完了・中止・保管した作業、登録が終了した場所や監視を停止したプロジェクトが表示されます。</p></div>;
+    <p>完了・中止した作業、保管した作業や場所、登録が終了した場所、監視を停止したプロジェクトが表示されます。</p></div>;
   return <div className="empty">
     <ListFilter /><h2>条件に一致する作業場所はありません</h2>
     {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
@@ -260,6 +260,7 @@ function App() {
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
       <div hidden={inTree}>
         <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+          moved={close}
           review={() => review({ mode: "single", ids: [detail.row.snapshot.worktreeId!],
             ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
           resumed={id => { choose(id); showTree(false); filter({ history: false, category: "すべて" }); }} />

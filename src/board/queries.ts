@@ -77,25 +77,67 @@ export function readProjects(db: DatabaseSync, repositories: Repository[]) {
   return projects.sort((a, b) => a.name.localeCompare(b.name, "ja") || a.id.localeCompare(b.id));
 }
 
+// 先端・件名・比較先は同じ観測でそろえ、現在の判定と変更数は取得不可のままにする。
+function unavailable(latest: Snapshot, last: Snapshot): Snapshot {
+  const { base, ...record } = last;
+  return {
+    ...record, presence: latest.presence, observedAt: latest.observedAt, missingSince: latest.missingSince,
+    locked: latest.locked, prunable: latest.prunable, issues: latest.issues, integration: latest.integration,
+    changes: null, reachable: null,
+  };
+}
+
 export function readRows(db: DatabaseSync, projects: Project[]) {
   const active = new Set(projects.filter(p => p.monitoring).map(p => p.id));
   const rows: BoardRow[] = [];
   // 終了を確認した日の「判定保留」と最終確認できた判定を別々に扱う。
   const saved = db.prepare(`
-    SELECT w.id, w.repo_id, w.ended_at,
+    SELECT w.id, w.repo_id, w.ended_at, a.archived_at,
       (SELECT o.payload FROM observations o WHERE o.worktree_id=w.id ORDER BY o.id DESC LIMIT 1) AS payload
-    FROM worktrees w`).all();
+    FROM worktrees w LEFT JOIN place_archives a ON a.worktree_id=w.id`).all();
   const lastSeen = db.prepare(`
     SELECT payload FROM observations WHERE worktree_id=? AND json_extract(payload,'$.presence')='registered'
     ORDER BY id DESC LIMIT 1`);
+  const described = db.prepare(`
+    SELECT payload FROM observations WHERE worktree_id=? AND json_extract(payload,'$.head')=?
+      AND json_type(payload,'$.subject') IS NOT NULL ORDER BY id DESC LIMIT 1`);
   for (const item of saved) {
     const projectId = item.repo_id as RepositoryId;
     const id = String(item.id);
-    const archived = item.ended_at ? "ended" : active.has(projectId) ? null : "stopped";
+    const archived = item.ended_at ? "ended" : item.archived_at ? "manual" : active.has(projectId) ? null : "stopped";
     const latest = snapshot(String(item.payload));
-    const past = archived && latest.presence !== "registered" ? lastSeen.get(id) : undefined;
-    rows.push({ id, projectId, archived, endedAt: item.ended_at as string | null, sessions: [],
-      snapshot: past ? snapshot(String(past.payload)) : latest });
+    const past = latest.presence !== "registered" ? lastSeen.get(id) : undefined;
+    const last = past && snapshot(String(past.payload));
+    // 最終確認時に件名だけ読めなかった場合も、同じ場所・同じ先端からのみ補う。
+    // 安全のために伏せた件名（null）は、そのままにする。
+    if (last?.head && last.subject === undefined) {
+      const prior = described.get(id, last.head);
+      if (prior) {
+        const commit = snapshot(String(prior.payload));
+        if (commit.subject !== undefined) last.subject = commit.subject;
+        if (commit.committedAt) last.committedAt = commit.committedAt;
+      }
+    }
+    const row: BoardRow = { id, projectId, archived, endedAt: (item.ended_at ?? item.archived_at) as string | null,
+      sessions: [], snapshot: !last ? latest : archived ? last : unavailable(latest, last) };
+    if (archived === "manual" && active.has(projectId)) row.archiveAction = "restore";
+    if (!archived && !latest.main && !latest.bare && latest.presence !== "registered") row.archiveAction = "archive";
+    rows.push(row);
+  }
+  // 照合前の場所には永続IDを発行しない。同じ登録が残る間だけ再表示を抑え、
+  // 後から正常に照合できた場所に未確認の記録を引き継がせない。
+  const unverified = new Map<string, BoardRow>();
+  const key = (project: RepositoryId, s: Snapshot) => JSON.stringify([project, s.path, s.branch, s.head]);
+  for (const item of db.prepare(`
+    SELECT o.id, sr.repo_id, o.payload, a.archived_at FROM place_archives a
+    JOIN observations o ON o.id=a.observation_id
+    JOIN scan_repositories sr ON sr.scan_id=o.scan_id AND sr.position=o.position`).iterate()) {
+    const projectId = item.repo_id as RepositoryId;
+    const s = snapshot(String(item.payload));
+    const row: BoardRow = { id: "ob_" + item.id, projectId, snapshot: s, archived: "manual",
+      endedAt: String(item.archived_at), sessions: [] };
+    rows.push(row);
+    unverified.set(key(projectId, s), row);
   }
   // 管理先未確定の観測は直近の全件走査以降、同じ場所が再取得されるまで元のIDで残す。
   for (const item of db.prepare(`
@@ -112,8 +154,12 @@ export function readRows(db: DatabaseSync, projects: Project[]) {
         WHERE r.repo_id=sr.repo_id AND newer.id>o.id
           AND json_extract(newer.payload,'$.path')=json_extract(o.payload,'$.path'))`).all()) {
     const projectId = item.repo_id as RepositoryId;
-    if (active.has(projectId)) rows.push({ id: "ob_" + item.id, projectId,
-      snapshot: snapshot(String(item.payload)), archived: null, endedAt: null, sessions: [] });
+    if (!active.has(projectId)) continue;
+    const s = snapshot(String(item.payload));
+    const stored = unverified.get(key(projectId, s));
+    if (stored) stored.archiveAction = "restore";
+    else rows.push({ id: "ob_" + item.id, projectId, snapshot: s, archived: null, endedAt: null, sessions: [],
+      ...(!s.main && !s.bare && { archiveAction: "archive" as const }) });
   }
   return rows;
 }
@@ -131,7 +177,7 @@ function attachTasks(db: DatabaseSync, rows: BoardRow[]) {
     if (!link.ended_at || link.reason === "ended") row.progress = progress;
     // 完了と登録終了が重なっても同じ組は一度だけ。再利用後の行とは別のIDで選択できる。
     if (link.reason === "archived" || (!link.ended_at && link.closed_at && !row.archived)) {
-      rows.push({ ...row, id: "history_" + link.id, archived: "task", sessions: [], progress: { ...progress },
+      rows.push({ projectId: row.projectId, id: "history_" + link.id, archived: "task", sessions: [], progress: { ...progress },
         ...(!link.ended_at && { alsoCurrent: true }),
         endedAt: (link.archive_observation_id ? link.ended_at : task?.closedAt ?? link.ended_at) as string,
         snapshot: link.payload ? snapshot(String(link.payload)) : row.snapshot });

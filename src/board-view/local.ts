@@ -80,7 +80,7 @@ export function latest(row: BoardRow) {
 }
 
 export function activitySource(row: BoardRow, at: string) {
-  if (at === row.endedAt) return row.archived === "task" ? "保管" : "登録終了";
+  if (at === row.endedAt) return row.archived === "ended" ? "登録終了" : "保管";
   if (at === row.progress?.task?.reportedAt) return "進捗報告";
   if (at === row.snapshot.gitChangedAt) return "Git の変化を検出";
   if (at === row.sessions[0]?.at) return "エージェントの活動";
@@ -89,6 +89,12 @@ export function activitySource(row: BoardRow, at: string) {
 
 export function title(row: BoardRow) {
   return row.progress?.task?.title ?? subject(row.snapshot);
+}
+
+export function titleLabel({ snapshot: s, progress }: BoardRow) {
+  if (s.bare) return "管理用リポジトリ";
+  if (progress?.task) return "機能名";
+  return s.presence !== "registered" && s.lastSeen ? "最終確認時の件名" : "先端の件名";
 }
 
 export function concern({ snapshot: s, archived, sessions, progress, stalledSince }: BoardRow): [number, string] {

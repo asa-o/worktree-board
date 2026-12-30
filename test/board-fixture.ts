@@ -53,6 +53,26 @@ function entry(i: number, path: string): Inspection {
   };
 }
 
+export function missingFolder(t: TestContext) {
+  const db = openBoard(":memory:");
+  t.after(() => db.close());
+  const config = settings();
+  const repo = parseConfig({ repositories: [{ name: names[0], path: resolve("D:/架空/旅の手帳"), target: "main" }] }, ".")[0]!;
+  config.save([repo]);
+  const folder = entry(8, repo.path);
+  const data: Discovery = {
+    config: repo, commonDir: repo.path + "/.git", candidates: ["main"], issues: [], attempts: 1,
+    entries: [entry(-4, repo.path), folder, entry(0, repo.path), entry(12, repo.path), entry(16, repo.path)],
+  };
+  saveScan(db, 0, "before", "test", "2026-12-29T05:24:00.000Z", [data]);
+  delete folder.subject;
+  Object.assign(folder, { prunable: true, adminDir: null, identity: null, target: null, targetHead: null, originHead: null,
+    changes: null, issues: ["prunable"], integration: { state: "pending", reason: "prunable" } });
+  saveScan(db, 1, "after", "test", instant, [data]);
+  return boardService(db, config, async () => { throw new Error("保管で Git を呼び出さない"); },
+    { now: () => Date.parse(instant) + 60_000 });
+}
+
 export function samples(t: TestContext, activity: boolean | "questions" | "occupied" = false, source?: ReturnType<typeof openBoard>,
   completed: boolean | "archived" = false) {
   const db = source ?? openBoard(":memory:");
