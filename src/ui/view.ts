@@ -7,11 +7,10 @@ import type { Reporter } from "../progress/model.ts";
 
 export const categories = ["すべて", "要確認", "稼働中", "取り込み待ち", "履歴内", "削除候補"] as const;
 export type Category = typeof categories[number];
-export const scopes = ["すべて", "メインのみ", "追加のみ"] as const;
 export const changes = ["すべての変更", "変更あり", "変更なし", "競合", "取得不可"] as const;
 export * from "../board-view/labels.ts";
 export * from "../board-view/local.ts";
-import { orders, stages, products, states } from "../board-view/labels.ts";
+import { orders, scopes, stages, products, states } from "../board-view/labels.ts";
 import { attention, branchName, changed, changeText, comparisonLabel, concern, included, isMain, live, sessionStates } from "../board-view/local.ts";
 export const notifications: Record<ActivityEvent["kind"], string> = {
   "session.started": "セッション開始", "session.ended": "セッション終了", "turn.started": "処理開始",
@@ -54,12 +53,7 @@ export function loadFilters(): Filters {
   return initial;
 }
 
-const date = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "long" });
-const day = new Intl.DateTimeFormat("ja-JP", { month: "numeric", day: "numeric" });
-const time = new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-export function stamp(at: string) { return date.format(new Date(at)); }
-export function monthDay(at: string) { return day.format(new Date(at)); }
-export function clock(at: string) { return time.format(new Date(at)); }
+export { stamp, monthDay, clock } from "../board-view/time.ts";
 
 function matches(item: BoardRow, category: Category, project: Project) {
   const { snapshot: row, sessions, archived } = item;

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
@@ -30,7 +33,7 @@ async function browser(t: TestContext, service: BoardService, zoom = 1, animate 
     viewport: { width: 1440, height: 980 }, timezoneId: "Asia/Tokyo", locale: "ja-JP",
   }).catch(async error => { await server.close(); lab.close(); throw error; });
   const errors: string[] = [];
-  // C32 共有を使わない通常起動から終了まで、画面の外部通信を検知する。
+  // C32 デバッグ起動から終了まで、画面の外部通信を検知する。
   context.on("request", request => {
     const url = new URL(request.url());
     if (/^https?:$/.test(url.protocol) && url.origin !== server.origin) errors.push("外部通信");
@@ -51,6 +54,61 @@ async function browser(t: TestContext, service: BoardService, zoom = 1, animate 
   assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
   return page;
 }
+
+test("起動先を Firebase に統一し、デバッグ時は PC 内だけで開く", async t => {
+  const lab = createLab();
+  t.after(() => lab.close());
+  async function launch(...args: string[]) {
+    const child = spawn(process.execPath, ["src/board/cli.ts", "--port", "0", ...args], {
+      windowsHide: true, env: lab.env, timeout: 15000,
+    });
+    const closed = once(child, "close");
+    try {
+      for await (const line of createInterface({ input: child.stdout })) {
+        if (/^https?:/.test(line)) return new URL(line);
+      }
+      throw new Error("起動 URL を確認できません");
+    } finally {
+      child.kill();
+      await closed;
+    }
+  }
+  assert.equal((await launch()).hostname, "127.0.0.1");
+  const config = join(lab.env.LOCALAPPDATA, "WorktreeBoard/firebase/production");
+  mkdirSync(config, { recursive: true });
+  const file = join(config, "firebase-target.json");
+  writeFileSync(file, JSON.stringify({ projectId: "fictional-board", region: "asia-northeast1" }));
+  const url = await launch("--animate");
+  assert.equal(url.origin, "https://fictional-board.firebaseapp.com");
+  assert.ok(/^#pc=\d+\.[\w-]{43}&motion=on$/.test(url.hash));
+  assert.equal((await launch("--share")).origin, url.origin);
+  assert.equal((await launch("--local")).hostname, "127.0.0.1");
+  assert.equal((await launch("--db", ":memory:")).hostname, "127.0.0.1");
+  writeFileSync(file, "{}");
+  assert.equal((await launch()).hostname, "127.0.0.1");
+});
+
+test("別サイトの HTTPS 画面からこの PC のボードへ接続する", async t => {
+  const hosting = "https://board.example.invalid";
+  const server = await serve(samples(t, true), 0, undefined, undefined, hosting);
+  t.after(() => server.close());
+  const browser = await chromium.launch({ channel: process.env.BOARD_BROWSER ?? "chrome", headless: true });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  await context.grantPermissions(["local-network-access"], { origin: hosting });
+  // ブラウザのオリジンと権限を再現し、外部のサイトには接続しない。
+  await context.route(hosting + "/**", route => route.fulfill({ contentType: "text/html", body:
+    '<iframe allow="clipboard-write; local-network-access" sandbox="allow-same-origin allow-scripts allow-forms" src="' +
+    server.origin + "/pc#" + new URL(server.launch).hash.split(".")[1] + '"></iframe>' }));
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto(hosting);
+  const frame = page.frameLocator("iframe");
+  await frame.getByRole("searchbox").waitFor();
+  await frame.locator(".row").first().waitFor();
+  assert.equal(await frame.locator(".row").count(), 104);
+  assert.ok(await page.evaluate(() => document.querySelector("iframe")!.contentDocument === null));
+});
 
 async function checkWidths(page: Page) {
   const failures = await page.evaluate(() => [...document.querySelectorAll(

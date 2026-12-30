@@ -2,7 +2,7 @@
 
 [概要](../README.md) ｜ [同期とデータ契約](firebase-sync.md) ｜ [通知](firebase-notifications.md) ｜ [導入・実装計画と試験](firebase-plan.md)
 
-**現行版の設計（F0〜F5）。** 自分の PC で並行している Claude Code と Codex の作業を、一人の所有者が外出先から確認する。全 PC の一覧、作業の詳細、ボード内の通知履歴、スマホへのプッシュ通知を備える。既存のローカル版は単独でも使える。[検証記録](firebase-results.md)と[運用手順](firebase-operations.md)を参照。
+**初期の設計（F0〜F5）。** 自分の PC で並行している Claude Code と Codex の作業を、一人の所有者が外出先から確認する。全 PC の一覧、作業の詳細、ボード内の通知履歴、スマホへのプッシュ通知を備える。現在の入口とデバッグ起動は[開発 PC で使う](firebase-operations.md#開発-pc-で使う)を参照。[検証記録](firebase-results.md)と[運用手順](firebase-operations.md)を参照。
 
 **統合ボード**　[本人用画面](unified-board.md)と[追加の共有項目・権限](unified-board-sync.md)を実装した。[試験結果](unified-results.md)と[運用手順](firebase-operations.md)も参照。
 

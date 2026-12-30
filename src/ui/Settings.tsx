@@ -211,10 +211,10 @@ function Storage({ projects, retention, inactivityDays, save, busy, erased }: Op
   </>;
 }
 
-export function Settings(options: Options & { current: string; register: () => void }) {
+export function Settings(options: Options & { current: string; register: () => void; sharing?: boolean }) {
   const { projects, busy, close, save, current, register } = options;
   const active = projects.filter(p => p.monitoring);
-  const [tab, setTab] = useState("登録済み");
+  const [tab, setTab] = useState(options.sharing ? "共有" : "登録済み");
   const [editing, setEditing] = useState(current || active[0]?.id || "");
   const [stopping, setStopping] = useState(false);
   const [message, setMessage] = useState("");

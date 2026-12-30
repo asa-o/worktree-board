@@ -2,7 +2,7 @@
 
 [実装の作業指示](firebase-handoff.md) ｜ [同期と認証](firebase-sync.md) ｜ [導入と検証](firebase-plan.md)
 
-通常のローカル版、ビルド、エミュレーター試験は実設定を読み込まない。`npm run board -- --share` は接続先と送信状態、`npm run stage:firebase -- --project <確認済みID>` は配備用の3ファイルを使う。[運用手順](firebase-operations.md)も参照。
+デバッグ起動（`npm run board -- --local`）、通常のビルド、エミュレーター試験は実設定を読み込まない。`npm run board` は接続先と送信状態、`npm run stage:firebase -- --project <確認済みID>` は配備用の3ファイルを使う。[運用手順](firebase-operations.md)も参照。
 
 ## 実値を置く場所
 
@@ -35,13 +35,13 @@ Windows の本人専用、リポジトリ・共有フォルダ・クラウド同
 
 | 実行場面 | 読み込みを許すもの | 禁止すること |
 | --- | --- | --- |
-| 通常のローカル版 | 共有有効時だけ対象とその PC の状態 | Web 構成、所有者 UID、管理者権限を要求すること |
+| 開発 PC の通常起動 | サイトの接続先とその PC の送信状態 | Web 構成、所有者 UID、管理者権限を要求すること |
 | 試験・公開 CI | 架空の `demo-worktree-board`、一時データ、代替送信処理 | 実環境設定、自動検出した本番認証、実 FCM への切り替え |
 | PWA と Service Worker | Web 用の上記6項目、リージョン、公開する API の接続先 | サーバー設定、PC の秘密、ログ、開発 PC のファイルをビルドへ渡すこと |
 | Functions の配備 | 対象、許可する Web オリジン、所有者 UID、配信可否、実行アカウント | 管理鍵をコードやアーカイブに同梱すること。ブラウザから所有者を指定すること |
 
 1. **PWA**　Firebase の [Web 用 API キー](https://firebase.google.com/docs/projects/api-keys)などは公開されたクライアントから読める。用途と制限を確認し、実値は配備時だけ許可リストで注入する。[Vite の公開変数](https://vite.dev/guide/env-and-mode)にサーバー設定を入れない。`process.env` 全体や JSON 一式の埋め込みは禁止。許可 UID の判定はサーバー側で行う。
-2. **配備用ディレクトリ**　配備処理は毎回空の `staging` 配下に必要なファイルだけを集める。`firebase/firebase.json` を基準に、相対配置を保ち、Hosting の公開先を `hosting/dist/`、Functions のソースを `functions/` に限定。ローカル版の `dist/` は別物。Git の除外、Functions のアップロード除外、Hosting の公開範囲を個別に確認する。
+2. **配備用ディレクトリ**　配備処理は毎回空の `staging` 配下に必要なファイルだけを集める。`firebase/firebase.json` を基準に、相対配置を保ち、Hosting の公開先を `hosting/dist/`、Functions のソースを `functions/` に限定。PC 内で配信する `dist/` は含めない。Git の除外、Functions のアップロード除外、Hosting の公開範囲を個別に確認する。
 3. **Functions の非機密設定**　配備時だけ `staging\<配備ごとの ID>\functions\.env.<projectId>` に `BOARD_REGION`、`BOARD_OWNER_UID`、`BOARD_PUSH_ENABLED`、`BOARD_V2_ENABLED`、`BOARD_HISTORY_ENABLED`、`BOARD_MANAGEMENT_ENABLED`、`BOARD_WEB_ORIGIN`、`BOARD_{INGEST,OWNER,DELIVERY,MAINTENANCE}_SERVICE_ACCOUNT` を生成する。リージョンは接続先から、Web オリジンは照合済みの認証ドメインと HTTPS から決める。改行や未知の項目を拒否。CLI に読み込ませたファイルはソースアーカイブと Hosting から除外する。リージョンと実行アカウントは配備時のパラメーターとして渡す。
 4. **初期状態**　所有者 UID が空の間は全データ API を拒否し、配信も停止。最初にログインしたアカウントに自動付与しない。本人の UID 確認後に再配備する。配信は明示的な有効値と通知先の許可が両方そろったときだけ。実行アカウントが空のまま権限の広い既定アカウントで実配備しない。
 5. **秘密**　[Admin SDK のデフォルト認証](https://firebase.google.com/docs/admin/setup)で Functions の実行権限を利用する。VAPID 秘密鍵を取り出さない。追加の秘密が必要になったときだけ [Secret Manager](https://firebase.google.com/docs/functions/config-env?hl=en) の `defineSecret` を使い、必要な関数だけに関連付ける。平文の環境ファイルやコマンド引数には書かない。終了・異常時に一時配備物を整理し、検証記録には設定値を転記しない。

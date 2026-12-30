@@ -2,7 +2,9 @@
 
 [概要](../README.md) ｜ [設定ファイルと公開範囲](firebase-environment.md) ｜ [実装計画と受け入れ試験](firebase-plan.md)
 
-**再開時の現在地**　F0〜F5 のローカル実装と短時間試験を実施。[検証記録](firebase-results.md)と[導入・停止・復旧](firebase-operations.md)を参照。個別の環境の運用状況は公開文書に記録しない。
+**現在の起動方法**　Firebase のボード上で共有のオン・オフを切り替える。`npm run board -- --local` はデバッグ用。[開発 PC で使う](firebase-operations.md#開発-pc-で使う)を参照。
+
+**初期版**　F0〜F5 のローカル実装と短時間試験を実施。[検証記録](firebase-results.md)と[導入・停止・復旧](firebase-operations.md)を参照。個別の環境の運用状況は公開文書に記録しない。
 
 **統合ボードの続き**　[画面](unified-board.md)、[通信契約](unified-board-sync.md)、[F6〜F12 の実装と検証](unified-results.md)を確認する。既存の v1 の許可を維持し、配備・切り戻しには[運用手順](firebase-operations.md)を使う。以下の初回実装用の依頼文と手順は F0〜F5 の記録。
 

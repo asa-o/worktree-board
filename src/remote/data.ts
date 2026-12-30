@@ -102,11 +102,6 @@ export function useData() {
 export const format = (at: string | number) => new Intl.DateTimeFormat("ja-JP", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 }).format(new Date(at));
-export function ago(at: string, now: number) {
-  const seconds = Math.max(0, Math.floor((now - Date.parse(at)) / 1000));
-  return seconds < 60 ? seconds + "秒前" : seconds < 3600 ? Math.floor(seconds / 60) + "分前" :
-    seconds < 86400 ? Math.floor(seconds / 3600) + "時間前" : Math.floor(seconds / 86400) + "日前";
-}
 
 export function combine({ summary, cache, grants }: View, now: number, offline: boolean) {
   return summary.devices.flatMap(pc => Object.entries(pc.slots).flatMap(([id, slot]) => {

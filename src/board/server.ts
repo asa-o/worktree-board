@@ -56,7 +56,7 @@ async function route(service: BoardService, request: IncomingMessage, response: 
   const { method, url } = request;
   if (url === "/api/sharing" && (method === "GET" || method === "POST")) {
     return sharing ? sharing(method === "POST" ? await body(request) : undefined) :
-      { enabled: false, bindings: [], message: "共有は無効です。利用する場合は --share を指定して起動します。" };
+      { enabled: false, bindings: [], message: "デバッグ起動では共有は無効です。接続先を設定し、永続 DB で npm run board を起動してください。" };
   }
   const memos = /^\/api\/memos(?:\/([\w-]+))?$/.exec(url!);
   if (memos && method === "GET") return service.memos.list(memos[1] ?? null);
@@ -111,15 +111,19 @@ async function route(service: BoardService, request: IncomingMessage, response: 
   throw new RequestError(404, "操作が見つかりません。");
 }
 
-export async function serve(service: BoardService, port: number, files = assets(), sharing?: import("../cloud/local.ts").LocalApi) {
+export async function serve(service: BoardService, port: number, files = assets(), sharing?: import("../cloud/local.ts").LocalApi,
+  hosting?: string) {
   const token = randomBytes(32).toString("base64url");
+  const invitation = randomBytes(32).toString("base64url");
   const server = createServer(async (request, response) => {
     const { headers, method, url } = request;
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-    response.setHeader("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    const frame = hosting && url === "/pc" && method === "GET";
+    response.setHeader("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors " +
+      (frame ? hosting : "'none'") + "; base-uri 'none'; form-action 'none'");
     const json = (status: number, value: unknown) => {
       response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
       response.end(JSON.stringify(value));
@@ -130,7 +134,12 @@ export async function serve(service: BoardService, port: number, files = assets(
           (method !== "GET" && headers.origin !== origin)) {
         throw new RequestError(403, "許可されていない接続です。");
       }
-      const asset = files.get(url!);
+      // 親には API の鍵を渡さない。埋め込み先の同一オリジンからだけ起動情報を交換できる。
+      if (hosting && url === "/pc/connect" && method === "POST" &&
+          headers["sec-fetch-site"] === "same-origin" && headers.authorization === "Bearer " + invitation) {
+        return json(200, { token, hosting });
+      }
+      const asset = files.get(frame ? "/" : url!);
       if (asset && method === "GET") {
         response.writeHead(200, { "Content-Type": asset.type + "; charset=utf-8" });
         return response.end(asset.body);
@@ -161,8 +170,9 @@ export async function serve(service: BoardService, port: number, files = assets(
   const address = server.address();
   if (!address || typeof address === "string") throw new Error();
   const origin = "http://127.0.0.1:" + address.port;
+  const launch = hosting ? hosting + "/#pc=" + address.port + "." + invitation : origin + "/#" + token;
   return {
-    origin, token,
+    origin, token, launch,
     async close() {
       const stopped = new Promise<void>(resolve => server.close(() => resolve()));
       server.closeAllConnections();

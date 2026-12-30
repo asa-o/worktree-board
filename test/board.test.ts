@@ -11,6 +11,35 @@ import { activitySource, attention, comparisonLabel, concern, included, initial,
 import { keyword, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 
+test("Firebase の起動情報は指定した PC 画面だけで交換し、外部サイトには API を開放しない", async t => {
+  const hosting = "https://fictional-board.firebaseapp.com";
+  const files = new Map([["/", { type: "text/html", body: Buffer.from("test") }]]);
+  const server = await serve(samples(t), 0, files, undefined, hosting);
+  t.after(server.close);
+  const { origin, launch, token } = server;
+  const url = new URL(launch);
+  assert.equal(url.origin, hosting);
+  assert.equal(url.search, "");
+  assert.ok(!launch.includes(token));
+  const [port, invitation] = url.hash.slice(4).split(".");
+  assert.equal(port, new URL(origin).port);
+  const frame = await fetch(origin + "/pc");
+  assert.ok(frame.headers.get("Content-Security-Policy")?.includes("frame-ancestors " + hosting + ";"));
+  assert.ok((await fetch(origin)).headers.get("Content-Security-Policy")?.includes("frame-ancestors 'none'"));
+  const connect = (from: string, value: string) => fetch(origin + "/pc/connect", {
+    method: "POST", headers: { origin: from, "Sec-Fetch-Site": "same-origin", authorization: "Bearer " + value },
+  });
+  assert.equal((await connect(hosting, invitation!)).status, 403);
+  assert.equal((await connect(origin, "invalid")).ok, false);
+  assert.equal((await fetch(origin + "/api/overview", { headers: { authorization: "Bearer " + invitation } })).status, 401);
+  assert.equal((await fetch(origin + "/api/sharing", { headers: { origin: hosting, authorization: "Bearer " + token } })).status, 403);
+  assert.deepEqual(await (await connect(origin, invitation!)).json(), { token, hosting });
+  const debug = await serve(samples(t), 0, files);
+  t.after(debug.close);
+  assert.equal(new URL(debug.launch).origin, debug.origin);
+  assert.equal((await fetch(debug.origin + "/pc")).status, 404);
+});
+
 test("U1 メイン4件と追加100件から件名、枝、パス、IDを検索し、分類件数を照合できる", t => {
   const service = samples(t);
   const current = service.list(false);

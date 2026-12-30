@@ -1,3 +1,5 @@
+import { ProjectMark } from "../board-view/List.tsx";
+export { ProjectMark };
 import { Changes, GitResult } from "../board-view/Reading.tsx";
 export { MainBadge } from "../board-view/Reading.tsx";
 import { MainBadge } from "../board-view/Reading.tsx";
@@ -15,11 +17,6 @@ import { Progress, ProgressHistory } from "./Progress.tsx";
 import {
   activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, isMain, isTargetBranch, latest, stamp, title,
 } from "./view.ts";
-
-export function ProjectMark({ project }: { project: Project }) {
-  const color = project.name.codePointAt(0)! % 5;
-  return <span className={"mark color" + color} aria-hidden="true">{[...project.name][0]?.toUpperCase()}</span>;
-}
 
 export function Result({ value }: { value: Snapshot }) {
   return <GitResult status={comparisonState(value)} ahead={value.integration.ahead} />;

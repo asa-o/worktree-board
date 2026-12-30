@@ -15,13 +15,13 @@
 
 段階2は Git だけの試用版。両製品からの自動進捗更新を含む最初の利用可能版は段階4とする。各段階では動作確認結果と未確認の環境を記録し、変更を段階ごとにまとめる。
 
-## 任意の拡張　Firebase 集約とスマホ通知
+## Firebase ボードと任意のデータ共有・スマホ通知
 
-各 PC のローカル運用を維持し、許可したプロジェクトの最新状態を本人用 PWA に集約する。[F0〜F5 の実装と検証記録](firebase-results.md)、[導入と復旧](firebase-operations.md)、[作業指示書](firebase-handoff.md)、[全体設計](firebase.md)、[同期と認証](firebase-sync.md)、[通知の判断表](firebase-notifications.md)、[受け入れ試験 C1〜C15](firebase-plan.md)を参照。ローカル版の導入に Firebase は不要。
+Firebase の同じサイトでこの PC の操作と全 PC の閲覧を行う。共有は開発 PC ごとにオン・オフできる。[F0〜F5 の実装と検証記録](firebase-results.md)、[導入と復旧](firebase-operations.md)、[作業指示書](firebase-handoff.md)、[全体設計](firebase.md)、[同期と認証](firebase-sync.md)、[通知の判断表](firebase-notifications.md)、[受け入れ試験 C1〜C15](firebase-plan.md)を参照。デバッグ用の `--local` は Firebase の設定不要。
 
 ### 統合ボード　2台のワークツリーと Git 履歴を統合する
 
-F6〜F12 は[ローカル実装とエミュレーター試験](unified-results.md)を実施。ローカル版の閲覧 UI を共通化し、PC ごとの履歴を同じ画面に並べる。スマホでは同じ情報を閲覧専用でたどる。[画面と動作](unified-board.md)、[通信・保存・権限](unified-board-sync.md)、[作業順と C16〜C32](unified-board-plan.md)を参照。
+F6〜F12 は[ローカル実装とエミュレーター試験](unified-results.md)を実施。この PC と全 PC の閲覧 UI を共通化し、PC ごとの履歴を同じ画面に並べる。スマホでは同じ情報を閲覧専用でたどる。[画面と動作](unified-board.md)、[通信・保存・権限](unified-board-sync.md)、[作業順と C16〜C32](unified-board-plan.md)を参照。
 
 <a id="phase-0"></a>
 ## 段階0　連携方式を確かめる

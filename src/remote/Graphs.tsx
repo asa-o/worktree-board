@@ -195,7 +195,6 @@ export function ProjectGraphs({ view, nav, now, offline, rows }: {
   }, [view.summary.now, group]);
   return <>
     <div className="line">
-      <h2>Git 履歴</h2>
       <select aria-label="履歴のプロジェクト" value={group ?? ""} onChange={e => nav.go({ graph: e.target.value, source: "" })}>
         {!sources.length && <option value={group ?? ""}>共有データなし</option>}
         {groups.map(g => <option key={g.groupId} value={g.groupId}>{g.name}</option>)}

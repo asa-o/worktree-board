@@ -152,13 +152,16 @@ test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親�
   const button = (name: string) => view.getByRole("button", { name, exact: true });
   const rows = view.locator(".work-row");
   await rows.nth(3).waitFor();
-  await view.getByLabel("作業場所", { exact: true }).selectOption("追加のみ");
+  await button("追加のみ").click();
   assert.equal(await rows.count(), 2);
+  assert.equal(await view.locator(".projects b").first().textContent(), "2");
   const laptop = rows.filter({ hasText: "ノート" });
   await view.setViewportSize({ width: 1440, height: 980 });
   await laptop.click();
   await view.locator(".journal").getByText(/版 1/).waitFor();
-  assert.match(await rows.filter({ hasText: "机" }).innerText(), /処理中・回答待ち/);
+  const activity = rows.filter({ hasText: "机" }).locator(".activity");
+  assert.match(await activity.innerText(), /処理中/);
+  assert.match(await activity.innerText(), /回答待ち/);
   await width();
   await view.screenshot({ path: join(out, "paired.png") });
   await view.getByLabel("すべての PC").selectOption(desk.deviceId);
@@ -166,7 +169,7 @@ test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親�
   await view.getByRole("searchbox").fill("存在しない条件");
   assert.equal(await view.locator(".detail").count(), 0);
   await button("絞り込みを解除").click();
-  await view.getByLabel("作業場所", { exact: true }).selectOption("追加のみ");
+  await button("追加のみ").click();
   await view.setViewportSize({ width: 390, height: 844 });
   await view.screenshot({ path: join(out, "paired-narrow.png") });
   await button("詳細条件を開く").tap();
@@ -197,7 +200,7 @@ test("C18・C27〜C30 旅の手帳の2台を実際の Git から送信して親�
   await button("一覧へ戻る").tap();
   await laptop.waitFor();
   await view.waitForFunction(id => !!id && document.activeElement?.id === id, await laptop.getAttribute("id"));
-  assert.equal(await view.getByLabel("作業場所", { exact: true }).inputValue(), "追加のみ");
+  assert.equal(await button("追加のみ").getAttribute("aria-pressed"), "true");
   await view.keyboard.press("Enter");
   await view.setViewportSize({ width: 1024, height: 760 });
   await button("Git 履歴").click();

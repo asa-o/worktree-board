@@ -16,7 +16,28 @@ function credentials() {
   }
 }
 
-const authorization = "Bearer " + credentials();
+// PC の画面は Firebase への送信とは別のオリジンに置く。鍵・作業データは親へ返さない。
+export const embedded = location.pathname === "/pc";
+let hosting = "";
+export function notifyHost(action: "ready" | "all" | "notices" | "logout" | "manage") {
+  if (hosting) window.parent.postMessage({ board: action }, hosting);
+}
+async function connect() {
+  const invitation = startup?.[1] ?? location.hash.slice(1);
+  history.replaceState(null, "", location.pathname);
+  if (window.parent === window || !/^[\w-]{43}$/.test(invitation)) return;
+  try {
+    const response = await fetch("/pc/connect", {
+      method: "POST", headers: { authorization: "Bearer " + invitation }, redirect: "error", mode: "same-origin",
+    });
+    if (!response.ok) return;
+    const result = await response.json();
+    hosting = result.hosting;
+    notifyHost("ready");
+    return result.token;
+  } catch { return; }
+}
+const authorization = "Bearer " + (embedded ? await connect() : credentials());
 const unauthorized = "起動時に表示された URL を開き直してください。";
 export type Save = (path: string, input: object, method?: "POST" | "PATCH") => Promise<void>;
 
