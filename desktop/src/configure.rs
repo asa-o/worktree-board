@@ -34,6 +34,20 @@ pub fn menu(app: &App<Wry>) -> tauri::Result<Option<Submenu<Wry>>> {
     Ok(Some(top))
 }
 
+pub fn prepare() -> bool {
+    if !directory().is_ok_and(|dir| dir.join("configure.mjs").is_file()) {
+        return true;
+    }
+    match run(&["location".into()]) {
+        Ok(text) if text == "ready" => true,
+        other => {
+            let notice = other.unwrap_or_else(|_| "保存先を検査できません。".into());
+            if !notice.is_empty() { super::dialog(notice, false); }
+            false
+        }
+    }
+}
+
 pub fn show(id: &str) {
     let args: Vec<String> = id.split('-').skip(1).map(str::to_owned).collect();
     if OPEN.swap(true, Ordering::AcqRel) { return; }
@@ -61,6 +75,10 @@ fn run(args: &[String]) -> io::Result<String> {
     let mut result = Err(io::Error::from(io::ErrorKind::InvalidData));
     for round in 0..2 {
         let Some(Ok(line)) = lines.next() else { break };
+        if line == "ready ok" && args == ["location"] {
+            result = Ok("ready".into());
+            break;
+        }
         let Some((status, encoded)) = line.split_once(' ') else { break };
         let Ok(bytes) = STANDARD.decode(encoded) else { break };
         let Ok(message) = String::from_utf8(bytes) else { break };

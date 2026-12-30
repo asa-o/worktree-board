@@ -1,3 +1,4 @@
+import { shortcutArguments } from "./legacy.ts";
 import { randomBytes } from "node:crypto";
 import { spawnSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -83,9 +84,7 @@ export function shortcuts(file: string, port: number, config: string | undefined
   options: z.infer<typeof shortcutOptions>, folders?: { desktop: string; logon: string }) {
   // 固定のスクリプトにデータだけを渡し、リンクからは node を直接起動する。
   const root = resolve(import.meta.dirname, "../..");
-  const args = [join(root, "src/board/cli.ts"), "--db", file, "--port", String(port), ...(config ? ["--config", config] : [])];
-  if (args.some(s => /["\r\n\0]/.test(s))) throw new Error();
-  const quoted = args.map(a => '"' + a + '"').join(" ");
+  const quoted = shortcutArguments(root, file, port, config);
   const script = [
     "$ErrorActionPreference='Stop'",
     "$shell=New-Object -ComObject WScript.Shell",

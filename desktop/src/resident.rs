@@ -45,6 +45,10 @@ fn main() {
         .plugin(tauri_plugin_autostart::Builder::new()
             .app_name(logon::NAME).arg("--logon").build())
         .setup(move |app| {
+            if !configure::prepare() {
+                app.handle().exit(0);
+                return Ok(());
+            }
             let status = MenuItem::new(app, "起動しています", false, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "ボードを開く", true, None::<&str>)?;
             let retry = MenuItem::with_id(app, "retry", "停止中のボードを再検査", true, None::<&str>)?;

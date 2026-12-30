@@ -15,7 +15,8 @@ const marker = join(root, "active-version.txt");
 const versions = join(root, "versions");
 const old = join(versions, "0.0.1"), next = join(versions, "0.0.2");
 const repo = join(root, "架空の 開発");
-const file = integration ? join(process.env.LOCALAPPDATA, "WorktreeBoard/board.sqlite") : join(root, "試験.sqlite");
+const file = join(root, "試験.sqlite");
+const standard = join(process.env.LOCALAPPDATA, "WorktreeBoard/board.sqlite");
 const result = {};
 const opts = { windowsHide: true, timeout: 90000, stdio: ["ignore", "pipe", "pipe"] };
 let phase = "開始";
@@ -43,15 +44,48 @@ const start = (exe, args) => {
     },
   };
 };
-const board = async dir => {
+const board = async (dir, initial = false) => {
   const begin = performance.now();
-  const app = integration ? start(join(dir, "node.exe"), [join(dir, "resident.mjs"), "--local", "--port", "0"]) :
+  const app = integration ? start(join(dir, "node.exe"), [join(dir, "resident.mjs"),
+    ...initial ? ["--local", "--db", file, "--port", "0"] : []]) :
     start(join(dir, "board-probe.exe"), []);
-  assert.equal(await app.read(), integration ? "local" : "ready");
+  if (integration && !initial) assert.match(await app.read(), /^permits [1-9]\d*$/);
+  assert.equal(await app.read(), integration && initial ? "local" : "ready");
   result[dir === old ? "startMs" : "restartMs"] = Math.round(performance.now() - begin);
   return app;
 };
 // 確認ダイアログへの応答だけを代替。アプリと同じ標準入出力で同梱コードを動かす。
+async function migrate() {
+  assert.equal(process.env.USERNAME, "BoardProbe");
+  step("手動起動版のリンクを作成");
+  const args = [join(root, "src/board/cli.ts"), "--db", file, "--port", "0", "--config", file + ".json"];
+  const script = [
+    "$ErrorActionPreference='Stop'", "$shell=New-Object -ComObject WScript.Shell",
+    "$dir=[Environment]::GetFolderPath('DesktopDirectory')",
+    "$path=Join-Path $dir 'Worktree Board.lnk'", "if (Test-Path -LiteralPath $path) { throw 'exists' }",
+    "$link=$shell.CreateShortcut($path)", "$link.TargetPath=$env:BOARD_NODE",
+    "$link.WorkingDirectory=$env:BOARD_ROOT", "$link.Arguments=$env:BOARD_ARGS", "$link.Save()",
+  ].join(";");
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    ...opts, env: { ...process.env, BOARD_ROOT: root, BOARD_NODE: process.execPath,
+      BOARD_ARGS: args.map(a => '"' + a + '"').join(" ") + " --open" },
+  });
+  for (const mode of ["cancel", "apply", "resume"]) {
+    step("移行の確認 " + mode);
+    const app = start(process.execPath, [join(old, "configure.mjs"), "location"]);
+    if (mode !== "resume") {
+      const line = await app.read();
+      assert.match(line, /^confirm /);
+      assert.ok(Buffer.from(line.slice(8), "base64").toString().includes(file));
+      app.child.stdin.write(mode + "\n");
+    }
+    if (mode !== "cancel") assert.equal(await app.read(), "ready ok");
+    await app.stop();
+    assert.ok(!existsSync(standard));
+  }
+  result.migrated = true;
+}
+
 async function configurations() {
   assert.equal(process.env.USERNAME, "BoardProbe");
   step("製品設定の確認と解除");
@@ -124,6 +158,11 @@ async function exercise() {
   }
   writeFileSync(file + ".json", JSON.stringify({ repositories: [{ path: repo }] }));
   step("旧版起動");
+  if (integration) {
+    const manual = await board(old, true);
+    await manual.stop();
+    await migrate();
+  }
   const first = await board(old);
   if (integration) await configurations();
   step("旧版 MCP");

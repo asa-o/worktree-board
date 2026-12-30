@@ -61,7 +61,7 @@ const bundle = await rolldown({ input: integration ?
   { resident: join(cwd, "resident.ts"), bridge: join(cwd, "bridge.ts"), configure: join(cwd, "configure.ts") } : join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node",
   // UMD 版の内部 require は静的にたどれないため、配布元の ESM をまとめる。
   resolve: { alias: { "jsonc-parser": join(root, "node_modules/jsonc-parser/lib/esm/main.js") } },
-  transform: { define: { __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(sample) : "") } },
+  transform: { define: { __WITH_PROFILE__: JSON.stringify(integration), __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(sample) : "") } },
   onwarn(warning, warn) {
   if (warning.code === "UNRESOLVED_IMPORT") throw new Error("未解決の依存があります。");
   warn(warning);
