@@ -13,6 +13,7 @@ import { decode, limit } from "../../../src/cloud-contract/sync.ts";
 import { database, env, Refusal } from "./core.ts";
 import { ingestPacket } from "./ingest.ts";
 import { ownerRoute } from "./owner.ts";
+import { attach, scope } from "./automatic.ts";
 import { approve, connect } from "./connect.ts";
 import { begin, finish, info, migrate, permitted, prove } from "./personal.ts";
 import { subscriptions } from "./subscriptions.ts";
@@ -78,6 +79,11 @@ async function request(req: Request, owner: boolean) {
     return ownerRoute(req.method, req.path, req.body, req.query, now);
   }
   if (req.path.startsWith("/v2/") && env.BOARD_V2_ENABLED === "false") throw new Refusal(426);
+  if (req.method === "POST" && req.path === "/v2/scope") return scope(db, env.BOARD_OWNER_UID, bearer, req.body);
+  if (req.method === "POST" && req.path === "/v2/project") {
+    if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
+    return attach(db, env.BOARD_OWNER_UID, bearer, req.body);
+  }
   if (req.method === "POST" && req.path === "/v2/connect") {
     if (env.BOARD_MANAGEMENT_ENABLED === "false") throw new Refusal(503);
     return connect(db, env.BOARD_OWNER_UID, bearer, req.body, Date.now());

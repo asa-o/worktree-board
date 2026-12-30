@@ -43,6 +43,7 @@ export function settings(file?: string) {
         if (text !== read()) throw new RequestError(409, "設定ファイルが変更されました。再起動して読み直してください。");
         const output = JSON.stringify({ repositories: next.map(repo => ({
           path: sourcePaths.get(repo.path) ?? repo.path, name: repo.name, target: repo.target,
+          ...(repo.localOnly && { localOnly: true }),
           parents: Object.keys(repo.parents).length ? repo.parents : undefined,
           worktreeParents: Object.keys(repo.worktreeParents).length ? repo.worktreeParents : undefined,
           mappings: repo.mappings.length ? repo.mappings : undefined,

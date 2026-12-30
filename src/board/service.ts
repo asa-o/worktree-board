@@ -27,11 +27,12 @@ import { historyActions } from "./history.ts";
 
 const name = z.string().trim().min(1).max(100);
 const registration = z.strictObject({
-  path: z.string().trim().max(4096).refine(localPath), name: name.optional(), target: branch.optional(),
+  path: z.string().trim().max(4096).refine(localPath), name: name.optional(), target: branch.optional(), localOnly: z.boolean().optional(),
 });
 const update = z.union([
   z.strictObject({ monitoring: z.literal(false) }),
-  z.strictObject({ name: name.optional(), target: branch.nullable() }),
+  z.strictObject({ localOnly: z.boolean() }),
+  z.strictObject({ name: name.optional(), target: branch.nullable(), localOnly: z.boolean().optional() }),
   z.strictObject({ worktreeId, target: branch.nullable() }),
 ]);
 
@@ -566,12 +567,14 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
             throw new RequestError(409, "同一リポジトリの重複登録を先に解除してください。");
           }
           changed = structuredClone(repo);
-          if ("worktreeId" in patch) {
+          if ("localOnly" in patch && !("target" in patch)) changed.localOnly = patch.localOnly;
+          else if ("worktreeId" in patch) {
             const row = findRow(patch.worktreeId);
             if (row.projectId !== id || row.archived) throw new RequestError(400, "対象の作業場所を確認してください。");
             if (patch.target) changed.worktreeParents[patch.worktreeId] = patch.target;
             else delete changed.worktreeParents[patch.worktreeId];
           } else {
+            if (patch.localOnly !== undefined) changed.localOnly = patch.localOnly;
             if (patch.name) changed.name = patch.name;
             if (patch.target) changed.target = patch.target;
             else delete changed.target;

@@ -97,6 +97,15 @@ export function Accounts({ info, data, recovery }: { info: PersonalInfo; data: S
         run({ kind: "remove", id: a.id })}>本人から解除</button>
     </div>)}
     {!recovery && <button disabled={busy} onClick={() => run({ kind: "add" })}>自分の Google アカウントを追加</button>}
+    {!recovery && <details><summary>自動共有に項目を追加</summary>
+      <p>全 PC の現在と今後の自動登録に適用します。手動登録と除外設定は維持します。</p>
+      {(["text", "history"] as const).map(field => {
+        const label = field === "text" ? "次の作業と検証詳細" : "Git ツリーと既存の履歴・件名・作者・参照・コミット ID";
+        return <button key={field} disabled={busy || info.extra.includes(field)} onClick={() =>
+          confirm(label + " を全 PC の自動共有に追加しますか？ 元に戻すには共有の解除が必要です。") &&
+          run({ kind: "extend", field })}>{label} {info.extra.includes(field) ? "許可済み" : "を追加"}</button>;
+      })}
+    </details>}
     {info.unknown.length > 0 && <p>旧登録で帰属不明（自動失効の対象外）　{info.unknown.join("、")}</p>}
     {data.devices.map(d => <div key={d.deviceId} className="line">
       <strong>{d.name}</strong>

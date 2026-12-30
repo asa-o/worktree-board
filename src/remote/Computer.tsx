@@ -22,6 +22,8 @@ async function approve(value: unknown) {
     if (!info.owner || info.legacy.length) throw new Error("共有管理で旧閲覧者の許可を確認し、個人用に移行してください。");
     if (!confirm("このボードを個人用に移行し、確認した範囲で自動共有を開始しますか？")) throw new Error("移行を中止しました。");
   }
+  if (info.extra.length && !confirm("標準に加えて " + info.extra.map(k => k === "text" ? "次の作業と検証詳細" :
+    "既存の Git 履歴・件名・作者・参照・コミット ID").join("、") + " も共有しますか？")) throw new Error("移行を中止しました。");
   await recent();
   if (!info.personal) await fetchOwner("personal/migrate", { remove: [] });
   const result = await fetchOwner("personal/approve", ticket) as { ticket: string };

@@ -37,6 +37,8 @@ export function openState(state: string, device: string, create: boolean) {
     db.exec("CREATE TABLE IF NOT EXISTS graph_position(slot TEXT, version TEXT, offset INTEGER, PRIMARY KEY(slot,version,offset))");
     db.exec(`CREATE TABLE IF NOT EXISTS automatic(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER DEFAULT 0,
       paused INTEGER DEFAULT 0, pending TEXT, protected BLOB);
+      CREATE TABLE IF NOT EXISTS excluded(project TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS autolink(project TEXT PRIMARY KEY, slot TEXT UNIQUE, stamp TEXT, linked INTEGER, warning TEXT DEFAULT '');
       CREATE TABLE IF NOT EXISTS completion(ticket TEXT PRIMARY KEY);
       INSERT OR IGNORE INTO automatic(id) VALUES(1)`);
     setupTimeline(db);
@@ -90,6 +92,8 @@ export function setSharing(db: DatabaseSync, on: boolean) {
 }
 
 export function stop(db: DatabaseSync, slot: string) {
+  db.prepare("INSERT OR IGNORE INTO excluded SELECT project FROM binding WHERE slot=? AND project!=''").run(slot);
+  db.prepare("DELETE FROM autolink WHERE slot=?").run(slot);
   for (const table of ["graph_position", "recent", "milestones", "hold", "view_grant", "packet", "aliases", "cursor", "signal", "delayed", "stalled"]) db.prepare("DELETE FROM " + table + " WHERE slot=?").run(slot);
   db.prepare("DELETE FROM packet WHERE slot=''").run();
   db.prepare("UPDATE binding SET status='retiring', project='', allow='[]', warning='',fingerprint='',mapped=0 WHERE slot=?").run(slot);

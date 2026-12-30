@@ -1,3 +1,4 @@
+import { type Extension, standard } from "../../../src/cloud-contract/automatic.ts";
 import { randomUUID } from "node:crypto";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
@@ -11,7 +12,7 @@ import { retire } from "./owner.ts";
 import { entries, permissions, personalRef } from "./viewers.ts";
 
 type Member = { id: string; uid: string; email: string };
-type Personal = { accounts: Member[] };
+type Personal = { extra?: Extension[]; accounts: Member[] };
 export function permitted(owner: string, token: DecodedIdToken, data?: Personal) {
   return token.firebase.sign_in_provider === "google.com" &&
     (owner === token.uid || !!data?.accounts.some(a => a.uid === token.uid));
@@ -22,7 +23,7 @@ export async function info(db: Firestore, owner: string, token: DecodedIdToken, 
   const names = async (collection: string) => (await db.collection(collection).where("active", "==", true).limit(5).get())
     .docs.map(d => ({ name: d.get("name"), uid: d.get("uid") }));
   const [pcs, subs] = await Promise.all([names("devices"), names("subscriptions")]);
-  return personalInfo.parse({ personal: !!data, owner: token.uid === owner, legacy,
+  return personalInfo.parse({ extra: data?.extra ?? [], personal: !!data, owner: token.uid === owner, legacy,
     accounts: (data?.accounts ?? []).map(({ id, email, uid }) => ({ id, email,
       devices: pcs.filter(p => p.uid === uid).map(p => p.name),
       notifications: subs.filter(s => s.uid === uid).map(s => s.name) })),
@@ -93,7 +94,24 @@ export async function finish(db: Firestore, owner: string, token: DecodedIdToken
       if (!pc?.active || pc.personalOwner !== owner) throw new Refusal();
     } else if (!["remove", "disable"].includes(change.kind)) throw new Refusal();
     const settings = personalRef(db, owner);
-    if (change.kind === "add") {
+    if (change.kind === "extend") {
+      const extra = [...new Set([...(data.extra ?? []), change.field])];
+      const pcs = await tx.get(db.collection("devices").where("active", "==", true).limit(5));
+      const ids = pcs.docs.flatMap(d => Object.keys(d.get("slots")));
+      const automatic = new Set(ids.length ? (await tx.getAll(...ids.map(id => db.doc("grants/" + id))))
+        .filter(d => d.get("automatic") === true).map(d => d.id) : []);
+      for (const d of pcs.docs) {
+        if (d.get("personalOwner") !== owner) continue;
+        const slots: Stored["slots"] = d.get("slots");
+        for (const [id, slot] of Object.entries(slots)) if (automatic.has(id)) {
+          const grant = standard(id, extra);
+          slot.fields = grant.fields;
+          tx.set(db.doc("viewGrants/" + id), grant);
+        }
+        tx.update(d.ref, { slots });
+      }
+      tx.update(settings, { extra });
+    } else if (change.kind === "add") {
       if (!extra || extra.uid === owner || extra.uid === token.uid || extra.firebase.sign_in_provider !== "google.com" ||
           !extra.email_verified || !(extra.auth_time * 1000 >= p.issued - 5000 && extra.auth_time * 1000 <= now + 5000)) throw new Refusal();
       const email = viewerEmail.parse(extra.email);

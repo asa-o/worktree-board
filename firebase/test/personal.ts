@@ -4,8 +4,83 @@ import { randomUUID } from "node:crypto";
 import { database } from "../functions/src/core.ts";
 import { personalRef } from "../functions/src/viewers.ts";
 import { code, fixture, login, rawCall } from "./client.ts";
-import { uid } from "./demo.ts";
+import { uid, api, checkHosts } from "./demo.ts";
+import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { gitLab } from "../../test/git-lab.ts";
+import { settings } from "../../src/board/settings.ts";
+import { boardService } from "../../src/board/service.ts";
+import { openBoard } from "../../src/git/database.ts";
+import { localShare } from "../../src/cloud/local.ts";
+import { sender } from "../../src/cloud/sender.ts";
+import { endpoint } from "../../src/cloud-contract/environment.ts";
 import { type Invitation } from "../../src/cloud-contract/connect.ts";
+
+test("独立した一時 DB の2台が同じ GitHub を同時に登録し、再起動しても枠を増やさない", async t => {
+  checkHosts();
+  const root = await login(), db = database();
+  const target = { projectId: "fictional-board", region: "asia-northeast1" };
+  const base = endpoint(target, "ingest").replace(/v1\/$/, "");
+  const real = globalThis.fetch;
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", (url: string, init?: RequestInit) => {
+    const to = String(url).replace(base, api + "ingest/");
+    assert.equal(new URL(to).hostname, "127.0.0.1");
+    if (url.startsWith(base)) requests.push(String(init?.body));
+    return real(to, init);
+  });
+  assert.equal((await rawCall(root, "personal/migrate", { remove: [] })).status, 200);
+  t.after(async () => { await personalRef(db, uid).delete(); });
+  async function machine(url: string) {
+    let close = () => {};
+    t.after(() => close());
+    const lab = gitLab(t);
+    lab.git(lab.main, "remote", "add", "origin", url);
+    const file = join(lab.data, "board.sqlite");
+    const source = openBoard(file);
+    close = () => source.close();
+    const config = settings();
+    config.save(lab.configs({ name: "旅の手帳" }));
+    const service = boardService(source, config, lab.run);
+    await service.rescan({});
+    const dir = join(lab.data, "WorktreeBoard/firebase/production");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "firebase-target.json"), JSON.stringify(target));
+    const start = () => localShare(file, service.confirmed, (store, key) => sender(store, source, service, file, key), lab.data);
+    let sharing = start();
+    close = () => { sharing.close(); source.close(); };
+    const value = await sharing.api.connect!({ kind: "invite" }) as Invitation;
+    const device = db.doc("devices/" + value.deviceId);
+    t.after(async () => { await device.delete(); });
+    assert.equal((await rawCall(root, "personal/approve", value)).status, 200);
+    await sharing.api.connect!({ kind: "complete", ticket: value.ticket });
+    return { value, device, service, lab, info: () => sharing.api(),
+      restart() { sharing.close(); sharing = start(); } };
+  }
+  const pcs = await Promise.all([machine("https://github.com/fictional-owner/trip.git"), machine("git@github.com:fictional-owner/trip.git")]);
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 100; i++) { if (done()) return; await delay(300); }
+    assert.fail("登録または送信が終わりません");
+  };
+  await until(() => pcs.every(pc => pc.info().bindings[0]?.last));
+  const groups = new Set<string>();
+  for (const pc of pcs) {
+    const slot = pc.info().bindings[0]!.slot;
+    const saved = (await pc.device.get()).get("slots");
+    groups.add(saved[slot].groupId);
+    const snapshot = (await db.doc("snapshots/" + slot).get()).data()!;
+    assert.equal(snapshot.rows.filter((r: { main: boolean }) => r.main).length, 1);
+    pc.restart();
+    assert.equal(pc.info().bindings[0]!.slot, slot);
+    assert.equal(pc.info().automatic, true);
+    pc.lab.git(pc.lab.main, "remote", "set-url", "origin", "https://github.com/fictional-fork/trip.git");
+    await pc.service.rescan({});
+  }
+  await until(() => pcs.every(pc => pc.info().bindings[0]?.warning === "接続先が変わりました"));
+  assert.equal(groups.size, 1);
+  assert.doesNotMatch(requests.join(""), /fictional-owner|fictional-fork|github\.com|repo_|wt_|\.sqlite/);
+});
 
 function invite(pc: ReturnType<typeof fixture>): Invitation {
   return { ticket: randomUUID(), deviceId: pc.deviceId, digest: pc.digest, expires: Date.now() + 240000, scope: "standard-v1" };
@@ -34,6 +109,17 @@ test("起動した PC だけで承認を確定し、期限・取り違え・失�
   assert.deepEqual(await result.json(), await (await complete(request)).json());
   assert.equal((await device.get()).get("uid"), uid);
   assert.equal((await accept(request)).status, 409);
+  const project = { deviceId: pc.deviceId, slotId: randomUUID(), name: "試験用", existing: false, match: null };
+  assert.equal((await rawCall(pc.secret, "v2/project", { ...project, fields: ["next"] })).status, 400);
+  const initial = await (await rawCall(pc.secret, "v2/project", project)).json();
+  assert.deepEqual(initial.slot.fields, ["title", "branch", "target"]);
+  assert.deepEqual(await (await rawCall(pc.secret, "v2/project", project)).json(), initial);
+  const ticket = (await (await rawCall(root, "personal/begin", { kind: "extend", field: "text" })).json()).ticket;
+  assert.equal((await rawCall(pc.secret, "v2/prove", { ticket, deviceId: pc.deviceId })).status, 200);
+  assert.equal((await rawCall(root, "personal/finish", { ticket })).status, 200);
+  const scope = await (await rawCall(pc.secret, "v2/scope", { deviceId: pc.deviceId })).json();
+  assert.deepEqual(scope, { extra: ["text"], slots: [project.slotId] });
+  assert.ok((await device.get()).get("slots")[project.slotId].fields.includes("next"));
   await device.update({ active: false });
   assert.equal((await complete(request)).status, 403);
   assert.equal((await accept(invite(pc))).status, 409);

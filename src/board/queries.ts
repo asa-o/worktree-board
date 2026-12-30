@@ -56,7 +56,7 @@ export function readProjects(db: DatabaseSync, repositories: Repository[]) {
     projects.push({
       id: info.repositoryId, path: info.path, name: config?.name ?? info.name,
       target: config ? config.target ?? null : info.target,
-      monitoring: Boolean(config), candidates: info.candidates, overrides: config?.worktreeParents ?? {},
+      ...(config?.localOnly && { localOnly: true }), monitoring: Boolean(config), candidates: info.candidates, overrides: config?.worktreeParents ?? {},
       issues: info.issues, observedAt: String(result.observed_at),
     });
   }
@@ -68,7 +68,7 @@ export function readProjects(db: DatabaseSync, repositories: Repository[]) {
     const result = lastAttempt.get(repo.path);
     projects.push({
       id: `repo_pending_${createHash("sha256").update(repo.path).digest("hex").slice(0, 32)}`,
-      path: repo.path, name: repo.name, target: repo.target ?? null, monitoring: true,
+      path: repo.path, name: repo.name, target: repo.target ?? null, monitoring: true, ...(repo.localOnly && { localOnly: true }),
       candidates: [], overrides: repo.worktreeParents,
       issues: result ? JSON.parse(String(result.summary)).issues : [],
       observedAt: result ? String(result.observed_at) : null,

@@ -10,6 +10,7 @@ export interface Project {
   path: string;
   target: string | null;
   monitoring: boolean;
+  localOnly?: boolean;
   candidates: string[];
   overrides: Record<string, string>;
   issues: Issue[];

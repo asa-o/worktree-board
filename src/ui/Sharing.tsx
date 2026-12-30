@@ -45,7 +45,7 @@ export function ShareControl({ settings, editing }: { settings: () => void; edit
       <Switch data={data} busy={busy} update={change} />
       <button aria-label="共有設定" title="共有設定" onClick={settings}><SlidersHorizontal /></button>
     </> : <button onClick={settings}><CloudOff />{data?.enabled ? "共有 オフ" : embedded ? "共有を確認" : "共有設定"}<SlidersHorizontal /></button>}
-    {(error || (data?.enabled && (data.message || data.bindings.some(b => b.status === "blocked")))) &&
+    {(error || (data?.enabled && (data.message || data.issues?.length || data.bindings.some(b => b.status === "blocked" && b.warning !== "この PC のみ")))) &&
       <button className="share-error" onClick={settings}>{error ? "変更を確認できません" : "共有設定を確認"}</button>}
   </div>;
 }
@@ -66,7 +66,7 @@ export function Sharing({ projects }: { projects: Project[] }) {
     finally { wait(false); }
   }
   useEffect(() => { void update(); }, []);
-  const candidates = projects.filter(p => !data?.bindings.some(b => b.project === p.id));
+  const candidates = projects.filter(p => !p.localOnly && !data?.excluded?.includes(p.id) && !data?.bindings.some(b => b.project === p.id));
   const paused = data?.bindings.some(b => b.status === "paused");
   return <section className="sharing">
     <p>この PC から本人用の Firebase に送るプロジェクトと項目を選びます。</p>
@@ -86,6 +86,22 @@ export function Sharing({ projects }: { projects: Project[] }) {
         }}>この PC で自動共有を使う</button>
       </article>}
       {data.automatic && <strong>自動共有を設定済み</strong>}
+      {embedded && <details><summary>プロジェクトごとの除外・再開</summary>
+        {projects.map(p => {
+          const excluded = data.excluded?.includes(p.id);
+          return <p key={p.id}>{p.name}　{p.localOnly ? "この PC のみ（登録済みタブで変更）" :
+            <button disabled={busy || p.id.startsWith("repo_pending_")} onClick={() =>
+              update({ kind: excluded ? "include" : "exclude", project: p.id })}>
+              {excluded ? "自動共有の対象に戻す" : "この PC のみ"}</button>}</p>;
+        })}
+      </details>}
+      {data.issues?.map(issue => <div key={issue.project} className="warning">
+        {projects.find(p => p.id === issue.project)?.name}　{issue.warning}
+        {issue.warning === "接続先が変わりました" && <>
+          <button disabled={busy} onClick={() => update({ kind: "renamed", project: issue.project })}>改名として続ける</button>
+          <button disabled={busy} onClick={() => update({ kind: "separate", project: issue.project })}>別プロジェクトにする</button>
+        </>}
+      </div>)}
       {(data.automatic || paused || data.bindings.some(b => b.status === "active")) && <>
         <Switch data={data} busy={busy} update={update} />
         <p>設定は次回の起動にも引き継ぎます。オンの間は、ブラウザを閉じてもこの PC でボードが動いている限り送信が続きます。</p>
@@ -112,7 +128,7 @@ export function Sharing({ projects }: { projects: Project[] }) {
       </label>}
       <label>共有するプロジェクト<select value={project} disabled={busy} onChange={e => {
         choose(e.target.value); change([]); setExtra([]); void update();
-      }}><option value="">選択してください</option>{projects.filter(p => !data.bindings.some(b => b.project === p.id))
+      }}><option value="">選択してください</option>{candidates
         .map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       <p>基本項目は別 ID、稼働、段階、検証結果、Git 判定と件数、所在、時刻です。秘密の自動検出には限界があります。任意項目は今後の変更も共有します。</p>
       <div className="share-fields">{(Object.keys(fieldLabels) as Field[]).map(k => <label key={k}>

@@ -15,6 +15,7 @@ import type { BoardService } from "../board/service.ts";
 import { bindings, openState, setSharing, stop, transaction, type Binding } from "./state.ts";
 
 export interface LocalInfo {
+  excluded?: string[]; issues?: { project: string; warning: string }[];
   automatic?: boolean; paused?: boolean;
   enabled: boolean; message?: string; pending?: Registration | ReturnType<typeof registration2.parse>; bindings: Binding[];
   preview?: ReturnType<typeof extract> & { details?: ReturnType<typeof details> };
@@ -26,6 +27,7 @@ export function shareBoard(file: string, source: DatabaseSync, service: BoardSer
 const action = z.union([
   z.strictObject({ kind: z.enum(["preview", "prepare"]), project: repositoryId, allow: fields, options: options.default([]) }),
   z.strictObject({ kind: z.enum(["start", "stop"]), slot: id }),
+  z.strictObject({ kind: z.enum(["exclude", "include", "renamed", "separate"]), project: repositoryId }),
   z.strictObject({ kind: z.literal("sharing"), on: z.boolean() }),
 ]);
 
@@ -58,7 +60,33 @@ export function localShare(file: string, board: () => Board,
       if ("project" in a) {
         const b = board();
         if (a.project.startsWith("repo_pending_") || !b.projects.some(p => p.monitoring && p.id === a.project)) throw new RequestError(400, "監視状態を確認してください。");
-        if (a.kind === "preview") {
+        if (!("allow" in a)) {
+          init(true);
+          const store = db!;
+          transaction(store, () => {
+            if (a.kind === "exclude") store.prepare("INSERT OR IGNORE INTO excluded VALUES(?)").run(a.project);
+            if (a.kind === "include") {
+              store.prepare("DELETE FROM excluded WHERE project=?").run(a.project);
+              store.prepare("UPDATE binding SET status='active',warning='' WHERE project=? AND warning='この PC のみ'").run(a.project);
+            }
+            if (a.kind === "renamed" || a.kind === "separate") {
+              const row = store.prepare("SELECT slot FROM autolink WHERE project=? AND warning='接続先が変わりました'").get(a.project);
+              if (!row) throw new RequestError(409, "接続先を再確認してください。");
+              if (a.kind === "separate") {
+                store.prepare("UPDATE binding SET project='',warning='旧接続先の履歴' WHERE slot=?").run(row.slot!);
+                store.prepare("DELETE FROM autolink WHERE project=?").run(a.project);
+              } else {
+                store.prepare("UPDATE autolink SET stamp=NULL,linked=0,warning='' WHERE project=?").run(a.project);
+                store.prepare("UPDATE binding SET status='active',warning='' WHERE slot=? AND warning='接続先が変わりました'").run(row.slot!);
+              }
+            }
+            if (automatic(store).paused) setSharing(store, false);
+          });
+          worker?.changed(true);
+        } else if (b.projects.find(p => p.id === a.project)?.localOnly ||
+            db?.prepare("SELECT 1 FROM excluded WHERE project=?").get(a.project)) {
+          throw new RequestError(409, "この PC のみのプロジェクトです。");
+        } else if (a.kind === "preview") {
           const temporary = new Map<string, string>();
           const identify = (raw: string) => {
             if (!temporary.has(raw)) temporary.set(raw, randomUUID());
@@ -107,7 +135,9 @@ export function localShare(file: string, board: () => Board,
     const message = [state?.warning, state?.gap ? "履歴の空白を検出" : "",
       state?.dropped ? "期限・上限による通知除外 " + state.dropped + " 件" : ""].filter(Boolean).join(" · ");
     const auto = db && automatic(db);
-    return { enabled: true, ...(auto?.enabled && { automatic: true, paused: !!auto.paused }), message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
+    const excluded = db?.prepare("SELECT project FROM excluded").all().map(v => String(v.project)) ?? [];
+    const issues = db?.prepare("SELECT project,warning FROM autolink WHERE warning!=''").all() as LocalInfo["issues"];
+    return { enabled: true, excluded, ...(issues && { issues }), ...(auto?.enabled && { automatic: true, paused: !!auto.paused }), message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
   };
   api.connect = async input => {
     if (error) throw new RequestError(409, error);

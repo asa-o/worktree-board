@@ -18,9 +18,27 @@ function latest(db: DatabaseSync) {
   return db.prepare("SELECT seq,scan_id FROM scans ORDER BY seq DESC LIMIT 1").get();
 }
 
+export function suspend(db: DatabaseSync, slot: string, warning: string) {
+  db.prepare("UPDATE binding SET status='blocked', paired=0, warning=? WHERE slot=? AND status IN ('active','paused')").run(warning, slot);
+  for (const table of ["packet", "delayed", "signal", "milestones", "stalled", "cursor"]) {
+    db.prepare("DELETE FROM " + table + " WHERE slot=?").run(slot);
+  }
+  db.prepare("DELETE FROM packet WHERE slot=''").run();
+}
+
 export function reconcile(db: DatabaseSync, source: DatabaseSync, board: Board) {
   for (const b of bindings(db)) {
-    if (b.project && !board.projects.some(p => p.monitoring && p.id === b.project)) stop(db, b.slot);
+    if (!b.project) continue;
+    const project = board.projects.find(p => p.monitoring && p.id === b.project);
+    if (!project && db.prepare("SELECT 1 FROM automatic WHERE enabled=1").get()) {
+      db.prepare("INSERT OR IGNORE INTO excluded VALUES(?)").run(b.project);
+      suspend(db, b.slot, "この PC のみ");
+    } else if (!project) stop(db, b.slot);
+    else if (project.localOnly || db.prepare("SELECT 1 FROM excluded WHERE project=?").get(b.project)) {
+      if (b.warning !== "この PC のみ") suspend(db, b.slot, "この PC のみ");
+    } else if (b.warning === "この PC のみ") {
+      db.prepare("UPDATE binding SET status=CASE WHEN (SELECT paused FROM automatic)=1 THEN 'paused' ELSE 'active' END,warning='' WHERE slot=?").run(b.slot);
+    }
   }
   const lost = db.prepare(`SELECT slot FROM binding WHERE status='active'
     AND mapped != (SELECT count(*) FROM aliases a WHERE a.slot=binding.slot)`).all();

@@ -1,3 +1,4 @@
+import { projects } from "./automatic.ts";
 import { graphWorker } from "./graphs.ts";
 import { eventBatch } from "./timeline.ts";
 import type { DatabaseSync } from "node:sqlite";
@@ -20,6 +21,7 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
   let timer: NodeJS.Timeout | undefined;
   let controller: AbortController | undefined;
   let dueTimer: NodeJS.Timeout | undefined;
+  const registration = projects(db, service.confirmed, file, key);
   const diagnose = (message: string) => {
     try { db.prepare("UPDATE sender SET warning=?").run(message); }
     catch { /* 同期 DB の障害は元の DB に書き込まない。 */ }
@@ -47,6 +49,9 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
     let retry: string | null = null;
     try {
       if (identity(file) !== key.fileId) { diagnose("元の DB が変わりました。再登録してください"); return; }
+      await registration.scan();
+      if (closed) return;
+      if (!registration.ready()) { plan(); return; }
       const item = prepare(db, source, service.confirmed(), Date.now());
       const due = db.prepare("SELECT min(due) AS n FROM delayed WHERE done=0").get()?.n;
       clearTimeout(dueTimer);
@@ -101,7 +106,7 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
   async function sendEvents() {
     if (closed || history || Date.now() < historyAfter) return;
     try {
-      if (identity(file) !== key.fileId || db.prepare("SELECT 1 FROM binding WHERE status='retiring'").get()) return;
+      if (!registration.ready() || identity(file) !== key.fileId || db.prepare("SELECT 1 FROM binding WHERE status='retiring'").get()) return;
       const now = Date.now();
       for (const [slot, until] of deferred) if (until <= now) deferred.delete(slot);
       const body = eventBatch(db, key.deviceId, [...deferred.keys()]);
@@ -129,18 +134,19 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: BoardSer
     } catch { historyAfter = Date.now() + 10000; }
     finally { history = undefined; }
   }
-  const graphs = graphWorker(db, service, file, key);
+  const graphs = graphWorker(db, service, file, key, registration.ready);
   const timeline = setInterval(() => void sendEvents(), 3000);
   const tick = setInterval(change, 30000);
   service.changes.on("change", change);
   change();
   return {
     changed(cancel: boolean) {
-      if (cancel) { graphs.cancel(); history?.abort(); controller?.abort(); after = 0; }
+      if (cancel) { registration.reset(); graphs.cancel(); history?.abort(); controller?.abort(); after = 0; }
       change();
     },
     close() {
       closed = true;
+      registration.close();
       graphs.close();
       controller?.abort();
       history?.abort();
