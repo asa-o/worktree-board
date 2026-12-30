@@ -1,4 +1,6 @@
-import { CheckCircle2, CircleDashed, GitBranch, House } from "lucide-react";
+import { isWaiting, type Session } from "../board/model.ts";
+import { states } from "./labels.ts";
+import { CheckCircle2, CircleAlert, LoaderCircle, CircleDashed, GitBranch, House } from "lucide-react";
 import type { Reading } from "./model.ts";
 import { labels } from "../git/labels.ts";
 
@@ -22,4 +24,16 @@ export function Changes({ value: c }: { value: Reading["changes"] }) {
     <dt>未追跡</dt><dd>{c.untracked}項目</dd>
     <dt>内訳</dt><dd>競合 {c.conflicts}件 ・ 改名 {c.renamed}件</dd>
   </dl> : null;
+}
+
+export function Waiting({ label }: { label: string }) {
+  return <span className="signal waiting"><CircleAlert aria-hidden="true" />{label}</span>;
+}
+
+export function SessionState({ state, archived = false }: { state: Session["state"]; archived?: boolean }) {
+  const label = states[state];
+  return <span className={"state " + state}>
+    {!archived && state === "running" ? <span className="signal working"><LoaderCircle aria-hidden="true" />{label}</span> :
+      !archived && (state === "permission" || isWaiting(state)) ? <Waiting label={label} /> : label}
+  </span>;
 }

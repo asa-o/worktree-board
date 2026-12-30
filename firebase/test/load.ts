@@ -52,10 +52,12 @@ async function inspectHistory(page: import("playwright-core").Page, pcs: { pc: R
     const groups = await project.locator("option").evaluateAll(options => options.map(o => (o as HTMLOptionElement).value));
     assert.equal(groups.length, 4);
     for (let i = 0; i < 12; i++) {
-      const group = groups[i % groups.length]!;
+      const group: string = groups[i % groups.length]!;
       const start = Date.now();
-      if (i === 0) await page.getByRole("button", { name: "Git 履歴", exact: true }).click();
-      else await project.selectOption(group);
+      if (i === 0) {
+        await page.getByRole("button", { name: "Git 履歴", exact: true }).click();
+        assert.equal(await project.inputValue(), group, "全プロジェクトからは先頭のプロジェクトの履歴を開く");
+      } else await project.selectOption(group);
       await Promise.all(pcs.map(async ({ pc }) => {
         const slot = Object.keys(pc.body.groups).find(id => pc.body.groups[id] === group)!;
         await page.locator('.comparisons .commit-line[id^="' + slot + '-"]').first().waitFor({ timeout: 45000 });

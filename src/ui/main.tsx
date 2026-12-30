@@ -1,21 +1,22 @@
 import { fromLocal, pick } from "../board-view/model.ts";
-import { Priority } from "../board-view/Reading.tsx";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { Brand, Labels, ListInfo, ListRow, Metric, useMotion, wideScreen } from "../board-view/List.tsx";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Activity, CheckCircle2, CircleHelp, GitBranch, GitGraph, GitMerge, History, LayoutGrid, ListFilter,
-  FolderMinus, Monitor, Plus, Radio, RefreshCw, Search, Settings2, TriangleAlert, X,
+  Activity, CheckCircle2, GitBranch, GitGraph, GitMerge, History, LayoutGrid, ListFilter,
+  Bell, FolderMinus, LogOut, Monitor, MonitorSmartphone, Plus, Radio, RefreshCw, Search, Settings2, TriangleAlert, X,
 } from "lucide-react";
 import type { Board, BoardRow, Project } from "../board/model.ts";
 import { reasons } from "../git/labels.ts";
-import { animateOnOpen, useBoard } from "./api.ts";
+import { animateOnOpen, embedded, notifyHost, useBoard } from "./api.ts";
+import { ShareControl } from "./Sharing.tsx";
 import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
 import { Inspector, InspectorHead, MainBadge, ProjectMark, Result } from "./Detail.tsx";
 import { GitHistory, WorktreeGraph } from "./GitHistory.tsx";
 import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
 import {
-  branchName, categories, changed, changes, changeText, clock, initial, isMain, isTargetBranch,
-  loadFilters, monthDay, orders, products, scopes, select, stages, stamp, type Filters,
+  branchName, categories, changed, changes, changeText, initial, isTargetBranch,
+  loadFilters, orders, products, select, stages, type Filters,
 } from "./view.ts";
 import "./style.css";
 import { MemoButton, Memos } from "./Memos.tsx";
@@ -24,29 +25,8 @@ import { CandidateBar, Cleanup, type Selection } from "./Cleanup.tsx";
 type Filter = (patch: Partial<Filters>) => void;
 type View = ReturnType<typeof select>;
 const icons = [LayoutGrid, TriangleAlert, Activity, GitMerge, CheckCircle2, FolderMinus];
-function media(query: string) {
-  const condition = matchMedia(query);
-  return {
-    subscribe(render: () => void) {
-      condition.addEventListener("change", render);
-      return () => condition.removeEventListener("change", render);
-    },
-    matches: () => condition.matches,
-  };
-}
-const wideScreen = media("(min-width: 1201px)");
-const reduceMotion = media("(prefers-reduced-motion: reduce)");
-type Motion = "auto" | "on" | "off";
-function loadMotion(): Motion {
-  if (animateOnOpen) return "on";
-  try {
-    const motion = localStorage.getItem("board.motion");
-    if (motion === "on" || motion === "off") return motion;
-  } catch { /* 保存できない場合は端末の設定を使う。 */ }
-  return "auto";
-}
-
-function Navigation({ board, view, filter, filters, register, settings, graphId, showGraph }: {
+function Navigation({ board, view, filter, filters, register, settings, graphId, showGraph, sharing, editing }: {
+  sharing: () => void; editing: boolean;
   board: Board; view: View; filter: Filter; filters: Filters; register: () => void; settings: () => void;
   graphId: string | null; showGraph: (id: string | null) => void;
 }) {
@@ -62,7 +42,7 @@ function Navigation({ board, view, filter, filters, register, settings, graphId,
     else filter({ project: id });
   }
   return <nav aria-label="ボード">
-    <div className="brand"><GitBranch />Worktree Board</div>
+    <Brand />
     <div className="switch">
       <button aria-pressed={!graph && !filters.history} onClick={() => showList(false)}><GitBranch />ワークツリー</button>
       <button aria-pressed={graph} onClick={() => showGraph(
@@ -90,12 +70,20 @@ function Navigation({ board, view, filter, filters, register, settings, graphId,
         <Settings2 /><span><span>プロジェクト</span>設定</span>
       </button>
     </div>
+    <div className="sharing-tools">
+      <ShareControl settings={sharing} editing={editing} />
+      {embedded && <div className="pc-links">
+        <button onClick={() => notifyHost("all")}><MonitorSmartphone />全 PC</button>
+        <button onClick={() => notifyHost("notices")}><Bell />通知</button>
+        <button onClick={() => notifyHost("logout")} title="ログアウト" aria-label="ログアウト"><LogOut /></button>
+      </div>}
+    </div>
     <div className="connections">
       <h2>連携状態</h2>
       {(["claude", "codex"] as const).map(source =>
         <p key={source}>{products[source]}<span data-status={connection(board.reception, source)}>
           {connection(board.reception, source)}</span></p>)}
-      <p><Monitor />ローカル環境</p>
+      <p><Monitor />この PC</p>
     </div>
   </nav>;
 }
@@ -104,11 +92,8 @@ function Metrics({ filters, view, filter }: { filters: Filters; view: View; filt
   return <div className={filters.history ? "metrics" : "metrics current"} role="group" aria-label="分類">
     {categories.map((category, i) => {
       if (category === "削除候補" && filters.history) return null;
-      const Icon = icons[i]!;
-      return <button key={category} aria-pressed={category === filters.category} onClick={() => filter({ category })}>
-        <span>{category}<b>{view.counts[i]}</b></span>
-        <span className={"tile color" + i}><Icon /></span>
-      </button>;
+      return <Metric key={category} label={category} count={view.counts[i]!} index={i} Icon={icons[i]!}
+        selected={category === filters.category} choose={() => filter({ category })} />;
     })}
   </div>;
 }
@@ -138,48 +123,13 @@ function Controls({ filters, view, filter }: { filters: Filters; view: View; fil
   </div>;
 }
 
-function ListInfo({ filters, view, filter, motion, setMotion, reduced }: {
-  filters: Filters; view: View; filter: Filter; motion: Motion; setMotion: (value: Motion) => void; reduced: boolean;
-}) {
-  const [explain, setExplain] = useState(false);
-  return <>
-    <div className="list-info">
-      <span role="status">{view.rows.length}件を表示　/　全 {view.counts[0]}件</span>
-      <button className="order-help" aria-expanded={explain} aria-controls="order-guide" onClick={() => setExplain(!explain)}>
-        <CircleHelp />優先順位の基準
-      </button>
-      {!filters.history && <label className="motion-setting">状態の動き
-        <select value={motion} onChange={e => setMotion(e.target.value as Motion)}>
-          <option value="auto">自動（{reduced ? "オフ" : "オン"}）</option>
-          <option value="on">オン</option>
-          <option value="off">オフ</option>
-        </select>
-      </label>}
-      <div className="scope" role="group" aria-label="作業場所の種類">
-        {scopes.map(scope => <button key={scope} aria-pressed={scope === filters.scope}
-          onClick={() => filter({ scope })}>{scope}</button>)}
-      </div>
-    </div>
-    <div id="order-guide" hidden={!explain}>
-      <p>要確認の理由から、各行に当てはまる最も高い順位を自動で付けます。</p>
-      <ol>
-        <li>競合・複数セッションの同時稼働・検証失敗</li>
-        <li>回答待ち・操作待ち・承認要求・レビューなどの判断待ち・取り込み待ち</li>
-        <li>Git の状態や報告との食い違い</li>
-        <li>報告なし・長期停滞・更新途絶</li>
-      </ol>
-      <p>「要確認を優先」では、同じ順位なら{filters.history ? "記録" : "最終活動"}が新しい順に並び、要確認のない行は最後に並びます。</p>
-    </div>
-  </>;
-}
-
 function Row({ row, project, selected, choose }: {
   row: BoardRow; project: Project; selected: boolean; choose: (id: string) => void;
 }) {
   const { snapshot: s, id } = row;
   const task = row.progress?.task;
   const value = fromLocal(row);
-  const { at, main } = value;
+  const { main } = value;
   const rowClass = main ? "grid row main-tree" : "grid row";
   if (s.integration.reason === "inspecting") return <div className={rowClass} aria-busy="true">
     <span className="feature"><small className="caption">{main && <MainBadge />}{project.name}</small>
@@ -188,30 +138,8 @@ function Row({ row, project, selected, choose }: {
     <span className="comparison"><small>先端</small><code>{s.head?.slice(0, 12) ?? "なし"}</code></span>
     <span className="change">取得中</span>
   </div>;
-  function move(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    const current = event.currentTarget.closest(".candidate-row") ?? event.currentTarget;
-    const next = event.key === "ArrowUp" ? current.previousElementSibling : current.nextElementSibling;
-    if (next instanceof HTMLButtonElement) next.focus();
-    else next?.querySelector<HTMLButtonElement>(".row")?.focus();
-  }
-  return <button id={id} className={rowClass} aria-pressed={selected} onClick={event => {
-    choose(id);
-    if (event.detail === 0 && wideScreen.matches()) {
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".inspector-head .icon")?.focus());
-    }
-  }} onKeyDown={move}>
-    <span className="feature">
-      <small className={task && !main ? "mobile" : "caption"}>
-        {main && <MainBadge />}{s.bare ? "管理用リポジトリ" : task ? "機能名" : "先端の件名"}
-      </small>
-      <strong>{value.title}</strong>
-      <span className="branch"><ProjectMark project={project} />
-        <span>{project.name}{!s.bare && <><span className="slash"> / </span><code>{branchName(s)}</code></>}</span>
-      </span>
-      <Priority value={value} />
-    </span>
+  return <ListRow value={value} id={id} selected={selected} choose={() => choose(id)} project={project.name}
+    caption={s.bare ? "管理用リポジトリ" : task ? undefined : "先端の件名"}>
     {s.bare ? <span className="bare">作業ファイルなし</span> : <>
       <ActivityCell row={row} />
       <span className="comparison">
@@ -226,10 +154,7 @@ function Row({ row, project, selected, choose }: {
         <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
       </span>
     </>}
-    {at ? <time className="row-time" dateTime={at} title={value.basis + " " + stamp(at)}>
-      <span>{monthDay(at)}</span> {clock(at)}
-    </time> : <span className="row-time" title="活動日時が不明です">—</span>}
-  </button>;
+  </ListRow>;
 }
 
 function Empty({ board, filters, reset, register }: {
@@ -259,10 +184,7 @@ function App() {
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
   const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
-  const reduced = useSyncExternalStore(reduceMotion.subscribe, reduceMotion.matches);
-  const [motion, setMotion] = useState(loadMotion);
-  const animate = motion === "auto" ? !reduced : motion === "on";
-  const [dialog, setDialog] = useState<"register" | "settings" | null>(null);
+  const [dialog, setDialog] = useState<"register" | "settings" | "sharing" | null>(null);
   const [draft, setDraft] = useState(emptyRegistration);
   const [memoScope, openMemos] = useState<string | null>(null);
   const [cleanup, review] = useState<Selection | null>(null);
@@ -272,11 +194,7 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
   const previousFilters = useRef(filters);
   const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, graphId === null ? selected ?? null : null);
-  const connected = !!board;
-  useEffect(() => {
-    if (!connected) return;
-    try { localStorage.setItem("board.motion", motion); } catch { /* このタブでは切り替えられる。 */ }
-  }, [connected, motion]);
+  const motion = useMotion(!!board, animateOnOpen);
   const view = board && select(board, filters);
   const candidates = !filters.history && filters.category === "削除候補";
   const visible = candidates && view ? view.rows.map(r => r.id) : [];
@@ -355,11 +273,12 @@ function App() {
   const warning = error || message || (board.maintenanceFailed ? "期限を過ぎた記録を整理できません。保存先と空き容量を確認してください。" :
     board.failed ? "再取得に失敗しました。前回の記録を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
-  return <div className="layout" data-motion={animate && !filters.history ? "on" : "off"} onKeyDown={event => {
+  return <div className="layout" data-motion={motion.animate && !filters.history ? "on" : "off"} onKeyDown={event => {
     if (event.key === "Escape" && wide && selected && !graph && !dialog && !diagnosis && !cleanup && memoScope === null &&
         event.target !== document.getElementById("search")) close();
   }}>
     <Navigation board={board} view={view} filters={filters} filter={filter} register={register} settings={() => setDialog("settings")}
+      sharing={() => setDialog("sharing")} editing={!!dialog}
       graphId={graph ? graphProject?.id ?? "" : null} showGraph={showGraph} />
     {graph ? <GitHistory key={graphProject?.id} project={graphProject} wide={wide} obscured={!!dialog} register={register}
       openMemos={() => openMemos(graphProject?.id ?? "")} /> : <main>
@@ -384,13 +303,11 @@ function App() {
       <div className={selected ? "content selected" : "content"}>
         <div className="panel list">
           <Controls filters={filters} view={view} filter={filter} />
-          <ListInfo filters={filters} view={view} filter={filter} motion={motion} setMotion={setMotion} reduced={reduced} />
+          <ListInfo {...motion} history={filters.history} count={view.rows.length} total={view.counts[0]!}
+            selected={filters.scope} choose={scope => filter({ scope })} />
           {visible.length > 0 && <CandidateBar ids={visible} checked={picked} change={check}
             review={() => review({ mode: "candidates", ids: picked })} />}
-          <div className={candidates ? "grid labels candidate-labels" : "grid labels"}>
-            <span>機能名 / ブランチ</span><span>担当 / 段階</span>
-            <span>取り込み / 先端</span><span>未コミット</span><span>{filters.history ? "記録" : "最終活動"}</span>
-          </div>
+          <Labels candidates={candidates} history={filters.history} />
           <div className="rows" aria-label="作業場所の一覧">
             {view.rows.map(row => {
               const project = view.projects.get(row.projectId)!;
@@ -417,7 +334,7 @@ function App() {
     </main>}
     {dialog === "register" && <Registration initial={draft} busy={board.scanning} save={save}
       dismiss={value => { setDraft(value); dismiss(); }} />}
-    {dialog === "settings" && <Settings projects={board.projects} current={graph ? graphProject?.id ?? "" : filters.project} register={register}
+    {(dialog === "settings" || dialog === "sharing") && <Settings sharing={dialog === "sharing"} projects={board.projects} current={graph ? graphProject?.id ?? "" : filters.project} register={register}
       retention={board.retention} inactivityDays={board.inactivityDays} busy={board.scanning}
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
       close={dismiss} save={save} />}

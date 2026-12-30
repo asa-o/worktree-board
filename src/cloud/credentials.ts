@@ -32,13 +32,19 @@ const schema = z.strictObject({
 });
 export type Credentials = z.infer<typeof schema>;
 
+export function configuredTarget(local = process.env.LOCALAPPDATA) {
+  if (!local) return;
+  const path = join(local, "WorktreeBoard/firebase/production/firebase-target.json");
+  if (!existsSync(path)) return;
+  return production.parse(JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
+}
+
 export function paths(file: string, local = process.env.LOCALAPPDATA) {
   if (file === ":memory:" || !local) throw new Error("共有には永続 DB が必要です");
-  const root = join(local, "WorktreeBoard/firebase");
-  const state = join(root, "state", hash(realpathSync.native(file).toLowerCase()));
-  const config = production.safeParse(JSON.parse(readFileSync(join(root, "production/firebase-target.json"), "utf8").replace(/^\uFEFF/, "")));
-  if (!config.success) throw new Error("接続先が不正です");
-  return { state, target: config.data, fileId: identity(file) };
+  const state = join(local, "WorktreeBoard/firebase/state", hash(realpathSync.native(file).toLowerCase()));
+  const target = configuredTarget(local);
+  if (!target) throw new Error("接続先がありません");
+  return { state, target, fileId: identity(file) };
 }
 
 export function credentials(state: string, target: Target, fileId: string, create: boolean) {

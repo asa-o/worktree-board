@@ -9,6 +9,114 @@ import { example } from "./identity.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { first as firstNotice } from "../../src/remote/seen.ts";
+import { samples } from "../../test/board-fixture.ts";
+import { serve } from "../../src/board/server.ts";
+import { localShare } from "../../src/cloud/local.ts";
+import { openBoard } from "../../src/git/database.ts";
+import { createLab } from "../../src/probe/lab.ts";
+
+test("Firebase の起動 URL で PC の一覧を開き、共有を切り替えて全 PC と往復する", async t => {
+  const home = userInfo().homedir;
+  await login();
+  const browser = await chromium.launchPersistentContext(join(process.cwd(), "computer"), {
+    channel: "chrome", headless: true, locale: "ja-JP", timeout: 15000, timezoneId: "Asia/Tokyo",
+    env: { ...process.env, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData/Local"), APPDATA: join(home, "AppData/Roaming") },
+  });
+  const lab = createLab();
+  const path = join(lab.data, "sample.sqlite");
+  const source = openBoard(path);
+  let stop = async () => {};
+  t.after(async () => { await browser.close(); await stop(); source.close(); lab.close(); });
+  const service = samples(t, true, source);
+  const folder = join(lab.data, "WorktreeBoard/firebase/production");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "firebase-target.json"), JSON.stringify({ projectId: "fictional-board", region: "asia-northeast1" }));
+  const sharing = localShare(path, service.confirmed, () => ({ close() {}, changed() {} }), lab.data);
+  const server = await serve(service, 0, undefined, sharing.api, origin);
+  stop = async () => { await server.close(); sharing.close(); };
+  const project = service.confirmed().projects[0]!.id;
+  const slot = sharing.api({ kind: "prepare", project, allow: [] }).pending!.slots[0]!.slotId;
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.name));
+  page.on("request", r => {
+    if (new URL(r.url()).origin === server.origin) return;
+    const body = r.url().split("#")[0] + JSON.stringify(r.headers()) + r.postData();
+    if (body.includes(server.token) || body.includes(new URL(server.launch).hash.slice(1)) ||
+        body.includes(project) || body.includes("録音中のタイマー")) errors.push("PC の情報が外部へ送信されました");
+  });
+  await page.goto(server.launch);
+  const popup = page.waitForEvent("popup");
+  await page.getByText("Google でログイン").click();
+  const picker = await popup;
+  await picker.bringToFront();
+  await picker.waitForLoadState("load");
+  await Promise.all([picker.waitForEvent("close", { timeout: 30000 }),
+    picker.getByText("demo-owner-only@example.invalid").first().click()]);
+  await page.bringToFront();
+  const board = page.frameLocator(".computer-frame");
+  const toggle = board.getByRole("switch", { name: "この PC のデータ共有" });
+  await board.getByRole("button", { name: "共有 オフ" }).click();
+  const settings = board.getByRole("dialog");
+  assert.equal(sharing.api().bindings[0]?.status, "waiting");
+  const open = page.waitForEvent("popup");
+  await settings.getByRole("button", { name: "登録と通知の管理画面を開く" }).click();
+  const manager = await open;
+  await manager.getByLabel("管理用の引換コード").waitFor();
+  await manager.close();
+  await page.bringToFront();
+  await settings.getByText("管理画面で許可済み・送信開始").click();
+  await settings.locator('[role=switch][aria-checked=true]').waitFor();
+  await settings.getByRole("button", { name: "設定を閉じる" }).click();
+  await toggle.waitFor();
+  assert.equal(page.url(), origin + "/");
+  assert.equal(await board.locator(".row").count(), 104);
+  const out = join(import.meta.dirname, "../../.local/remote");
+  mkdirSync(out, { recursive: true });
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 980 : 850 });
+    await toggle.waitFor();
+    assert.equal(await board.locator("body").evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    if (width === 1440) await board.locator(".inspector").getByText("判定根拠").waitFor();
+    if (width !== 320) await page.screenshot({ path: join(out, width === 1440 ? "pc.png" : "pc-narrow.png") });
+    if (width === 1440) await board.getByRole("button", { name: "詳細を閉じる" }).click();
+  }
+  assert.equal(await toggle.getAttribute("aria-checked"), "true");
+  await toggle.click();
+  await board.locator('[role=switch][aria-checked=false]').waitFor();
+  assert.equal(sharing.api().bindings[0]?.status, "paused");
+  await page.reload();
+  await board.locator('[role=switch][aria-checked=false]').waitFor();
+  await toggle.click();
+  await board.locator('[role=switch][aria-checked=true]').waitFor();
+  assert.equal(sharing.api().bindings[0]?.slot, slot);
+  await board.getByRole("button", { name: "共有設定", exact: true }).click();
+  await settings.getByText("共有を解除", { exact: true }).click();
+  await settings.getByText("キャンセル", { exact: true }).click();
+  await settings.getByRole("button", { name: "設定を閉じる" }).click();
+  await board.getByRole("button", { name: "全 PC" }).click();
+  await page.getByRole("button", { name: "ワークツリー" }).waitFor();
+  assert.equal(await page.getByRole("switch").count(), 0);
+  await page.getByRole("button", { name: "この PC", exact: true }).click();
+  await toggle.waitFor();
+  // 起動 URL を直接開かなかったタブでも、本人が URL を入力すれば同じ画面に接続できる。
+  const viewer = await browser.newPage();
+  viewer.setDefaultTimeout(10000);
+  await viewer.goto(origin);
+  await viewer.getByRole("button", { name: /この PC\s*を接続/ }).click();
+  assert.equal(await viewer.locator(".computer-frame").count(), 0);
+  await viewer.getByLabel("起動 URL", { exact: true }).fill(server.launch);
+  await viewer.getByRole("button", { name: "接続する", exact: true }).click();
+  await viewer.frameLocator(".computer-frame").locator('[role=switch][aria-checked=true]').waitFor();
+  await viewer.close();
+  await page.bringToFront();
+  await board.getByRole("button", { name: "ログアウト" }).click();
+  await page.getByText("Google でログイン").waitFor();
+  assert.equal(await page.locator("iframe.computer-frame").count(), 0);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("board.pc") === null), true);
+  assert.deepEqual(errors, []);
+});
 
 async function verifyLogout(page: Page) {
   const id = randomUUID();
@@ -19,7 +127,7 @@ async function verifyLogout(page: Page) {
       async unsubscribe() { sessionStorage.setItem("unsubscribed", "yes"); return true; },
     }) });
   }, id);
-  await page.getByText("ログアウト").click();
+  await page.getByRole("button", { name: "ログアウト" }).click();
   await page.getByText("Google でログイン").waitFor();
   await page.waitForFunction(() => sessionStorage.getItem("unsubscribed") === "yes");
   assert.deepEqual(await page.evaluate(() => [
@@ -44,7 +152,9 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   const popup = page.waitForEvent("popup");
   await page.getByText("Google でログイン").click();
   const picker = await popup;
-  await Promise.all([picker.waitForEvent("close", { timeout: 15000 }),
+  await picker.bringToFront();
+  await picker.waitForLoadState("load");
+  await Promise.all([picker.waitForEvent("close", { timeout: 30000 }),
     picker.getByText("demo-owner-only@example.invalid").first().click()]);
   await page.bringToFront();
   async function manage() {
@@ -93,7 +203,13 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
     if (viewing && r.url().includes("/owner/") && r.method() === "POST" && !r.url().endsWith("/v2/queries")) edits.push(r.method());
   });
   await page.goto(origin);
-  await page.getByRole("button", { name: "作業", exact: true }).click();
+  await page.getByRole("button", { name: "ワークツリー", exact: true }).click();
+  await page.getByRole("button", { name: /この PC\s*を接続/ }).click();
+  await page.getByLabel("起動 URL", { exact: true }).fill("https://example.invalid/#pc=1234." + "a".repeat(43));
+  await page.getByRole("button", { name: "接続する", exact: true }).click();
+  await page.getByText(/このサイト用/).waitFor();
+  assert.equal(await page.locator(".computer-frame").count(), 0);
+  await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
   await page.getByText("再取得").click();
   const first = page.locator(".work-row").first();
   await first.waitFor();
@@ -110,7 +226,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
     if (width === 1440) await page.screenshot({ path: join(out, "remote.png") });
     await page.getByText("再取得").click();
     await page.locator(".detail").getByText("地図のラベルを読みやすくする").waitFor();
-    await page.getByText("一覧へ戻る").click();
+    await page.getByRole("button", { name: "一覧へ戻る" }).click();
   }
   // 併存する停止済みのセッションは稼働中として強調しない。
   const mixed = { ...rows[1]!, activity: [...rows[1]!.activity, { ...rows[1]!.activity[0]!, state: "stopped" }] };
@@ -126,7 +242,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
   await page.getByText("現在の作業を見る").click();
   await page.locator(".detail").waitFor();
   await page.getByText("Git ツリー").click();
-  await page.getByText("一覧へ戻る").click();
+  await page.getByRole("button", { name: "一覧へ戻る" }).click();
   await page.waitForFunction(id => document.activeElement?.id === "current-" + id, id);
   assert.equal((await (await call(token, "summary")).json()).unread, 1);
   await page.getByText("通知一覧へ").click();
@@ -166,7 +282,7 @@ test("本人用画面は架空のログインを使用。狭幅・広幅で登�
     await Promise.all([choice.waitForEvent("close", { timeout: 15000 }),
       choice.getByText("demo-owner-only@example.invalid").first().click()]);
     await second.bringToFront();
-    await second.getByText("ログアウト").waitFor();
+    await second.getByRole("button", { name: "ログアウト" }).waitFor();
     await second.getByText("通知履歴").waitFor();
     await second.getByText("現在の作業を見る").click();
   } catch (error) {

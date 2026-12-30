@@ -1,10 +1,12 @@
+import { SessionState, Waiting } from "../board-view/Reading.tsx";
+export { Waiting };
 import { useState } from "react";
-import { Activity, Check, CircleAlert, LoaderCircle, Radio, Undo2, X } from "lucide-react";
+import { Activity, Check, Radio, Undo2, X } from "lucide-react";
 import { isAction, isWaiting, type Board, type BoardRow, type Detail, type Reception, type Session } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
 import type { Save } from "./api.ts";
 import { Modal } from "./Settings.tsx";
-import { included, live, notifications, primary, products, sessionStates, stages, stamp, states } from "./view.ts";
+import { included, live, notifications, primary, products, sessionStates, stages, stamp } from "./view.ts";
 
 const issues = {
   write: "受信箱への保存失敗", busy: "同時受信の待機時間超過", timeout: "受信時間超過",
@@ -47,18 +49,6 @@ export function Diagnostics({ board, close }: { board: Board; close: () => void 
     })}
     <p>報告なしは、終了した応答のうち同じ参照の報告が届いていない件数です。通知だけでは原因を特定できません。登録先と、元の製品でフックと MCP の有効化・信頼状態を確認してください。</p>
   </Modal>;
-}
-
-export function Waiting({ label }: { label: string }) {
-  return <span className="signal waiting"><CircleAlert aria-hidden="true" />{label}</span>;
-}
-
-function SessionState({ state, archived = false }: { state: Session["state"]; archived?: boolean }) {
-  const label = states[state];
-  return <span className={"state " + state}>
-    {!archived && state === "running" ? <span className="signal working"><LoaderCircle aria-hidden="true" />{label}</span> :
-      !archived && (state === "permission" || isWaiting(state)) ? <Waiting label={label} /> : label}
-  </span>;
 }
 
 export function ActivityCell({ row }: { row: BoardRow }) {

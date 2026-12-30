@@ -7,8 +7,12 @@ export type Route = ReturnType<typeof initial>;
 type Point = { page: Route; y: number; focus: string; scroll?: Record<string, number> };
 
 // ブラウザには使い捨ての番号だけを渡す。再読み込み・別ユーザーには引き継がない。
-export function useNavigation() {
-  const [page, set] = useState(initial);
+export function useNavigation(computer = false) {
+  const [page, set] = useState(() => {
+    const page = initial();
+    if (computer && !page.notice) page.tab = "この PC";
+    return page;
+  });
   const stack = useRef<Point[]>([]), position = useRef(0);
   const token = useRef(crypto.randomUUID());
   function go(patch: Partial<Route>, replace = false) {

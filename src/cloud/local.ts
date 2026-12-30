@@ -11,7 +11,7 @@ import { credentials, hash, paths, type Credentials } from "./credentials.ts";
 import { extract } from "./extract.ts";
 import { sender } from "./sender.ts";
 import type { BoardService } from "../board/service.ts";
-import { bindings, openState, stop, transaction, type Binding } from "./state.ts";
+import { bindings, openState, setSharing, stop, transaction, type Binding } from "./state.ts";
 
 export interface LocalInfo {
   enabled: boolean; message?: string; pending?: Registration | ReturnType<typeof registration2.parse>; bindings: Binding[];
@@ -24,6 +24,7 @@ export function shareBoard(file: string, source: DatabaseSync, service: BoardSer
 const action = z.union([
   z.strictObject({ kind: z.enum(["preview", "prepare"]), project: repositoryId, allow: fields, options: options.default([]) }),
   z.strictObject({ kind: z.enum(["start", "stop"]), slot: id }),
+  z.strictObject({ kind: z.literal("sharing"), on: z.boolean() }),
 ]);
 
 export function localShare(file: string, board: () => Board,
@@ -75,11 +76,19 @@ export function localShare(file: string, board: () => Board,
             }));
           });
         }
+      } else if (a.kind === "sharing") {
+        const store = db;
+        if (!store || !bindings(store).some(b => b.status === "active" || b.status === "paused")) {
+          throw new RequestError(409, "共有するプロジェクトを先に登録してください。");
+        }
+        transaction(store, () => setSharing(store, a.on));
+        worker?.changed(true);
       } else if (db) {
         const store = db;
         transaction(store, () => {
           if (a.kind === "stop") stop(store, a.slot);
-          else store.prepare("UPDATE binding SET status='active' WHERE slot=? AND status='waiting'").run(a.slot);
+          else store.prepare(`UPDATE binding SET status=CASE WHEN EXISTS(SELECT 1 FROM binding WHERE status='paused')
+            THEN 'paused' ELSE 'active' END WHERE slot=? AND status='waiting'`).run(a.slot);
         });
         worker?.changed(a.kind === "stop");
       }

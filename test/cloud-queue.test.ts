@@ -7,7 +7,7 @@ import { boardVersion, openBoard } from "../src/git/database.ts";
 import { randomUUID } from "node:crypto";
 import { createLab } from "../src/probe/lab.ts";
 import { samples } from "./board-fixture.ts";
-import { bindings, openState } from "../src/cloud/state.ts";
+import { bindings, openState, setSharing, transaction } from "../src/cloud/state.ts";
 import { acknowledge, prepare, reject } from "../src/cloud/queue.ts";
 import { retryDelay } from "../src/cloud/sender.ts";
 
@@ -38,6 +38,42 @@ test("C1・C3 初回は共有枠の許可を死活だけで確認し、受領後
   assert.doesNotMatch(verify.body, /rows|git|activity|task/);
   f.ack(verify);
   assert.equal(JSON.parse(f.send()!.body).kind, "replace");
+});
+test("共有オフと旧版移行では再送と通知を止め、再開時に元の許可を再照合する", t => {
+  const f = setup(t);
+  f.current().prepare("INSERT INTO view_grant VALUES(?,?)").run(f.slot, JSON.stringify({
+    slotId: f.slot, fields: [], options: ["detail", "timeline"], rows: 26, omitted: 0,
+  }));
+  const first = f.send()!;
+  const body = JSON.parse(first.body);
+  f.ack(first);
+  assert.ok(eventBatch(f.current(), body.deviceId));
+  const old = f.send(300000)!;
+  f.current().exec("PRAGMA user_version=0");
+  f.restart();
+  assert.equal(bindings(f.current())[0]?.status, "paused");
+  assert.equal(f.send(10000), undefined);
+  assert.equal(eventBatch(f.current(), body.deviceId), undefined);
+  f.ack(old);
+  assert.equal(f.send(600000), undefined);
+  const switchTo = (on: boolean) => transaction(f.current(), () => setSharing(f.current(), on));
+  switchTo(true);
+  const check = f.send()!;
+  assert.equal(JSON.parse(check.body).kind, "pulse");
+  switchTo(false);
+  f.ack(check);
+  f.restart();
+  assert.equal(f.send(), undefined);
+  switchTo(true);
+  f.ack(f.send()!);
+  const latest = f.send()!;
+  assert.equal(JSON.parse(latest.body).rows[0].placeId, body.rows[0].placeId);
+  assert.deepEqual(JSON.parse(latest.body).signals, []);
+  f.ack(latest);
+  assert.deepEqual(eventBatch(f.current(), body.deviceId)?.items.slice(0, 2).map(e => e.kind), ["gap", "initial"]);
+  switchTo(false);
+  f.board.projects[0]!.monitoring = false;
+  assert.equal(JSON.parse(f.send()!.body).kind, "retire");
 });
 test("C5・C6 応答紛失、再起動、時刻だけの更新、5分再送と DB 巻き戻り", t => {
   const f = setup(t);

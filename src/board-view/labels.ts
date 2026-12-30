@@ -2,6 +2,7 @@ import type { Activity } from "../board/model.ts";
 import type { BoardReport, Stage } from "../contracts.ts";
 
 export const orders = ["要確認を優先", "最終活動順", "件名順"] as const;
+export const scopes = ["すべて", "メインのみ", "追加のみ"] as const;
 export const products = { claude: "Claude Code", codex: "Codex", user: "利用者" };
 export const stages: Record<Stage, string> = {
   unreported: "未報告", researching: "調査中", designing: "設計中", implementing: "実装中",

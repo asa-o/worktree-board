@@ -1,10 +1,54 @@
 import { optionLabels, options, type Option } from "../cloud-contract/view.ts";
 import { useEffect, useState } from "react";
+import { Cloud, CloudOff, SlidersHorizontal } from "lucide-react";
 import type { Project } from "../board/model.ts";
 import type { LocalInfo } from "../cloud/local.ts";
 import type { Field } from "../cloud-contract/sync.ts";
 import { fieldLabels } from "../cloud-contract/labels.ts";
-import { api } from "./api.ts";
+import { api, embedded, notifyHost } from "./api.ts";
+
+function Switch({ data, busy, update }: { data: LocalInfo; busy: boolean; update: (input: object) => void }) {
+  const on = data.bindings.some(b => b.status === "active");
+  const count = data.bindings.filter(b => b.status === "active" || b.status === "paused").length;
+  return <button type="button" role="switch" aria-label="この PC のデータ共有" aria-checked={on}
+    className="share-switch" disabled={busy} title={"許可済みの" + count + "件の送信を" + (on ? "停止" : "再開") + "します。共有済みデータは残ります。"}
+    onClick={() => update({ kind: "sharing", on: !on })}>
+    {on ? <Cloud /> : <CloudOff />}共有 {on ? "オン" : "オフ"}<span aria-hidden="true" />
+  </button>;
+}
+
+export function ShareControl({ settings, editing }: { settings: () => void; editing: boolean }) {
+  const [data, set] = useState<LocalInfo>();
+  const [error, fail] = useState(false);
+  const [busy, wait] = useState(false);
+  useEffect(() => {
+    if (editing || busy) return;
+    let current = true;
+    function read() {
+      void api<LocalInfo>("sharing").then(value => { if (current) set(value); })
+        .catch(() => { if (current) set(undefined); });
+    }
+    read();
+    window.addEventListener("focus", read);
+    const timer = setInterval(() => { if (!document.hidden) read(); }, 15000);
+    return () => { current = false; window.removeEventListener("focus", read); clearInterval(timer); };
+  }, [editing, busy]);
+  async function change(input: object) {
+    wait(true); fail(false);
+    try { set(await api<LocalInfo>("sharing", input)); }
+    catch { fail(true); }
+    finally { wait(false); }
+  }
+  const ready = data?.bindings.some(b => b.status === "active" || b.status === "paused");
+  return <div className="share-control">
+    {ready && data ? <>
+      <Switch data={data} busy={busy} update={change} />
+      <button aria-label="共有設定" title="共有設定" onClick={settings}><SlidersHorizontal /></button>
+    </> : <button onClick={settings}><CloudOff />{data?.enabled ? "共有 オフ" : embedded ? "共有を確認" : "共有設定"}<SlidersHorizontal /></button>}
+    {(error || (data?.enabled && (data.message || data.bindings.some(b => b.status === "blocked")))) &&
+      <button className="share-error" onClick={settings}>{error ? "変更を確認できません" : "共有設定を確認"}</button>}
+  </div>;
+}
 
 export function Sharing({ projects }: { projects: Project[] }) {
   const [data, set] = useState<LocalInfo>();
@@ -13,6 +57,7 @@ export function Sharing({ projects }: { projects: Project[] }) {
   const valid = options.safeParse(extra).success;
   const [allow, change] = useState<Field[]>([]);
   const [error, fail] = useState("");
+  const [removing, remove] = useState("");
   const [busy, wait] = useState(false);
   async function update(input?: object) {
     wait(true); fail("");
@@ -21,19 +66,31 @@ export function Sharing({ projects }: { projects: Project[] }) {
     finally { wait(false); }
   }
   useEffect(() => { void update(); }, []);
+  const paused = data?.bindings.some(b => b.status === "paused");
   return <section className="sharing">
-    <p>共有先は本人用の Firebase です。監視中のプロジェクトごとに許可します。</p>
+    <p>この PC から本人用の Firebase に送るプロジェクトと項目を選びます。</p>
     {error && <p role="alert">{error}</p>}
     {data?.message && <p className="warning">{data.message}</p>}
     {data?.enabled && <>
+      {(paused || data.bindings.some(b => b.status === "active")) && <>
+        <Switch data={data} busy={busy} update={update} />
+        <p>設定は次回の起動にも引き継ぎます。オンの間は、ブラウザを閉じてもこの PC でボードが動いている限り送信が続きます。</p>
+        <p>オフにするとこの PC からの更新を止めます。共有済みのデータは残ります。オンに戻すと、オフ中の変更も含め、許可した現在の状態や Git 履歴を共有します。</p>
+      </>}
+      {embedded && <button className="secondary" onClick={() => notifyHost("manage")}>登録と通知の管理画面を開く</button>}
       {data.bindings.map(b => <div key={b.slot}>
         <strong>{projects.find(p => p.id === b.project)?.name}　{b.slot.slice(0, 8)}</strong>
-        <p>{{ waiting: "登録待ち", active: "共有中", retiring: "クラウドの解除待ち", blocked: "送信停止" }[b.status]}
+        <p>{{ waiting: "登録待ち", active: b.last ? "共有中" : "同期待ち", paused: "共有オフ", retiring: "クラウドの解除待ち", blocked: "送信停止" }[b.status]}
           {b.warning}　除外 {b.omitted} 件</p>
         {b.status === "waiting" && <button className="primary" disabled={busy}
-          onClick={() => update({ kind: "start", slot: b.slot })}>管理画面で許可済み・送信開始</button>}
-        {b.status !== "retiring" && <button className="danger" disabled={busy}
-          onClick={() => confirm("この枠の共有データと履歴を削除しますか？") && update({ kind: "stop", slot: b.slot })}>共有を解除</button>}
+          onClick={() => update({ kind: "start", slot: b.slot })}>管理画面で許可済み・{paused ? "オフのまま登録" : "送信開始"}</button>}
+        {b.status !== "retiring" && (removing !== b.slot ?
+          <button className="link" disabled={busy} onClick={() => remove(b.slot)}>共有を解除</button> :
+          <div><p className="warning">共有オフでも、この枠のデータと履歴の削除を Firebase に依頼します。元に戻せません。</p>
+            <button className="secondary" disabled={busy} onClick={() => remove("")}>キャンセル</button>
+            <button className="danger" disabled={busy} onClick={() => {
+              remove(""); void update({ kind: "stop", slot: b.slot });
+            }}>解除して削除</button></div>)}
       </div>)}
       {data.pending && <label>管理画面に貼り付ける登録情報
         <textarea readOnly rows={5} onFocus={e => e.currentTarget.select()} value={JSON.stringify(data.pending)} />

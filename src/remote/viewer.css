@@ -1,0 +1,81 @@
+[hidden] { display: none !important; }
+.sign-in { display: grid; place-items: center; min-height: 88dvh; }
+.sign-in article { display: grid; gap: 16px; overflow: hidden; padding: 24px; width: min(430px, 100%); }
+.sign-in .brand { padding: 20px 24px; background: var(--nav); margin: -24px -24px 8px; }
+.computer-frame { border: 0; display: block; width: 100%; height: 100dvh; }
+.banner { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 10; }
+.viewer a.secondary { display: inline-flex; align-items: center; text-decoration: none; gap: 7px; }
+.viewer .controls { flex-wrap: wrap; }
+.viewer .controls select { text-overflow: ellipsis; }
+.viewer .controls .tag { min-height: 38px; }
+.viewer .controls .search { min-width: 155px; }
+.viewer .list-footer, .viewer .line { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+.viewer .list-footer { padding: 8px 16px; }
+.viewer .work aside { min-width: 0; position: sticky; top: 12px; }
+.viewer .detail { overflow: auto; max-height: calc(100dvh - 24px); }
+.viewer .caption { flex-wrap: wrap; }
+.viewer .reading { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 12px; }
+.viewer .reading h3 { border-top: 1px solid var(--line); padding-top: 14px; }
+.viewer .reading small { display: block; }
+.viewer .reading .priority { margin-right: 6px; }
+.viewer dl.fields > div { display: contents; }
+.viewer .connections span { flex-shrink: 0; }
+.viewer .stack, .viewer .stack article, .viewer .comparisons article { display: grid; align-content: start; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.viewer .stack { margin: auto; max-width: 720px; }
+.viewer .notice, .viewer .stack article, .viewer .comparisons article, .viewer .pc-tabs button {
+  background: white; padding: 16px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); margin: 0;
+}
+.viewer .notice b, .viewer .reading button, .viewer .line button, .viewer .remote-graph > button { color: var(--teal); font-weight: 600; }
+.viewer .line button { padding: 8px; border-radius: 8px; }
+.viewer .line button[aria-pressed=true], .viewer .pc-tabs button[aria-pressed=true] { background: var(--teal); color: white; }
+.viewer .pc-tabs button { display: block; }
+.viewer .pc-tabs small { display: block; }
+.viewer .line select { max-width: 100%; }
+.viewer [role=alert], .settings [role=alert] { color: var(--warning); }
+@media (max-width: 1200px) {
+  .viewer .showing > section, .viewer main div:has(> .work.showing) > .metrics { display: none; }
+  .viewer .detail { max-height: none; }
+  .viewer .work aside { position: static; }
+}
+@media (max-width: 730px) {
+  .viewer .controls select { flex-basis: 27%; }
+  .viewer #extra select { flex-basis: 40%; }
+  .viewer .controls .tag { font-size: 11px; }
+  .viewer .controls .tag svg { display: none; }
+  .viewer .project-actions button:last-child > span { display: none; }
+  .viewer .head .actions { justify-content: end; }
+  .viewer .detail { padding-inline: 13px; }
+}
+@media (max-width: 380px) {
+  .viewer .project-actions button svg { width: 14px; }
+}
+@media (max-width: 940px) {
+  .viewer .project-actions button { width: auto; }
+  .viewer .line select[aria-label="履歴のプロジェクト"] { display: none; }
+}
+.journal > div { margin: 12px 0; padding-left: 12px; border-left: 3px solid #a7cbc5; }
+
+.pc-tabs, .comparisons { display: grid; gap: 14px; margin-top: 18px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.pc-tabs button { text-align: left; }
+.pc-tabs button[aria-pressed=true] small { color: white; }
+.pc-tabs small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.comparisons article:only-child { grid-column: 1/-1; }
+.comparisons h3 { position: sticky; top: 0; z-index: 2; background: white; padding: 6px; }
+.remote-graph { --teal: #0b7063; }
+.remote-graph .graph-scroll { overflow: auto; max-height: max(320px, 55dvh); background: #f6faf9; border-radius: 9px; }
+.remote-graph .commit-line { display: flex; align-items: center; border: none; border-radius: 0; text-align: left; background: transparent; font-weight: 500; }
+.remote-graph .commit-line:hover { background: #e3f2f0; }
+.remote-graph .commit-line .commit-refs { max-width: 44%; }
+.remote-graph .copy, .remote-graph .inspector-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.remote-graph .copy code { flex: 1; }
+.remote-graph .commit-detail { display: grid; gap: 12px; }
+.remote-graph .commit-detail dl { display: grid; grid-template-columns: 5em minmax(0,1fr); gap: 6px; }
+.remote-graph .more-commits { width: 100%; margin-top: 10px; }
+.remote-graph .commit-parent > button { text-align: left; overflow-wrap: anywhere; }
+.remote-graph .inspector-head { justify-content: space-between; }
+@media (max-width: 800px) {
+  .comparisons { grid-template-columns: minmax(0,1fr); }
+  .comparisons article:not(.visible) { display: none; }
+  .pc-tabs { gap: 6px; }
+  .pc-tabs button { padding: 8px; font-size: 14px; }
+}
