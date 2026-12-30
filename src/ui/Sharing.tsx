@@ -5,6 +5,7 @@ import type { Project } from "../board/model.ts";
 import type { LocalInfo } from "../cloud/local.ts";
 import type { Field } from "../cloud-contract/sync.ts";
 import { fieldLabels } from "../cloud-contract/labels.ts";
+import { permitLabel } from "./session.ts";
 import { api, embedded, enroll, notifyHost } from "./api.ts";
 
 function Switch({ data, busy, update }: { data: LocalInfo; busy: boolean; update: (input: object) => void }) {
@@ -68,6 +69,11 @@ export function Sharing({ projects }: { projects: Project[] }) {
     finally { wait(false); }
   }
   useEffect(() => { void update(); }, []);
+  useEffect(() => {
+    if (!data?.completing || busy) return;
+    const retry = setTimeout(() => { void update(); }, 3000);
+    return () => clearTimeout(retry);
+  }, [data?.completing, busy]);
   const candidates = projects.filter(p => !p.localOnly && !data?.excluded?.includes(p.id) && !data?.bindings.some(b => b.project === p.id));
   const paused = data?.bindings.some(b => b.status === "paused");
   return <section className="sharing">
@@ -75,23 +81,29 @@ export function Sharing({ projects }: { projects: Project[] }) {
     {error && <p role="alert">{error}</p>}
     {data?.message && <p className="warning">{data.message}</p>}
     {data?.enabled && <>
-      {embedded && !data.automatic && <article>
+      {data.completing && <p role="status">登録結果を確認しています。通信が戻ると同じ登録を再開します。</p>}
+      {embedded && !data.automatic && !data.completing && <article>
         <h3>監視中のプロジェクトを自動共有</h3>
         <p>新規対象 {candidates.length} 件　{candidates.map(p => p.name).join("、")}</p>
         <p>今後の追加分も対象です。表示名、機能名、ブランチ、比較先、稼働・待ち、段階、検証結果、Git 判定と件数、所在、最終活動と今後の推移を共有します。既存の許可と一時停止は維持します。</p>
         <p>秘密を完全には検出できません。ソース、メモ、パス、リモート URL は対象外です。</p>
+        {permitLabel ? <p>ログオン時の起動は Windows の通知領域で変更できます。</p> :
         <div className="share-fields">
           <label><input type="checkbox" checked={desktop} onChange={e => create(e.target.checked)} />デスクトップにショートカットを作成</label>
           <label><input type="checkbox" checked={logon} onChange={e => start(e.target.checked)} />Windows ログオン時にボードを起動</label>
-        </div>
+        </div>}
         <button className="primary" disabled={busy} onClick={async () => {
           wait(true); fail("");
           try {
             await enroll();
             await update();
-            if (desktop || logon) await api("shortcuts", { desktop, logon });
+            if (!permitLabel && (desktop || logon)) await api("shortcuts", { desktop, logon });
           }
-          catch (e) { fail((e as Error).message); }
+          catch (e) {
+            const latest = await api<LocalInfo>("sharing").catch(() => undefined);
+            if (latest) set(latest);
+            if (!latest?.completing) fail((e as Error).message);
+          }
           finally { wait(false); }
         }}>この PC で自動共有を使う</button>
       </article>}
@@ -132,7 +144,7 @@ export function Sharing({ projects }: { projects: Project[] }) {
               remove(""); void update({ kind: "stop", slot: b.slot });
             }}>解除して削除</button></div>)}
       </div>)}
-      {!data.automatic && <>
+      {!data.automatic && !data.completing && <>
       {data.pending && <label>管理画面に貼り付ける登録情報
         <textarea readOnly rows={5} onFocus={e => e.currentTarget.select()} value={JSON.stringify(data.pending)} />
       </label>}

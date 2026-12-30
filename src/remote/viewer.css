@@ -84,3 +84,9 @@
 .pc-connect form { gap: 12px; }
 .pc-connect form > button { white-space: normal; }
 .pc-code { color: var(--teal); font-size: 32px; letter-spacing: .16em; font-variant-numeric: tabular-nums; }
+.pc-connect .setup-buttons { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pc-connect .setup-buttons .link { color: var(--teal); margin-right: 0; }
+.pc-connect .setup-info ~ form { display: none; }
+.pc-connect .setup-buttons + form { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.setup-info, .setup-info > div { display: grid; gap: 12px; }
+.setup-info a.primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; white-space: normal; }

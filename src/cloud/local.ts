@@ -18,7 +18,7 @@ import { bindings, openState, setSharing, stop, transaction, type Binding } from
 
 export interface LocalInfo {
   excluded?: string[]; issues?: { project: string; warning: string }[];
-  automatic?: boolean; paused?: boolean;
+  automatic?: boolean; paused?: boolean; completing?: boolean;
   enabled: boolean; message?: string; pending?: Registration | ReturnType<typeof registration2.parse>; bindings: Binding[];
   preview?: ReturnType<typeof extract> & { details?: ReturnType<typeof details> };
 }
@@ -140,7 +140,8 @@ export function localShare(file: string, board: () => Board,
     const excluded = db?.prepare("SELECT project FROM excluded").all().map(v => String(v.project)) ?? [];
     const issues = (db?.prepare("SELECT project,warning FROM autolink WHERE warning!=''").all() as LocalInfo["issues"])
       ?.filter(issue => !excluded.includes(issue.project) && board().projects.some(p => p.id === issue.project && p.monitoring && !p.localOnly));
-    return { enabled: true, excluded, ...(issues && { issues }), ...(auto?.enabled && { automatic: true, paused: !!auto.paused }), message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
+    const completing = db?.prepare("SELECT 1 FROM completion").get();
+    return { enabled: true, ...(completing && { completing: true }), excluded, ...(issues && { issues }), ...(auto?.enabled && { automatic: true, paused: !!auto.paused }), message, bindings: list, ...(pending && { pending }), ...(preview && { preview }) };
   };
   api.live = () => {
     const store = db;

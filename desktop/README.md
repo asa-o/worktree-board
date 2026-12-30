@@ -67,3 +67,20 @@ npm --prefix desktop run build:resident
 - トレイと子の専用パイプでポート、許可 ID の一覧、確認要求の識別子・番号・今回限りかどうかと、それに対する判断をやり取りする。秘密鍵、API の鍵、Google の認証情報は流さない。PC の許可は現ユーザーの DPAPI で保護し、既定のデータ領域の `desktop/browsers/` に DB とサイト別に保存する。復号できない場合は既存のファイルを上書きしない。
 - [Firebase の試験準備](../docs/firebase-operations.md#実設定を使わずに確かめる)後、`npm run test:firebase` で一時プロファイルとエミュレーターを使用する。ビルド後に接続だけ再試験する場合は `node firebase/emulate.ts --browser`。Chrome 側の署名、鍵の再読込と PC の DPAPI を実際に使い、トレイでの判断は試験入力で代替する。
 - Sandbox では架空の接続先を試験中に設定し、インストールした子の専用パイプに試験入力を渡す。使い捨て VM の外で `resident-guest.mjs` を直接実行しない。
+
+## W3 の初回導入試験
+
+架空のプロジェクト・リージョン・ドメインをビルド時に検査し、同梱する実行コードに組み込む。W1 用の `build:resident` は引き続き接続先を含めない。どちらも使い捨て鍵の試験版で、Windows の発行元署名はない。既存の PC に導入しない。
+
+```powershell
+npm --prefix desktop run build:setup
+.\desktop\sandbox.ps1 -Build w3-ABC123
+npm run build:functions
+npm run build:remote
+node firebase/emulate.ts --browser w3-ABC123
+```
+
+- `w3-ABC123` はビルド出力のフォルダー名に置き換える。同じビルドの検証器と署名を使い、Sandbox で検査した試験版だけを一時 Hosting の試験に使う。ブラウザ試験の引数はローカルの W3 試験用フォルダー名のみ。検証器やダウンロードしたインストーラーをブラウザ試験から実行しない。
+- [インストール試験](setup-guest.mjs)は使い捨ての標準ユーザーで署名済み NSIS を導入し、空の設定、旧形式、同じ接続先、リージョン・プロジェクト・ドメインがそれぞれ異なる設定で、同梱の子を2回ずつ起動する。既存の接続先が異なる場合はボードを開かない。
+- [取得の試験](../firebase/test/browser.ts)は Hosting エミュレーターの一時ディレクトリにだけ配布物を置き、本人が取得した内容を元の試験版と照合する。版情報がない通常の試験では、取得できない旨を案内する。[登録の試験](../firebase/test/setup.ts)は一時 Git の登録から共有承認までを操作し、承認後の応答を1回失わせる。
+- 架空ドメインとエミュレーターは別環境。試験用の PC を実ユーザーのサイトに登録しない。サイト全体の配備と署名鍵の管理、互換版を保持する手順は W5 以降で扱う。

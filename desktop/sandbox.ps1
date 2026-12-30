@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][ValidatePattern('^w[01]-[A-Za-z0-9_-]{6}$')][string]$Build)
+﻿param([Parameter(Mandatory)][ValidatePattern('^w[013]-[A-Za-z0-9_-]{6}$')][string]$Build)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot "out\$Build"
 $inputDir = (Resolve-Path -LiteralPath (Join-Path $dir 'input')).Path
@@ -6,7 +6,8 @@ $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).S
 $gitDir = Split-Path (Split-Path $git)
 if ((Split-Path $git -Leaf) -ne 'git.exe' -or !(Test-Path -LiteralPath "$gitDir\cmd\git.exe") -or
     !(Test-Path -LiteralPath "$gitDir\mingw64\bin\git.exe")) { throw 'Git for Windows を確認してください。' }
-$resident = $Build.StartsWith('w1-')
+$setup = $Build.StartsWith('w3-')
+$resident = $setup -or $Build.StartsWith('w1-')
 $versions = if ($resident) { @('0.0.1') } else { @('0.0.1', '0.0.2') }
 foreach ($version in $versions) {
     $installer = Get-Item -LiteralPath "$inputDir\$version\BoardProbe-x64.exe"
@@ -17,7 +18,7 @@ foreach ($version in $versions) {
 $id = [guid]::NewGuid().ToString()
 $tests = New-Item -ItemType Directory -Path "$dir\tests-$id"
 $result = New-Item -ItemType Directory -Path "$dir\result-$id"
-$guest = if ($resident) { 'resident-guest.mjs' } else { 'guest.mjs' }
+$guest = if ($setup) { 'setup-guest.mjs' } elseif ($resident) { 'resident-guest.mjs' } else { 'guest.mjs' }
 Copy-Item -LiteralPath "$PSScriptRoot\$guest" -Destination "$tests\guest.mjs"
 
 function Invoke-SandboxTool([string[]]$Options) {
@@ -87,7 +88,7 @@ $node=Join-Path $env:LOCALAPPDATA 'Worktree Board W1\versions\0.0.1\node.exe'
 & $node --disable-warning=ExperimentalWarning C:\Tests\guest.mjs --resume
 exit $LASTEXITCODE
     }.ToString().Trim()
-    $bootstrap = $bootstrap.Replace('SECOND_LOGON', ('$' + $resident.ToString())).Replace('RESUME_PROBE', (($resume -split '\r?\n') -join '; ').Replace("'", "''"))
+    $bootstrap = $bootstrap.Replace('SECOND_LOGON', ('$' + ($resident -and !$setup).ToString())).Replace('RESUME_PROBE', (($resume -split '\r?\n') -join '; ').Replace("'", "''"))
     $command = ($bootstrap -split '\r?\n') -join '; '
     $body = ($standard -split '\r?\n') -join '; '
     try {

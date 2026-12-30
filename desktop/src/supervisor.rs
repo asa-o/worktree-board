@@ -99,6 +99,7 @@ fn run_once(actions: &Receiver<Action>, notify: &impl Fn(&str), open: &mut Optio
                 "git-unsupported" => "Git の版とアクセス権を確認してください",
                 "port-busy" => "ポートが使用中です",
                 "db-busy" => "同じ保存先が使用中です",
+                "target-conflict" => "接続先の一致と設定の保存先を確認してください",
                 "startup-failed" => "設定、保存先と配布物を確認してください",
                 _ => continue,
             };

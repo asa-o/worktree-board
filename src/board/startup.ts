@@ -11,31 +11,37 @@ export function importTarget(input: string, local = process.env.LOCALAPPDATA) {
   try {
     const source = resolve(input);
     if (!local || !localPath(source) || !statSync(source).isFile() || statSync(source).size > 4096) throw new Error();
-    const target = boardTarget.parse(JSON.parse(readFileSync(source, "utf8").replace(/^\uFEFF/, "")));
-    const path = databasePath(join(local, "WorktreeBoard/firebase/production/firebase-target.json"), [], false);
-    const content = JSON.stringify(target) + "\n";
-    const current = configuredTarget(local);
-    if (!current) {
-      writeFileSync(path, content, { flag: "wx", flush: true });
-      return;
-    }
-    if (target.projectId !== current.projectId || target.region !== current.region ||
-      current.boardDomain && target.boardDomain !== current.boardDomain) {
-      throw new StorageError("既存の接続先と異なるため上書きしません。");
-    }
-    if (current.boardDomain) return;
-    // 旧形式で不足していた公開先だけを補う。同時の取り込みも直列にする。
-    const pending = path + ".import";
-    writeFileSync(pending, content, { flag: "wx", flush: true });
-    try {
-      const latest = configuredTarget(local);
-      if (!latest || latest.boardDomain || latest.projectId !== target.projectId || latest.region !== target.region) throw new Error();
-      renameSync(pending, path);
-    } catch (error) { unlinkSync(pending); throw error; }
+    applyTarget(JSON.parse(readFileSync(source, "utf8").replace(/^\uFEFF/, "")), local);
   } catch (e) {
     if (e instanceof StorageError) throw e;
     throw new StorageError("信頼できる配布元から受け取った接続先ファイルを確認してください。");
   }
+}
+
+// 配布版は署名対象に含めた値だけを渡す。CLI と同じ照合を毎回行う。
+export function applyTarget(input: unknown, local = process.env.LOCALAPPDATA) {
+  if (!local) throw new StorageError("ローカル保存先を確認してください。");
+  const target = boardTarget.parse(input);
+  const path = databasePath(join(local, "WorktreeBoard/firebase/production/firebase-target.json"), [], false);
+  const content = JSON.stringify(target) + "\n";
+  const current = configuredTarget(local);
+  if (!current) {
+    writeFileSync(path, content, { flag: "wx", flush: true });
+    return;
+  }
+  if (target.projectId !== current.projectId || target.region !== current.region ||
+    current.boardDomain && target.boardDomain !== current.boardDomain) {
+    throw new StorageError("既存の接続先と異なるため上書きしません。");
+  }
+  if (current.boardDomain) return;
+  // 旧形式で不足していた公開先だけを補う。同時の取り込みも直列にする。
+  const pending = path + ".import";
+  writeFileSync(pending, content, { flag: "wx", flush: true });
+  try {
+    const latest = configuredTarget(local);
+    if (!latest || latest.boardDomain || latest.projectId !== target.projectId || latest.region !== target.region) throw new Error();
+    renameSync(pending, path);
+  } catch (error) { unlinkSync(pending); throw error; }
 }
 
 // 起動中のプロセスだけが URL を知る。呼び出し専用の鍵は API の鍵と別にする。

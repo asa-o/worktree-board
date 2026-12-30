@@ -63,7 +63,7 @@ export const emptyRegistration = { path: "", name: "", target: "", localOnly: fa
 type Draft = typeof emptyRegistration;
 
 export function Registration({ busy, initial, dismiss, save }: Pick<Options, "busy" | "save"> & {
-  initial: Draft; dismiss: (draft: Draft) => void;
+  initial: Draft; dismiss: (draft: Draft, share?: boolean) => void;
 }) {
   const [draft, setDraft] = useState(initial);
   const [message, setMessage] = useState("");
@@ -92,7 +92,7 @@ export function Registration({ busy, initial, dismiss, save }: Pick<Options, "bu
     setWorking(true);
     try {
       await save("repositories", { path: draft.path.trim(), ...(draft.localOnly && { localOnly: true }), ...(name && { name }), ...(target && { target }) });
-      dismiss(emptyRegistration);
+      dismiss(emptyRegistration, !draft.localOnly);
     } catch (error) { setMessage((error as Error).message); }
     finally { setWorking(false); }
   }

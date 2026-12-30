@@ -336,7 +336,11 @@ function App() {
       </div>
     </main>}
     {dialog === "register" && <Registration initial={draft} busy={board.scanning} save={save}
-      dismiss={value => { setDraft(value); dismiss(); }} />}
+      dismiss={(value, share) => {
+        setDraft(value);
+        if (share && permitLabel && !board.projects.length) setDialog("sharing");
+        else dismiss();
+      }} />}
     {(dialog === "settings" || dialog === "sharing") && <Settings sharing={dialog === "sharing"} projects={board.projects} current={graph ? graphProject?.id ?? "" : filters.project} register={register}
       retention={board.retention} inactivityDays={board.inactivityDays} busy={board.scanning}
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}

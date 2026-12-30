@@ -1,3 +1,4 @@
+import { boardTarget } from "../src/cloud-contract/environment.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -6,7 +7,11 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { rolldown } from "rolldown";
 
-const resident = process.argv[2] === "--resident";
+const setup = process.argv[2] === "--setup";
+const resident = setup || process.argv[2] === "--resident";
+const sample = boardTarget.parse({
+  projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com",
+});
 assert.equal(process.argv.length, resident ? 3 : 2);
 const cwd = import.meta.dirname;
 const root = dirname(cwd);
@@ -36,16 +41,14 @@ const cli = join(cwd, "node_modules/@tauri-apps/cli/tauri.js");
 check(process.execPath, [cli, "--version"], "tauri-cli 2.13.1");
 const out = join(cwd, "out");
 mkdirSync(out, { recursive: true });
-const build = mkdtempSync(join(out, resident ? "w1-" : "w0-"));
+const build = mkdtempSync(join(out, setup ? "w3-" : resident ? "w1-" : "w0-"));
 const vm = join(build, "input");
 const payload = join(build, "payload");
 mkdirSync(vm);
 mkdirSync(payload);
 copyFileSync(process.execPath, join(payload, "node.exe"));
 copyFileSync(license, join(payload, "NODE-LICENSE"));
-if (!resident) writeFileSync(join(payload, "target.json"), JSON.stringify({
-  projectId: "fictional-board", region: "asia-northeast1", boardDomain: "board.example.com",
-}));
+if (!resident) writeFileSync(join(payload, "target.json"), JSON.stringify(sample));
 const assets = join(root, "dist/assets");
 mkdirSync(join(payload, "dist/assets"), { recursive: true });
 copyFileSync(join(root, "dist/index.html"), join(payload, "dist/index.html"));
@@ -53,7 +56,9 @@ for (const name of readdirSync(assets)) {
   if (!/^[\w.-]+\.(?:js|css)$/.test(name)) throw new Error("未確認の画面資源です。");
   copyFileSync(join(assets, name), join(payload, "dist/assets", name));
 }
-const bundle = await rolldown({ input: join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node", onwarn(warning, warn) {
+const bundle = await rolldown({ input: join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node",
+  transform: { define: { __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(sample) : "") } },
+  onwarn(warning, warn) {
   if (warning.code === "UNRESOLVED_IMPORT") throw new Error("未解決の依存があります。");
   warn(warning);
 } });
@@ -61,6 +66,11 @@ try {
   const result = await bundle.write({ dir: payload, format: "esm",
     entryFileNames: resident ? "resident.mjs" : "board.mjs", chunkFileNames: "lib-[hash].mjs" });
   if (!resident) assert.ok(result.output.some(item => item.type === "chunk" && item.isDynamicEntry));
+  if (resident) {
+    const bundled = readFileSync(join(payload, "resident.mjs"), "utf8");
+    assert.equal(bundled.includes(sample.boardDomain), setup);
+    assert.ok(!bundled.includes("__BOARD_TARGET__"));
+  }
   for (const item of result.output) {
     assert.ok(item.type === "chunk" && !item.code.includes(root.replaceAll("\\", "/")));
   }

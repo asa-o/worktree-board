@@ -1,10 +1,11 @@
+import "./setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { userInfo } from "node:os";
 import { chromium, type Page } from "playwright-core";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { serve } from "../../src/board/server.ts";
 import { permissionStore } from "../../src/board/permissions.ts";
 import { createLab } from "../../src/probe/lab.ts";
@@ -15,7 +16,7 @@ import { login } from "./client.ts";
 const clientKey = () => generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey
   .export({ format: "der", type: "spki" }).toString("base64url");
 
-test("T07〜T10 Chrome と PC の再起動、別タブ、個別取消、ログアウト", async t => {
+test("T07〜T11 Chrome と PC の再起動、別タブ、個別取消、ログアウト", async t => {
   await login();
   const lab = createLab();
   const home = userInfo().homedir;
@@ -54,6 +55,8 @@ test("T07〜T10 Chrome と PC の再起動、別タブ、個別取消、ログ�
   const picker = await popup;
   await Promise.all([picker.waitForEvent("close", { timeout: 30000 }),
     picker.getByText("demo-owner-only@example.invalid").first().click()]);
+  await page.bringToFront();
+  await verifySetup(await browser.newPage(), watch);
   await page.bringToFront();
   const dialog = page.getByRole("dialog", { name: "この PC を接続" });
   const connect = dialog.getByRole("button", { name: "起動済みの PC を接続" });
@@ -166,3 +169,63 @@ test("T07〜T10 Chrome と PC の再起動、別タブ、個別取消、ログ�
   })), 0);
   assert.deepEqual(errors, []);
 });
+
+async function verifySetup(page: Page, watch: (page: Page) => void) {
+  watch(page);
+  let downloads = 0, metadata = 0;
+  page.on("download", () => { downloads++; });
+  const installer = "/downloads/0.0.1/WorktreeBoard-x64-setup.exe";
+  const sample = join(process.cwd(), "hosting/dist", installer);
+  page.on("request", request => {
+    if (request.url().endsWith("/updates/stable/latest.json")) metadata++;
+  });
+  // OS の申告だけを代替して、対象外で配布物まで進めないことを確かめる。
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgentData", { configurable: true, value: {
+      platform: "Windows", mobile: false, getHighEntropyValues: async () => ({
+        platformVersion: "19.0.0", bitness: "64", architecture: sessionStorage.getItem("sample.arch") ?? "arm",
+      }),
+    } });
+  });
+  await page.goto(origin);
+  const show = async () => {
+    await page.getByRole("link", { name: "共有管理" }).waitFor();
+    await page.getByRole("button", { name: /この PC\s*を接続/ }).click();
+    await page.getByRole("button", { name: "この PC をセットアップ" }).click();
+  };
+  await show();
+  await page.getByText(/Windows 11 x64 を確認できません/).waitFor();
+  await page.getByRole("button", { name: "閲覧を続ける" }).click();
+  assert.equal(metadata, 0);
+  assert.equal(downloads, 0);
+  await page.evaluate(() => sessionStorage.setItem("sample.arch", "x86"));
+  await show();
+  if (existsSync(sample)) {
+    const link = page.getByRole("link", { name: /Windows 版を取得/ });
+    await link.waitFor();
+    const dialog = page.getByRole("dialog");
+    for (const width of [320, 390, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 1100 });
+      assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+      if (width === 390 || width === 1440) await dialog.screenshot({
+        path: join(import.meta.dirname, "../../.local/remote", width === 390 ? "setup-narrow.png" : "setup.png"),
+      });
+    }
+    assert.equal(await link.getAttribute("href"), installer);
+    assert.equal(downloads, 0);
+    const event = page.waitForEvent("download");
+    await link.click();
+    const download = await event;
+    const copy = await download.path();
+    assert.ok(copy && readFileSync(copy).equals(readFileSync(sample)));
+    assert.equal(downloads, 1);
+    await download.delete();
+  } else {
+    await page.getByText(/配布情報を確認できません/).waitFor();
+    assert.equal(downloads, 0);
+  }
+  assert.equal(metadata, 1);
+  await page.getByRole("button", { name: "閲覧を続ける" }).click();
+  assert.equal(await page.locator(".computer-frame").count(), 0);
+  await page.close();
+}

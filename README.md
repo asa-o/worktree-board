@@ -54,7 +54,9 @@
 
 ## 開発 PC で開く
 
-**開発中の Windows 版**　常駐版で、トレイから許可したブラウザの再接続を[隔離環境で試験](docs/windows-results.md)しています。普段の PC では引き続き下記の手順を使ってください。[初期設定と Hosting 経由の自動更新の設計](docs/windows-setup.md) ｜ [実装計画と受け入れ試験](docs/windows-setup-plan.md)
+**開発中の Windows 版**　初回取得、接続先の照合、ブラウザの再接続、監視と共有の開始を[隔離環境で試験](docs/windows-results.md)しています。普段の PC では引き続き下記の手順を使ってください。[初期設定と Hosting 経由の自動更新の設計](docs/windows-setup.md) ｜ [実装計画と受け入れ試験](docs/windows-setup-plan.md)
+
+[初回取得の試験画面（広幅）](docs/setup.png) ｜ [狭幅](docs/setup-narrow.png) ｜ [導入試験の手順](desktop/README.md#w3-の初回導入試験)
 
 [常駐試験版の接続画面（広幅）](docs/browser.png) ｜ [狭幅](docs/browser-narrow.png) ｜ [許可と取消の試験手順](desktop/README.md#w2-の接続試験)
 

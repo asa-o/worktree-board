@@ -1,3 +1,4 @@
+import { WindowsSetup } from "./WindowsSetup.tsx";
 import { authenticate, checkPermission, desktopLink } from "./browser.ts";
 import { onEnd, stored } from "./permit.ts";
 import { portNumber, protocol, type Failure } from "../cloud-contract/browser.ts";
@@ -118,6 +119,7 @@ export function Connect({ pc, close, connected }: { pc: Computer; close: () => v
   }
   return <dialog className="settings pc-connect" ref={ref} onCancel={close} aria-label="この PC を接続">
     <header><h2>この PC を接続</h2><button className="icon" aria-label="閉じる" onClick={close}><X /></button></header>
+    {pc.allowed && !pc.port && <WindowsSetup close={close} />}
     {pc.allowed && <form onSubmit={pair}>
       <h3>Windows 常駐版</h3>
       <p>通知領域で「ブラウザを追加」を選んでから5分以内に接続します。ブラウザと PC の確認番号が同じときだけ許可してください。</p>
