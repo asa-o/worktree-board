@@ -105,6 +105,28 @@ function link(db: DatabaseSync, task: TaskId, place: WorktreeId, stage: BoardRep
     .run(task, place, role, at);
 }
 
+// 競合後に最初に受理した版までを調べる。起動時も当時の範囲で判定し、その後の引き継ぎに左右されない。
+export function resolveSelfConflicts(db: DatabaseSync, task?: TaskId) {
+  const resolve = db.prepare(`UPDATE reports AS c SET decision='keep', resolved_at=next.reported_at
+    FROM reports AS next
+    WHERE c.status='conflict' AND c.reason='revision' AND c.decision IS NULL
+      AND c.source IN ('claude','codex') AND c.session_key IS NOT NULL AND c.turn_ref IS NOT NULL
+      AND json_extract(c.payload,'$.defer') IS NULL
+      ${task ? "AND c.task_id=?" : ""}
+      AND next.task_id=c.task_id AND next.revision=(
+        SELECT min(r.revision) FROM reports r WHERE r.task_id=c.task_id AND r.seq>c.seq)
+      AND next.reported_at>=c.reported_at
+      -- 期待版を追い越した版があり、その全てと後続の版が同じ場所・同じ応答の直接報告に限る。
+      AND next.revision>json_extract(c.payload,'$.expectedRevision')+1
+      AND NOT EXISTS (
+        SELECT 1 FROM reports r WHERE r.task_id=c.task_id
+          AND r.revision>json_extract(c.payload,'$.expectedRevision') AND r.revision<=next.revision
+          AND (r.source<>c.source OR r.worktree_id<>c.worktree_id OR r.adopted_from IS NOT NULL
+            OR r.session_key IS NOT c.session_key OR r.turn_ref IS NOT c.turn_ref))`);
+  if (task) resolve.run(task);
+  else resolve.run();
+}
+
 function record(db: DatabaseSync, source: Reporter, report: BoardReport, at: string, head: string | null,
   adoption?: StoredReport): Receipt {
   const place = report.worktreeId;
@@ -153,6 +175,7 @@ function record(db: DatabaseSync, source: Reporter, report: BoardReport, at: str
     .run(report.requestId, id ?? null, place, source, adoption?.session_key ?? turn?.session_key ?? null,
       report.turnRef ?? null, adoption?.reported_at ?? at, JSON.stringify(report), revision, status, reason,
       adoption ? (JSON.parse(adoption.payload) as BoardReport).requestId : null);
+  if (status === "accepted" && report.taskId && turn && !adoption) resolveSelfConflicts(db, report.taskId);
   return receipt(db, source, report, false)!;
 }
 
