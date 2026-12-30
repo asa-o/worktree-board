@@ -51,6 +51,58 @@ const board = async dir => {
   result[dir === old ? "startMs" : "restartMs"] = Math.round(performance.now() - begin);
   return app;
 };
+// 確認ダイアログへの応答だけを代替。アプリと同じ標準入出力で同梱コードを動かす。
+async function configurations() {
+  assert.equal(process.env.USERNAME, "BoardProbe");
+  step("製品設定の確認と解除");
+  const profile = join(root, "試験ユーザー");
+  const codex = join(profile, ".codex"), claude = join(profile, ".claude");
+  const user = join(profile, ".claude.json");
+  mkdirSync(profile);
+  mkdirSync(codex);
+  mkdirSync(claude);
+  const original = JSON.stringify({ mcpServers: { peer: { command: "other" } }, account: "sample-private" });
+  writeFileSync(user, original);
+  const env = { ...process.env, USERPROFILE: profile };
+  delete env.CODEX_HOME;
+  delete env.CLAUDE_CONFIG_DIR;
+  const configure = async (product, kind, mode, response) => {
+    const app = spawn(process.execPath, [join(old, "configure.mjs"), product, kind, mode], {
+      env, cwd: old, windowsHide: true, timeout: 15000, stdio: ["pipe", "pipe", "ignore"],
+    });
+    const exit = once(app, "exit");
+    const lines = createInterface({ input: app.stdout })[Symbol.asyncIterator]();
+    const read = async type => {
+      const line = (await lines.next()).value;
+      assert.equal(line.split(" ")[0], type);
+      const text = Buffer.from(line.split(" ")[1], "base64").toString();
+      assert.ok(!text.includes("sample-private"));
+      return text;
+    };
+    try {
+      assert.match(await read("confirm"), /worktree-board-bridge\.exe/);
+      app.stdin.end(response + "\n");
+      if (response === "apply") assert.match(await read("notice"), mode === "add" ? /確認待ち/ : /解除しました/);
+    } finally {
+      if (!app.stdin.writableEnded) app.stdin.end();
+      assert.equal((await exit)[0], 0);
+    }
+  };
+  await configure("codex", "hooks", "add", "cancel");
+  assert.deepEqual(readdirSync(codex), []);
+  for (const product of ["codex", "claude"]) {
+    for (const kind of ["hooks", "mcp"]) {
+      await configure(product, kind, "add", "apply");
+      await configure(product, kind, "remove", "apply");
+    }
+  }
+  assert.equal(readFileSync(user, "utf8"), original);
+  assert.equal(readFileSync(join(codex, "config.toml"), "utf8"), "");
+  assert.deepEqual(JSON.parse(readFileSync(join(codex, "hooks.json"), "utf8")), {});
+  assert.deepEqual(JSON.parse(readFileSync(join(claude, "settings.json"), "utf8")), {});
+  result.settings = 4;
+}
+
 async function exercise() {
   assert.equal(import.meta.dirname, "C:\\Tests");
   assert.equal(process.execPath.toLowerCase(), join(old, "node.exe").toLowerCase());
@@ -73,6 +125,7 @@ async function exercise() {
   writeFileSync(file + ".json", JSON.stringify({ repositories: [{ path: repo }] }));
   step("旧版起動");
   const first = await board(old);
+  if (integration) await configurations();
   step("旧版 MCP");
   const mcp = integration ? start(bridge, ["codex", "mcp"]) : start(join(old, "node.exe"), [join(old, "board.mjs"), "mcp"]);
   let id = 0;

@@ -58,7 +58,9 @@ for (const name of readdirSync(assets)) {
   copyFileSync(join(assets, name), join(payload, "dist/assets", name));
 }
 const bundle = await rolldown({ input: integration ?
-  { resident: join(cwd, "resident.ts"), bridge: join(cwd, "bridge.ts") } : join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node",
+  { resident: join(cwd, "resident.ts"), bridge: join(cwd, "bridge.ts"), configure: join(cwd, "configure.ts") } : join(cwd, resident ? "resident.ts" : "entry.ts"), platform: "node",
+  // UMD 版の内部 require は静的にたどれないため、配布元の ESM をまとめる。
+  resolve: { alias: { "jsonc-parser": join(root, "node_modules/jsonc-parser/lib/esm/main.js") } },
   transform: { define: { __BOARD_TARGET__: JSON.stringify(setup ? JSON.stringify(sample) : "") } },
   onwarn(warning, warn) {
   if (warning.code === "UNRESOLVED_IMPORT") throw new Error("未解決の依存があります。");
@@ -72,6 +74,14 @@ try {
     const bundled = readFileSync(join(payload, "resident.mjs"), "utf8");
     assert.equal(bundled.includes(sample.boardDomain), setup);
     assert.ok(!bundled.includes("__BOARD_TARGET__"));
+  }
+  if (integration) {
+    // 不正な引数では設定を読まずに終了する。静的な依存の不足は署名前に検出する。
+    const check = spawnSync(join(payload, "node.exe"), ["configure.mjs"], {
+      env, cwd: payload, input: "", windowsHide: true, timeout: 10000, encoding: "utf8",
+    });
+    assert.equal(check.status, 0, "連携設定の同梱物だけで起動できません。");
+    assert.match(check.stdout.trim(), /^notice [a-zA-Z0-9+/]+=*$/);
   }
   for (const item of result.output) {
     assert.ok(item.type === "chunk" && !item.code.includes(root.replaceAll("\\", "/")));

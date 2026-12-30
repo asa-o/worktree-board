@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": { "rootDir": ".." },
-  "include": ["entry.ts", "bridge.ts", "resident.ts", "browser.test.ts"]
+  "include": ["entry.ts", "bridge.ts", "configure.ts", "resident.ts", "browser.test.ts"]
 }

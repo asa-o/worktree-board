@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod configure;
 mod logon;
 #[cfg(test)]
 mod sandbox;
@@ -18,12 +19,17 @@ fn identifier(value: &str) -> bool {
 }
 
 fn confirm(question: String) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_YESNO};
+    dialog(question, true)
+}
+
+fn dialog(question: String, ask: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_OK, MB_YESNO};
+    let buttons = if ask { MB_YESNO | MB_DEFBUTTON2 } else { MB_OK };
     let message: Vec<u16> = question.encode_utf16().chain([0]).collect();
     let title: Vec<u16> = "Worktree Board\0".encode_utf16().collect();
     // 文字列の末尾に NUL を付け、応答まで保持する。
     unsafe {
-        MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_YESNO | MB_DEFBUTTON2) == IDYES
+        MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), buttons) == IDYES
     }
 }
 
@@ -61,6 +67,9 @@ fn main() {
             let add = MenuItem::with_id(app, "add", "ブラウザを追加", false, None::<&str>)?;
             let revoke = Submenu::new(app, "ブラウザの許可を取り消す", false)?;
             let menu = Menu::with_items(app, &[&status, &open, &add, &revoke, &retry, &logon, &quit])?;
+            if let Some(settings) = configure::menu(app)? {
+                menu.insert(&settings, 4)?;
+            }
             let approvals = tx.clone();
             let icon = app.default_window_icon().ok_or("アイコンがありません")?;
             TrayIconBuilder::new()
@@ -68,6 +77,7 @@ fn main() {
                 .tooltip("Worktree Board")
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
+                    id if id.starts_with("integrate-") => configure::show(id),
                     "open" => send(&tx, Action::Open),
                     "add" => send(&tx, Action::Setup),
                     id if id.starts_with("revoke-") && identifier(&id[7..]) => {
