@@ -1,5 +1,7 @@
 # Windows・Android と Firestore の接続設計
 
+> ここでの「直接購読」は Firestore への接続を指す。次期 Windows 版では [LAN・VPN 内で PC 同士を直接つなぐ](windows-direct.md)。以下は現行版と当初の計画の記録。
+
 [Windows 版](windows-app.md) ｜ [実装順と受け入れ試験](windows-plan.md) ｜ [現行の共有項目](unified-board-sync.md#permissions)
 
 [同梱 SDK の隔離試験](windows-w0.md#w3-後の-t02-追加確認) ｜ [Windows の実ログイン試験](windows-w0.md#t02windows-の実ログイン試験)

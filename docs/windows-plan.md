@@ -1,5 +1,7 @@
 # Windows 版の実装順と受け入れ試験
 
+> 次期版の計画は [Windows PC 間の直接共有](windows-direct.md)を参照。以下の W4〜W6 のクラウド連携と A1 は旧計画。次期版の切り替えにスマホ版の完成は必要ない。
+
 **[複数 PC 共有と検証記録](windows-sharing.md)**　W4〜W6 の端末登録・常駐送信・閲覧を接続し、専用の関数と Rules を配備した。端末とログインは保持し、PC の送信は起動ごとにオフにする。以下は各段階の記録と完成時の受け入れ条件。実際の2台での導入、登録・送受信と長期運用は未確認。
 
 [機能 W01〜W13 と構成](windows-app.md) ｜ [Firestore と Android](windows-sync.md) ｜ [現行の試験](implementation-plan.md)

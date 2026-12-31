@@ -14,6 +14,8 @@
 
 ## Windows 版のワークツリー
 
+**次期版では [LAN・VPN 内の PC 間で直接共有する方式](docs/windows-direct.md)を検討しています。** 登録した Windows PC 同士で作業を共有し、外部のサーバーを経由しない方針です。スマホでの閲覧は対象外で、プッシュ通知は保留です。以下は Firebase を使う現行版の説明です。
+
 **0.1.5 から、起動時に全 PC の作業をまとめて表示します。** 手元の未共有の作業も残ります。検索欄の横の「すべての PC」で PC 名を選ぶと、その1台に絞れます。手元は「（この PC）」が目印です。狭い画面では検索欄の下にあります。
 
 ![Windows 版の通常表示。手元の作業とノートの共有行が並び、ノートの報告を閲覧](docs/windows-pcs.png)
@@ -64,7 +66,7 @@ Windows 専用の接続先と閲覧許可が必要です。自分の送信がオ
 
 ### 完成時の画面案
 
-以下は当初の画面案です。現在の Windows 版は通常の一覧で PC を絞り込めます。Android は Kotlin で共有内容を閲覧する予定です。
+以下は当初の画面案です。現在の Windows 版は通常の一覧で PC を絞り込めます。リンク先の Android 閲覧版は旧計画です。
 
 [Windows の機能と構成](docs/windows-app.md) ｜ [Firestore と Android](docs/windows-sync.md) ｜ [実装順と受け入れ試験](docs/windows-plan.md)
 
