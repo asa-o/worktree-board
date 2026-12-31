@@ -10,7 +10,8 @@ import { dpapi, hash, identity } from "../cloud/credentials.ts";
 import { origin } from "../cloud/origin.ts";
 import { transaction } from "../cloud/state.ts";
 import { alias, digest, id, unique } from "../cloud-contract/sync.ts";
-import { ack, adminInfo, proof, receiptInfo, registration, secret, type RequestInfo } from "../cloud-contract/windows-registration.ts";
+import { ack, adminInfo, proof, receiptInfo, registration, secret, type Links, type Proof, type RequestInfo } from "../cloud-contract/windows-registration.ts";
+import { viewerEmail } from "../cloud-contract/viewers.ts";
 import type { Access } from "../cloud-contract/windows.ts";
 import { repositoryId } from "../contracts.ts";
 import type { Git } from "../git/read.ts";
@@ -27,6 +28,8 @@ export const operation = z.discriminatedUnion("action", [
   z.strictObject({ action: z.enum(["status", "login", "refresh", "cancel", "finish", "pause", "resume", "discard", "logout", "remove"]) }),
   z.strictObject({ action: z.literal("save"), choices }),
   z.strictObject({ action: z.literal("approve"), ticket: id }),
+  z.strictObject({ action: z.literal("invite"), email: viewerEmail }),
+  z.strictObject({ action: z.literal("unlink"), id, pc: id.nullable() }),
   z.strictObject({ action: z.literal("export"), folder: z.string().min(1).max(4096) }),
   z.strictObject({ action: z.literal("import"), folder: z.string().min(1).max(4096), code: z.string().regex(/^[a-f0-9]{32}$/) }),
 ]);
@@ -36,7 +39,7 @@ const profile = z.strictObject({ proof, matchKey: secret, choices,
 const saved = z.strictObject({
   // 旧版の enabled は読み込みだけ許し、起動時に必ずオフにする。
   active: profile.extend({ result: registration, enabled: z.boolean().optional() }).nullable(),
-  draft: profile.extend({ summary: receiptInfo, purpose: z.enum(["device", "scope", "remove"]).optional() }).nullable(),
+  draft: profile.extend({ matchKey: secret.nullable(), summary: receiptInfo, purpose: z.enum(["device", "scope", "remove"]).optional() }).nullable(),
   binding: digest, preferences: choices.optional(), excluded: z.array(repositoryId).optional(),
   removed: z.boolean().optional(),
 });
@@ -46,6 +49,8 @@ export type Status = {
   first: boolean; message: string; pending: RequestInfo[]; draft: z.infer<typeof receiptInfo> | null;
   choices: Choices | null; reports: Report[]; transferKey?: string; signingIn?: boolean; limit?: boolean;
   deviceName?: string;
+  links?: Links;
+  remoteEmail?: string;
   purpose?: "device" | "scope" | "remove";
 };
 const empty = (state: string): Status => ({ ready: false, registered: false, enabled: false, state, busy: false,
@@ -121,9 +126,19 @@ export function sharingController(file: string, source: DatabaseSync, service: B
     return { ready: true, registered: !!active, enabled, state: agent?.status() ??
       (enabled ? active?.mapping.length ? "共有準備中" : "共有オン・対象なし" : active ? "共有オフ" : draft ? "承認待ち" : "未登録"),
       busy, signingIn: !!login, authorized: !!info, first: info?.first ?? false, pending: info?.pending ?? [],
+      ...(info?.links && { links: info.links }), ...(info?.remoteEmail && { remoteEmail: info.remoteEmail }),
       draft: draft?.summary ?? null, ...(draft?.purpose && { purpose: draft.purpose }),
       choices: value, ...(deviceName && { deviceName }), limit: (value?.projects.length ?? 0) > 16,
       message, reports: agent?.reports() ?? [] };
+  }
+  async function getInfo(token: string, proof?: Proof) {
+    const request = { op: "info" as const, ...(proof && { proof }) };
+    try { return adminInfo.parse(await c.api({ ...request, accounts: true }, token)); }
+    catch (error) {
+      // 先にアプリだけを更新した場合は、従来の所有者用の操作を維持する。
+      if (!(error instanceof RemoteFailure) || error.status !== 400) throw error;
+      return adminInfo.parse(await c.api(request, token));
+    }
   }
   async function begin(input: Choices, token: string, purpose: "device" | "scope" | "remove", explicit = false) {
     const { active, draft } = savedState;
@@ -133,7 +148,7 @@ export function sharingController(file: string, source: DatabaseSync, service: B
     const slots = [], mapping = [];
     for (const entry of input.projects) {
       const p = eligible().find(v => v.id === entry.project);
-      if (!p) throw new Error();
+      if (!p || !matchKey) throw new Error();
       const location = await origin(git, p, Buffer.from(matchKey, "base64url"), mapping.length + 1);
       const before = active?.mapping[active.choices.projects.findIndex(s => s.project === entry.project)];
       if (before && before.stamp !== location.stamp && !explicit) throw new RemoteFailure(422);
@@ -158,9 +173,17 @@ export function sharingController(file: string, source: DatabaseSync, service: B
     const { summary, purpose, ...profile } = draft;
     if (result.grants.length !== profile.mapping.length || result.pc !== profile.proof.pc) throw new Error();
     const removed = purpose === "remove" || !purpose && !result.grants.length;
-    const active = removed ? null : { ...profile, result };
+    if (purpose === "device") {
+      // 別アカウントには端末の確定後、証明を提示して初めて照合用の値を渡す。
+      const epoch = session;
+      const updated = await getInfo(token, draft.proof);
+      if (stopped || !info || session !== epoch) return;
+      info = updated;
+    }
+    const active = removed ? null : { ...profile, matchKey: secret.parse(profile.matchKey ?? info?.matchKey), result };
     save({ ...savedState, active, draft: null, removed, preferences: savedState.preferences ?? profile.choices });
     if (info) info.first = false;
+    if (removed && info?.remoteEmail) { forget(); await logout(); }
     message = removed ? "端末登録を解除しました。" : purpose === "scope" ? "共有設定を反映しました。" : "端末登録が完了しました。";
   }
   async function sync(token: string, explicit = false) {
@@ -198,7 +221,7 @@ export function sharingController(file: string, source: DatabaseSync, service: B
     if (epoch !== session || op.action === "resume" && version !== pauseVersion) return;
     if (!token) { forget(); return; }
     if (!info || interactive || op.action === "refresh" || op.action === "export") {
-      const result = adminInfo.parse(await c.api({ op: "info", ...(active && !draft && { proof: active.proof }) }, token));
+      const result = await getInfo(token, active?.proof);
       signal.throwIfAborted();
       if (epoch !== session) return;
       info = result;
@@ -220,13 +243,28 @@ export function sharingController(file: string, source: DatabaseSync, service: B
       return;
     }
     if (op.action === "approve" && active && info.pending.some(p => p.ticket === op.ticket)) {
-      ack.parse(await c.api({ op: "approve", ticket: op.ticket, proof: active.proof }, token));
+      const email = info.pending.find(p => p.ticket === op.ticket)?.email;
+      ack.parse(await c.api({ op: "approve", ticket: op.ticket, proof: active.proof, ...(email && { email }) }, token));
       if (info) info.pending = info.pending.filter(p => p.ticket !== op.ticket);
       message = "承認しました。追加した PC で登録が完了します。";
       return;
     }
     if (!active) throw new Error();
-    if (op.action === "export") return exportConnection(local, op.folder);
+    if (op.action === "export") {
+      if (info.remoteEmail) throw new RemoteFailure(403);
+      return exportConnection(local, op.folder);
+    }
+    if ((op.action === "invite" || op.action === "unlink") && info.links) {
+      const change = op.action === "invite" ? { op: "invite" as const, email: op.email } :
+        { op: "unlink" as const, id: op.id, pc: op.pc };
+      ack.parse(await c.api({ ...change, proof: active.proof }, token));
+      const updated = await getInfo(token, active.proof);
+      if (stopped || epoch !== session) return;
+      info = updated;
+      message = op.action === "invite" ? "申請を受け付けます。追加 PC で指定したアカウントにログインしてください。" :
+        op.pc ? "別アカウントの閲覧と端末の送信を解除しました。" : "申請の受け付けを取り消しました。";
+      return;
+    }
     if (op.action === "remove") {
       stopSending();
       await begin({ ...active.choices, projects: [] }, token, "remove");
@@ -263,13 +301,22 @@ export function sharingController(file: string, source: DatabaseSync, service: B
       if (op.action === "resume" || op.action === "sync" || op.action === "save") stopSending();
       const code = e instanceof RemoteFailure ? e.status : 0;
       if (code === 412 && savedState.draft?.purpose === "remove") save({ ...savedState, draft: null });
-      if (code === 401 || code === 428) forget();
-      message = code === 409 ? "登録済みの PC からの承認を待っています。" :
-        code === 412 ? "最後の承認元です。解除するには別の PC を先に登録してください。" :
+      if (code === 410 && savedState.active) {
+        stopSending();
+        save({ ...savedState, active: null, draft: null, removed: true });
+        forget();
+      }
+      if (code === 401 || code === 428 || code === 403 && ["restore", "login", "refresh", "finish"].includes(op.action)) forget();
+      message = code === 409 && op.action === "invite" ? "所有者または追加済みのアカウントです。承認待ちを更新してください。" :
+        code === 409 && op.action === "unlink" ? "受付状況が変わりました。承認待ちを更新して確認してください。" :
+        code === 409 ? "登録済みの PC からの承認を待っています。" :
+        code === 410 ? "この PC の登録は解除されました。再登録には所有者の許可が必要です。" :
+        code === 412 ? "最後の承認元です。解除するには所有者の別の PC を先に登録してください。" :
         code === 422 ? "接続先が変わりました。Git の取得・送信先を確認して設定を保存してください。" :
-        code === 429 ? "共有の上限を確認してください。1台につき16件、全体で80件までです。" :
+        code === 429 && op.action === "invite" ? "別アカウントの受け付けと登録は合計50件までです。" :
+        code === 429 ? "共有対象の件数や承認待ちの件数を確認してください。" :
         code === 401 || code === 428 ? "ログインが失効しました。もう一度ログインしてください。" :
-        code === 403 ? "所有者のアカウント、PC の許可と申請期限を確認してください。" :
+        code === 403 ? "指定した Google アカウント、PC の許可と期限を確認してください。別のアカウントを選ぶにはログアウトしてください。" :
         "操作できません。接続とログインを確認して再試行してください。";
     }).finally(() => { busy = false; login = undefined; if (!stopped) notify(); });
     return work;

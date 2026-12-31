@@ -40,4 +40,4 @@ if (sharing) {
 }
 execFileSync(process.execPath, [cli, "emulators:exec", "--project", demo, "--only", "auth,firestore",
   sharing ? "board-node.exe --test --test-reporter=tap --test-concurrency=1 test.cjs server.test.mjs" : "board-node.exe --test test.cjs"],
-  { cwd, env, stdio: "inherit", windowsHide: true, timeout: sharing ? 180000 : 90000 });
+  { cwd, env, stdio: "inherit", windowsHide: true, timeout: sharing ? 300000 : 90000 });

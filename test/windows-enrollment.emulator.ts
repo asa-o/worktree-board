@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { connectAuthEmulator, GoogleAuthProvider, signInWithCredential } from "firebase/auth";
+import { doc, getDocFromServer } from "firebase/firestore";
 import { checkHosts, auth as authUrl } from "../firebase/test/demo.ts";
 import { demo } from "../src/cloud-contract/environment.ts";
 import { account } from "../src/windows/account.ts";
@@ -40,7 +41,7 @@ async function until(condition: () => boolean, label: () => string) {
   assert.ok(condition(), label());
 }
 
-test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・常駐送信・再起動・全 PC を通す", async t => {
+for (const separate of [false, true]) test(`T09〜T12 ${separate ? "別" : "同一"}アカウントの2台で設定転送・承認・常駐送信・再起動・全 PC を通す`, async t => {
   checkHosts();
   const first = gitLab(t), second = gitLab(t);
   const viewer = client("enrollment");
@@ -49,6 +50,14 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
   const { user } = await signInWithCredential(viewer.auth, GoogleAuthProvider.credential(JSON.stringify({
     sub, email: sub + "@example.invalid", email_verified: true,
   })));
+  const other = separate ? randomUUID() : sub;
+  const email = other + "@example.invalid";
+  const remote = client("remote");
+  const guest = (await signInWithCredential(remote.auth, GoogleAuthProvider.credential(JSON.stringify({
+    sub: other, email, email_verified: true,
+  })))).user;
+  assert.equal(guest.uid !== user.uid, separate);
+  const directory = () => getDocFromServer(doc(remote.db, root.path + "/directory/current"));
   const old = process.env.BOARD_OWNER_UID;
   process.env.BOARD_OWNER_UID = user.uid;
   await Promise.all([
@@ -71,7 +80,7 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     if (action.op === "submit") submissions++;
     return value;
   };
-  async function pc(lab: typeof first, name: string) {
+  async function pc(lab: typeof first, name: string, subject = sub) {
     const file = join(lab.data, "board.sqlite");
     writeFileSync(file, "");
     lab.git(lab.main, "remote", "add", "origin", "https://github.com/example/fictional.git");
@@ -88,7 +97,7 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
       owner ??= account({ ...config, projectId: demo, app: { ...config.app, projectId: demo, apiKey: "demo-only" } },
         async () => {
           prompts++;
-          return JSON.stringify({ sub, email: sub + "@example.invalid", email_verified: true });
+          return JSON.stringify({ sub: subject, email: subject + "@example.invalid", email_verified: true });
         }, auth => connectAuthEmulator(auth, authUrl, { disableWarnings: true }));
       return owner.token(signal, interactive);
     }, () => {}, lab.env.LOCALAPPDATA, (...args) => ({ ...connection(...args), api }), async () => owner?.logout());
@@ -133,7 +142,7 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
   const host = t.mock.method(os, "hostname", () => "SAMPLE-DESK");
   const a = await pc(first, "作業室");
   host.mock.mockImplementation(() => "SAMPLE-NOTE");
-  const b = await pc(second, "ノート");
+  const b = await pc(second, "ノート", other);
   const reader = observePlaces(documents(viewer.db), boardId, Date.now, () => {});
   try {
     const login = await a.run({ action: "login" });
@@ -154,17 +163,35 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     assert.ok(!readFileSync(join(folder, "WorktreeBoard.wtb")).includes(boardId));
     await assert.rejects(b.command({ action: "import", folder, code: "0".repeat(32) }));
     assert.ok((await b.command({ action: "import", folder, code: key })).ready);
+    if (separate) {
+      const denied = await b.run({ action: "login" });
+      assert.ok(!denied.authorized && !denied.draft);
+      const invited = await a.run({ action: "invite", email: email.toUpperCase() });
+      assert.equal(invited.links?.[0]?.email, email, invited.message);
+    }
     const request = await b.run({ action: "login" });
     assert.equal(request.draft?.approved, false, request.message);
     assert.equal(request.draft?.name, "SAMPLE-NOTE");
+    if (separate) {
+      assert.equal(request.remoteEmail, email);
+      assert.equal(request.draft?.email, email);
+      assert.equal(request.links, undefined);
+      await assert.rejects(directory(), { code: "permission-denied" });
+    }
     assert.ok(!(await b.run({ action: "finish" })).registered);
     const ticket = request.draft!.ticket;
     const pending = (await a.run({ action: "refresh" })).pending[0];
     assert.equal(pending?.ticket, ticket);
     assert.equal(pending?.name, "SAMPLE-NOTE");
+    assert.equal(pending?.email, separate ? email : undefined);
     await a.run({ action: "approve", ticket });
     await until(() => b.state().registered && !b.state().busy, () => b.state().message);
     assert.equal(b.state().enabled, false);
+    if (separate) {
+      await assert.rejects(b.command({ action: "export", folder: second.data }));
+      assert.equal(b.state().links, undefined);
+      assert.ok((await directory()).exists());
+    }
     assert.equal(submissions, 0);
     assert.equal((await root.collection("directory").doc("current").get()).get("slots").length, 0);
     await a.run({ action: "resume" });
@@ -176,12 +203,13 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     await until(() => visible().length === 2, () => "2台とも全 PC に表示");
     assert.equal(visible()[0]!.group, visible()[1]!.group);
     assert.notEqual(visible()[0]!.pc, visible()[1]!.pc);
+    assert.equal((await directory()).get("slots").length, 2);
     const desktop = () => visible().find(s => s.name === "作業室")?.view?.version;
     const before = desktop();
     await a.edit();
     const notebook = visible().find(s => s.name === "ノート")!;
     const query = { slot: notebook.slot, version: notebook.view!.version, kind: "projectGraph" as const, placeId: null, cursor: null };
-    const result = await api({ op: "graph", query }, await user.getIdToken());
+    const result = await api({ op: "graph", query }, await guest.getIdToken());
     assert.ok(result && typeof result === "object" && "status" in result && result.status === "pending");
     await until(() => answered && !!desktop() && desktop() !== before, () => "変更の再送と別 PC の履歴応答");
     assert.ok((await reader.readGraph(query)).page.commits.length > 0);
@@ -213,6 +241,18 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     await a.add();
     assert.equal(a.state().choices?.projects.length, 2);
     assert.equal(a.prompts(), 1);
+    if (separate) {
+      const remotePc = (await a.run({ action: "refresh" })).links?.[0];
+      assert.ok(remotePc && "pc" in remotePc && remotePc.name === "ノート");
+      const unlink = await a.run({ action: "unlink", id: remotePc.id, pc: remotePc.pc });
+      assert.deepEqual(unlink.links, [], unlink.message);
+      await assert.rejects(directory(), { code: "permission-denied" });
+      await assert.rejects(api({ op: "graph", query }, await guest.getIdToken()), { status: 403 });
+      await until(() => visible().length === 2 && visible().every(s => s.pc !== remotePc.pc), () => "所有者の2件のみ残る");
+      await b.restart();
+      assert.ok(!b.state().registered && !b.state().authorized && !b.state().enabled);
+      assert.ok(a.state().registered && a.state().authorized && a.state().enabled);
+    }
     await a.run({ action: "logout" });
     await a.restart();
     assert.ok(!a.state().authorized && a.state().registered && !a.state().enabled);
@@ -222,6 +262,6 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     if (old === undefined) delete process.env.BOARD_OWNER_UID;
     else process.env.BOARD_OWNER_UID = old;
     reader.close();
-    await Promise.all([a.close(), b.close(), viewer.close()]);
+    await Promise.all([a.close(), b.close(), viewer.close(), remote.close()]);
   }
 });

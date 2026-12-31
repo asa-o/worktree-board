@@ -7,8 +7,8 @@ import { GoogleAuthProvider, signInWithCredential, signInWithCustomToken } from 
 import { disableNetwork, doc, enableNetwork, getDocFromServer, setLogLevel, updateDoc } from "firebase/firestore";
 import { checkHosts } from "../firebase/test/demo.ts";
 import { database, hash } from "../firebase/functions/src/core.ts";
-import { register } from "../firebase/functions/src/windows-registration.ts";
-import { regAction, type Proof } from "../src/cloud-contract/windows-registration.ts";
+import { register, type Principal } from "../firebase/functions/src/windows-registration.ts";
+import { adminInfo, regAction, type Proof } from "../src/cloud-contract/windows-registration.ts";
 import { commitSnapshot } from "../firebase/functions/src/windows.ts";
 import { historyBroker } from "../firebase/functions/src/windows-history.ts";
 import { historySource } from "../src/windows/history.ts";
@@ -439,4 +439,96 @@ test("T09・T10 固定所有者の単回登録、別 PC 承認、権限変更、
   await api({ ...finish, ticket: remove.ticket }, restored);
   await assert.rejects(api({ op: "session", proof: first }, null));
   assert.ok(await api({ op: "session", proof: third }, null));
+});
+
+test("T09 受付の期限と再発行、別 UID の承認・確定、所有者の保護、登録解除を照合する", async () => {
+  const board = randomUUID(), root = db.doc("boardsV3/" + board);
+  let now = Date.now();
+  const owner = { uid: randomUUID(), email: "desk@example.com", auth_time: Math.floor(now / 1000),
+    email_verified: true, firebase: { sign_in_provider: "google.com" } };
+  const guest = { ...owner, uid: randomUUID(), email: "notebook@example.com" };
+  const api = (action: unknown, who: Principal | null = owner) =>
+    register(db, board, owner.uid, who, regAction.parse(action), () => now);
+  const local = { pc: randomUUID(), secret: "k".repeat(43), generation: 1 };
+  const remote = { pc: randomUUID(), secret: "z".repeat(43), generation: 1 };
+  const member = root.collection("members").doc(guest.uid);
+  const code = "b".repeat(43);
+  await Promise.all([
+    root.set({ enabled: true, ownerUid: owner.uid, first: true, bootstrap: hash(code), v: 3, revision: 1, matchKey: "m".repeat(43) }),
+    root.collection("members").doc(owner.uid).set({ enabled: true, role: "owner", expiresAt: new Date(now + 86400000) }),
+    root.collection("directory").doc("current").set({ v: 3, revision: 1, slots: [] }),
+  ]);
+  const begin = (device: Proof) => ({ op: "begin", ticket: randomUUID(), keepDevice: true,
+    plan: { pc: device.pc, name: "サンプル", digest: hash(device.secret), slots: [], text: false, history: false } });
+  const first = { ...begin(local), code };
+  await assert.rejects(api(first, guest));
+  await api(first);
+  await api({ op: "finish", ticket: first.ticket, proof: local });
+  const invite = { op: "invite", email: guest.email, proof: local };
+  const info = { op: "info", accounts: true };
+  const manage = async () => adminInfo.parse(await api({ ...info, proof: local }));
+  await assert.rejects(api(invite, guest));
+  await assert.rejects(api({ ...invite, proof: remote }));
+  await assert.rejects(api({ ...invite, email: owner.email }));
+  await api(invite);
+  await assert.rejects(api(invite));
+  await assert.rejects(api(info, { ...guest, email_verified: false }));
+  await assert.rejects(api(info, { ...guest, firebase: { sign_in_provider: "password" } }));
+  await assert.rejects(api(info, { ...guest, email: "another@example.com" }));
+  const initial = adminInfo.parse(await api(info, guest));
+  assert.equal(initial.matchKey, null);
+  assert.deepEqual(initial.pending, []);
+  assert.equal(initial.links, undefined);
+  assert.ok(!(await member.get()).exists);
+  now += 1800001;
+  await assert.rejects(api(begin(remote), guest));
+  await api(invite);
+  await member.set({ role: "viewer", enabled: true, expiresAt: new Date(now + 60000) });
+  await assert.rejects(api(begin(remote), guest));
+  await member.delete();
+  const previous = begin(remote);
+  const approve = (ticket: string) => ({ op: "approve", proof: local, ticket, email: guest.email });
+  const finish = (ticket: string) => ({ op: "finish", ticket, proof: remote });
+  await assert.rejects(api({ ...previous, plan: { ...previous.plan, history: true } }, guest));
+  await api(previous, guest);
+  assert.deepEqual(adminInfo.parse(await api({ op: "info", proof: local })).pending, []);
+  await assert.rejects(api({ ...approve(previous.ticket), email: undefined }));
+  await assert.rejects(api(approve(previous.ticket), guest));
+  await api(approve(previous.ticket));
+  await api({ op: "unlink", id: (await manage()).links![0]!.id, pc: null, proof: local });
+  await api(invite);
+  await assert.rejects(api(finish(previous.ticket), guest));
+  const current = begin(remote);
+  await api(current, guest);
+  await assert.rejects(api(finish(current.ticket), guest), { status: 409 });
+  await api(approve(current.ticket));
+  await assert.rejects(api(finish(current.ticket)));
+  await assert.rejects(api(finish(current.ticket), { ...guest, uid: randomUUID() }));
+  const registered = await api(finish(current.ticket), guest);
+  assert.deepEqual(await api(finish(current.ticket), guest), registered);
+  assert.equal((await member.get()).get("role"), "viewer");
+  await assert.rejects(api({ ...info, proof: remote }));
+  await assert.rejects(api({ ...info, proof: local }, guest));
+  await assert.rejects(api({ ...invite, proof: remote, email: "other@example.com" }, guest));
+  await assert.rejects(api({ ...invite, proof: remote, email: "other@example.com" }));
+  await assert.rejects(api(begin({ ...remote, pc: randomUUID() }), guest));
+  const unlink = { op: "unlink", id: (await manage()).links![0]!.id, proof: local, pc: remote.pc };
+  await assert.rejects(api({ ...unlink, pc: null }), { status: 409 });
+  await assert.rejects(api(unlink, guest));
+  const last = { ...begin(local), proof: local, keepDevice: false };
+  await api(last);
+  await assert.rejects(api({ op: "finish", proof: local, ticket: last.ticket }), { status: 412 });
+  const session = { op: "session", proof: remote };
+  await member.update({ enabled: false });
+  await assert.rejects(api(session, null));
+  await member.update({ enabled: true });
+  await api(session, null);
+  const remove = { ...begin(remote), proof: remote, keepDevice: false };
+  await api(remove, guest);
+  await api(finish(remove.ticket), guest);
+  assert.ok(!(await member.get()).exists);
+  assert.deepEqual((await manage()).links, []);
+  await assert.rejects(api(session, null));
+  await assert.rejects(api(finish(current.ticket), guest));
+  await api({ op: "session", proof: local }, null);
 });

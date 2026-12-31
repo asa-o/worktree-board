@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Check, Cloud, Pause, RefreshCw } from "lucide-react";
 import { stamp } from "../../board-view/time.ts";
 import { alias } from "../../cloud-contract/sync.ts";
+import { viewerEmail } from "../../cloud-contract/viewers.ts";
 import type { RequestInfo } from "../../cloud-contract/windows-registration.ts";
 import type { Operation, Status } from "../enrollment.ts";
 import type { Places } from "../protocol.ts";
@@ -50,10 +51,50 @@ function Transfer({ generation, exporting, refresh }: { generation: string; expo
 function Summary({ request, removing = false }: { request: RequestInfo; removing?: boolean }) {
   return <div className="share-summary">
     <h3>{request.name} <span>照合番号　{request.ticket.slice(0, 8)}</span></h3>
+    {request.email && <p>Google アカウント　<strong>{request.email}</strong></p>}
     <p>{removing ? "この PC の登録を解除" : request.projects.length ? request.projects.join("、") : "端末の登録のみ・作業の送信なし"}</p>
     {!!request.projects.length && <p>標準項目{request.text && " ＋ 報告の詳細"}{request.history && " ＋ Git 履歴"}</p>}
     <small>申請期限　{stamp(request.expiresAt)}</small>
   </div>;
+}
+
+function Accounts({ links, busy, run }: { links: NonNullable<Status["links"]>; busy: boolean; run: Execute }) {
+  const [email, edit] = useState("");
+  const [confirm, select] = useState("");
+  const value = viewerEmail.safeParse(email).data;
+  const duplicate = links.some(a => a.email === value);
+  return <details className="share-accounts">
+    <summary>別の Google アカウントを使う{links.length > 0 && `（${links.length}件）`}</summary>
+    <p>追加 PC で使うアドレスを指定します。メールは届きません。30分以内にその PC でログインし、ここで申請を承認してください。</p>
+    <p>承認後は全 PC の共有内容を閲覧でき、登録した1台から送信できます。他の PC の承認は所有者だけが行えます。</p>
+    <form onSubmit={e => {
+      e.preventDefault();
+      if (!busy && value && !duplicate) { run({ action: "invite", email: value }); edit(""); }
+    }}>
+      <label>追加 PC の Google アカウント<input type="email" autoComplete="off" value={email}
+        placeholder="例　note@example.com" maxLength={254} onChange={e => edit(e.target.value)} /></label>
+      <button className="secondary" disabled={busy || !value || duplicate}>このアドレスの申請を受け付ける</button>
+      {duplicate && <small>すでに受け付け中または登録済みです。</small>}
+    </form>
+    {links.map(a => <div className="share-request" key={a.id}>
+      <b>{a.email}</b>
+      {"pc" in a ? <>
+        <span>{a.name}　登録済み</span>
+        {confirm === a.id ? <>
+          <p>このアカウントの閲覧と「{a.name}」の送信を止め、この PC の共有内容を一覧から外します。</p>
+          <div className="share-tools">
+            <button className="secondary" onClick={() => select("")}>キャンセル</button>
+            <button className="danger" disabled={busy} onClick={() => {
+              select(""); run({ action: "unlink", id: a.id, pc: a.pc });
+            }}>閲覧と端末登録を解除する</button>
+          </div>
+        </> : <button className="link" disabled={busy} onClick={() => select(a.id)}>このアカウントを解除…</button>}
+      </> : <div className="share-tools">
+        <span>受付期限　{stamp(a.expiresAt)}</span>
+        <button className="link" disabled={busy} onClick={() => run({ action: "unlink", id: a.id, pc: null })}>受け付けを取り消す</button>
+      </div>}
+    </div>)}
+  </details>;
 }
 
 function Choose({ board, initial, deviceName, run, busy, editing }: {
@@ -156,8 +197,8 @@ export function Sharing({ board }: { board: Places }) {
       {busy && !draft && <p role="status">{data.signingIn ? <>ブラウザでログインを完了してください。
         <button className="link" onClick={() => run({ action: "cancel" })}>ログインを中止</button></> : "設定を確認しています…"}</p>}
       {!authorized && !busy && <>
-        <p>{registered ? "登録済みの PC です。共有設定と「全 PC」で同じログインを使います。" :
-          "所有者の Google アカウントで初回ログインすると、この PC を自動登録します。2台目以降は登録済み PC で承認します。"}</p>
+        <p>{registered ? "登録時の Google アカウントを使ってください。共有設定と「全 PC」で同じログインを使います。" :
+          "最初の PC は所有者の Google アカウントで登録します。追加 PC は所有者が指定した別アカウントでも申請できます。"}</p>
         {!registered && !draft && !choices && <p>{deviceName
           ? <>Windows のデバイス名「{deviceName}」を PC の表示名として登録します。</>
           : "Windows のデバイス名を使えないため、仮の表示名で登録します。"}</p>}
@@ -165,8 +206,9 @@ export function Sharing({ board }: { board: Places }) {
         <button className="primary" onClick={() => run({ action: "login" })}>Google でログイン</button>
         {message && <button className="link" onClick={() => run({ action: "logout" })}>ログアウト</button>}
       </>}
+      {data.remoteEmail && <p>別アカウントでログイン中　<strong>{data.remoteEmail}</strong>。登録後は全 PC の閲覧と、この PC からの送信ができます。</p>}
       {authorized && <div className="share-tools">
-        {registered && <button className="secondary" disabled={busy} onClick={() => run({ action: "refresh" })}><RefreshCw />承認待ちを更新</button>}
+        {registered && !data.remoteEmail && <button className="secondary" disabled={busy} onClick={() => run({ action: "refresh" })}><RefreshCw />承認待ちを更新</button>}
         {!registered && !draft && <button className="primary" disabled={busy} onClick={() => run({ action: "login" })}>この PC を登録</button>}
         <button className="link" disabled={busy} onClick={() => run({ action: "logout" })}>ログアウト</button>
       </div>}
@@ -174,17 +216,21 @@ export function Sharing({ board }: { board: Places }) {
       {authorized && pending.map(r => <section key={r.ticket} className="share-request">
         <h3>別の PC からの申請</h3>
         <Summary request={r} />
-        <p>申請元と照合番号が同じことを確認してください。</p>
+        <p>{r.email ? "アドレス、PC 名、照合番号を確認してください。承認すると、このアカウントで全 PC を閲覧でき、申請した PC から送信できます。" :
+          "申請元と照合番号が同じことを確認してください。"}</p>
         <label><input type="checkbox" checked={confirm === r.ticket}
           onChange={e => check(e.target.checked ? r.ticket : "")} />申請元の PC と照合しました</label>
         <button className="primary" disabled={busy || confirm !== r.ticket}
           onClick={() => { check(""); run({ action: "approve", ticket: r.ticket }); }}>この PC の追加を承認</button>
       </section>)}
-      {authorized && registered && !draft ? <Transfer generation={generation} exporting refresh={() => run({ action: "status" })} /> :
-        !draft && <div className="share-summary"><h3>別の PC を準備</h3><p>ログインと端末登録が完了すると、ここから設定ファイルを作成できます。共有はオフのままで構いません。</p></div>}
+      {!data.remoteEmail && !draft && (authorized && registered ? <>
+        <Transfer generation={generation} exporting refresh={() => run({ action: "status" })} />
+        {data.links ? <Accounts links={data.links} busy={busy} run={run} /> :
+          <p>別アカウントを追加するには Windows 用のサーバーを更新してください。</p>}
+      </> : <div className="share-summary"><h3>別の PC を準備</h3><p>登録済みの所有者の PC で設定ファイルを作成できます。共有はオフのままで構いません。</p></div>)}
       {draft ? <>
         <Summary request={draft} removing={data.purpose === "remove"} />
-        {!draft.approved && <p>登録済み PC の「共有設定」で「承認待ちを更新」を押し、番号を照合して承認してください。この画面で登録完了を待てます。</p>}
+        {!draft.approved && <p>所有者の PC の「共有設定」で「承認待ちを更新」を押し、番号を照合して承認してください。この画面で登録完了を待てます。</p>}
         {data.purpose === "scope" && <p>共有範囲の変更が保留中です。内容を確認してください。</p>}
         <footer>
           <button className="link" disabled={busy} onClick={() => run({ action: "discard" })}>申請を破棄</button>
@@ -193,7 +239,8 @@ export function Sharing({ board }: { board: Places }) {
         </footer>
       </> : authorized && registered && choices && <>
         <Choose key={JSON.stringify(choices)} board={board} initial={choices} deviceName={deviceName} run={run} busy={busy} editing={editing} />
-        {removing ? <div className="share-summary"><p>登録を解除するとこの PC の作業を共有一覧から外します。最後の1台は解除できません。</p>
+        {removing ? <div className="share-summary"><p>登録を解除するとこの PC の作業を共有一覧から外します。{data.remoteEmail ?
+          "このアカウントの閲覧許可も解除し、ログアウトします。" : "所有者の最後の1台は解除できません。"}</p>
           <button className="secondary" onClick={() => remove(false)}>キャンセル</button>
           <button className="danger" disabled={busy} onClick={() => { remove(false); run({ action: "remove" }); }}>登録を解除する</button>
         </div> : <button className="link" disabled={busy} onClick={() => remove(true)}>この PC の登録を解除…</button>}

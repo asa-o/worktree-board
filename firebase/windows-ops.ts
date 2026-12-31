@@ -90,7 +90,7 @@ async function main() {
     method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ boardId: randomUUID(), action: { op: "info" } }), signal: AbortSignal.timeout(30000),
   });
-  if (res.status !== 401 || res.headers.get("X-Board-Windows") !== "2" || (await res.json()).ok !== false) throw new Error();
+  if (res.status !== 401 || res.headers.get("X-Board-Windows") !== "3" || (await res.json()).ok !== false) throw new Error();
   console.log("関数の起動・割り当て・未認証拒否を確認");
   const reader = join(cwd, "reader.json"), bootstrap = join(cwd, "bootstrap.dpapi");
   const database = "projects/" + projectId + "/databases/(default)/documents";

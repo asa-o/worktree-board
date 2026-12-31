@@ -68,6 +68,11 @@
 .pc-sharing .share-choice input:not([type=checkbox]) { padding: 7px 10px; }
 .share-request, .share-progress { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
 .share-summary h3 span { font-size: 13px; font-weight: 500; }
+.share-accounts { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.share-accounts summary { cursor: pointer; color: var(--teal); font-weight: 600; }
+.share-accounts > :not(summary) { margin-top: 12px; }
+.share-accounts .share-request { border-bottom: none; border-top: 1px solid var(--line); padding: 12px 0 0; gap: 6px; }
+.share-accounts button { justify-self: start; }
 .share-progress small { flex-basis: 100%; }
 .device span { text-align: end; }
 .backup { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }

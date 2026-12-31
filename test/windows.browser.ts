@@ -40,7 +40,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
   const sharing: Status = { ready: true, registered: false, enabled: false, state: "共有オフ", busy: false, deviceName: "SAMPLE-DESK",
-    authorized: false, first: true, message: "", pending: [], draft: null, choices: null, reports: [] };
+    authorized: false, first: true, message: "", pending: [], draft: null, choices: null, reports: [], links: [] };
   const data = JSON.parse(readFileSync("docs/windows-reader-v3.json", "utf8"));
   const shared: SharedBoard = { now: Date.parse(data.pulse.receivedAt), state: "受信中", slots: [] };
   const base = directory.parse(data.directory).slots[0]!;
@@ -92,6 +92,9 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
           projects: service.list(false).projects.filter(p => p.monitoring && !p.localOnly).map(p => ({ project: p.id, name: p.name })) };
       }
       if (action.action === "approve") sharing.pending = sharing.pending.filter(p => p.ticket !== action.ticket);
+      if (action.action === "invite") sharing.links!.push({ id: "87654321-0000-4000-8000-000000000002",
+        email: action.email, expiresAt: "2026-12-31T01:00:00.000Z" });
+      if (action.action === "unlink") sharing.links = sharing.links!.filter(a => a.id !== action.id);
       if (action.action === "export") return { ...sharing, transferKey: "a".repeat(32) };
       if (action.action === "import") sharing.ready = true;
       if (action.action === "save") sharing.choices = action.choices;
@@ -694,6 +697,61 @@ test("T09 共有設定で別 PC の申請番号を照合して承認し、転送
   await open();
   await button("保存先を選んで作成").waitFor();
   assert.equal(await key.count(), 0);
+});
+
+test("T09 別アカウントの受付、申請の照合と解除を広幅・狭幅で表示し、追加 PC に承認機能を出さない", async t => {
+  const { page, sharing } = await sample(t);
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  const email = "notebook@example.com";
+  const pc = "87654321-0000-4000-8000-000000000003";
+  await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
+  await button("Google でログイン").click();
+  await dialog.getByText(/別の Google アカウントを使う/).click();
+  const input = dialog.getByLabel("追加 PC の Google アカウント");
+  const invite = button("このアドレスの申請を受け付ける");
+  await input.fill("invalid");
+  assert.ok(await invite.isDisabled());
+  await input.fill(email.toUpperCase());
+  await invite.click();
+  await dialog.getByText(email, { exact: true }).waitFor();
+  await input.fill(email);
+  assert.ok(await invite.isDisabled());
+  await button("受け付けを取り消す").click();
+  await dialog.getByText(email, { exact: true }).waitFor({ state: "hidden" });
+  await invite.click();
+  await button("受け付けを取り消す").waitFor();
+  sharing.pending = [{ name: "自宅のノート", email, projects: [], text: false, history: false,
+    ticket: "87654321-0000-4000-8000-000000000001", expiresAt: "2026-12-31T00:35:00.000Z" }];
+  await button("承認待ちを更新").click();
+  await dialog.locator(".share-summary strong").filter({ hasText: email }).waitFor();
+  assert.ok(await button("この PC の追加を承認").isDisabled());
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 });
+    await fits(page);
+    await dialog.getByText("別の PC からの申請").evaluate(e => e.scrollIntoView({ block: "start" }));
+    if (width !== 320 && process.env.BOARD_SHARING_IMAGES === "1") {
+      await page.screenshot({ path: "docs/windows-account" + (width === 390 ? "-narrow" : "") + ".png" });
+    }
+  }
+  await dialog.getByLabel("申請元の PC と照合しました").check();
+  sharing.links = [{ ...sharing.links![0]!, pc, name: "自宅のノート" }];
+  await button("この PC の追加を承認").click();
+  await button("このアカウントを解除…").click();
+  await button("キャンセル").click();
+  assert.equal(sharing.links.length, 1);
+  await button("このアカウントを解除…").click();
+  await button("閲覧と端末登録を解除する").click();
+  await button("このアカウントを解除…").waitFor({ state: "hidden" });
+  assert.equal(sharing.links.length, 0);
+  sharing.remoteEmail = email;
+  delete sharing.links;
+  await button("承認待ちを更新").click();
+  await dialog.getByText(/別アカウントでログイン中/).waitFor();
+  for (const name of ["承認待ちを更新", "保存先を選んで作成", "この PC の追加を承認"]) assert.equal(await button(name).count(), 0);
+  await button("共有をオンにする").click();
+  await button("共有をオフにする").waitFor();
+  await fits(page);
 });
 
 test("T09 未設定の PC では転送キーとファイルを取り込んでから本人確認に進む", async t => {
