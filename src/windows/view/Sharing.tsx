@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Cloud, Pause, RefreshCw } from "lucide-react";
 import { stamp } from "../../board-view/time.ts";
@@ -42,21 +42,23 @@ function Transfer({ generation, exporting, refresh }: { generation: string; expo
       <button className="secondary" disabled={busy || !exporting && !/^[a-f0-9]{32}$/.test(key)}
         onClick={pick}>{exporting ? "保存先を選んで作成" : "フォルダを選んで取り込む"}</button>
     </>}
-    {error && <p role="alert">{exporting ? "既存ファイルを上書きできません。保存先と本人確認の期限を確認してください。" :
+    {error && <p role="alert">{exporting ? "保存先とログイン状態を確認してください。既存ファイルは上書きできません。" :
       "ファイルと転送キーを確認してください。既存の接続設定は上書きできません。"}</p>}
   </div>;
 }
 
-function Summary({ request }: { request: RequestInfo }) {
+function Summary({ request, removing = false }: { request: RequestInfo; removing?: boolean }) {
   return <div className="share-summary">
     <h3>{request.name} <span>照合番号　{request.ticket.slice(0, 8)}</span></h3>
-    <p>{request.projects.length ? request.projects.join("、") : "この PC の登録を解除"}</p>
+    <p>{removing ? "この PC の登録を解除" : request.projects.length ? request.projects.join("、") : "端末の登録のみ・作業の送信なし"}</p>
     {!!request.projects.length && <p>標準項目{request.text && " ＋ 報告の詳細"}{request.history && " ＋ Git 履歴"}</p>}
     <small>申請期限　{stamp(request.expiresAt)}</small>
   </div>;
 }
 
-function Choose({ board, initial, run, busy }: { board: Places; initial: Choices | null; run: Execute; busy: boolean }) {
+function Choose({ board, initial, run, busy, editing }: {
+  board: Places; initial: Choices; run: Execute; busy: boolean; editing: (dirty: boolean) => void;
+}) {
   const projects = board.projects.filter(p => p.monitoring && !p.localOnly);
   const [name, rename] = useState(initial?.name ?? "");
   const [text, allowText] = useState(initial?.text ?? false);
@@ -65,17 +67,19 @@ function Choose({ board, initial, run, busy }: { board: Places; initial: Choices
     Object.fromEntries(initial?.projects.map(p => [p.project, p.name]) ?? []));
   const items = projects.filter(p => Object.hasOwn(chosen, p.id)).map(p => ({ project: p.id, name: chosen[p.id]!.trim() }));
   const valid = alias.safeParse(name.trim()).success && items.every(p => alias.safeParse(p.name).success);
-  const remove = !!initial && items.length === 0;
+  const dirty = initial.name !== name.trim() || initial.text !== text || initial.history !== history ||
+    initial.projects.length !== items.length || items.some(p => !initial.projects.some(v => v.project === p.project && v.name === p.name));
+  useLayoutEffect(() => { editing(dirty); return () => editing(false); }, [dirty, editing]);
   return <form onSubmit={e => {
     e.preventDefault();
-    if (!busy && valid && (items.length || remove)) run({ action: "begin",
+    if (!busy && valid && items.length <= 16) run({ action: "save",
       choices: { name: name.trim(), projects: items, text, history } });
   }}>
     <label>PC の表示名<input placeholder="例　自宅のノート" value={name} onChange={e => rename(e.target.value)} /></label>
     <div>
       <h3>共有するプロジェクト<small>{items.length} / 16</small></h3>
-      <p>選んだプロジェクトだけを送信します。「この PC のみ」と監視停止中のものは対象外です。</p>
-      {!projects.length && <p className="warning">共有できるプロジェクトを先に登録してください。</p>}
+      <p>新しいプロジェクトは最初からオンです。共有しないものはチェックを外して保存してください。「この PC のみ」と監視停止中のものは対象外です。</p>
+      {!projects.length && <p>「プロジェクトを追加」から共有するリポジトリを登録できます。</p>}
       {projects.map((p, i) => {
         const selected = Object.hasOwn(chosen, p.id);
         return <div className="share-choice" key={p.id}>
@@ -99,9 +103,9 @@ function Choose({ board, initial, run, busy }: { board: Places; initial: Choices
       <p>共有名や件名、履歴の内容に秘密を含めないでください。フォルダのパスや会話は送りません。</p>
     </div>}
     {!valid && <p>表示名と共有名は各40文字以内で、パス・URL・メールアドレスなどを含めずに入力してください。</p>}
-    {remove && <p className="warning">対象が0件です。確定するとこの PC の登録を解除します。最後の1台は共有停止を使ってください。</p>}
-    <footer><button className={remove ? "danger" : "primary"} disabled={busy || !valid || !initial && !items.length}>
-      {remove ? "解除内容を確認" : "登録を申請して確認"}</button></footer>
+    {items.length > 16 && <p className="warning">共有対象を16件以内にしてください。</p>}
+    {dirty && <p role="status">変更を保存すると次の送信から反映します。</p>}
+    <footer><button className="primary" disabled={busy || !valid || items.length > 16}>共有設定を保存</button></footer>
   </form>;
 }
 
@@ -109,6 +113,8 @@ export function Sharing({ board }: { board: Places }) {
   const [data, set] = useState<Status>();
   const [error, warn] = useState(false);
   const [confirm, check] = useState("");
+  const [dirty, editing] = useState(false);
+  const [removing, remove] = useState(false);
   const seq = useRef(0);
   const generation = board.generation;
   function run(operation: Operation) {
@@ -127,30 +133,34 @@ export function Sharing({ board }: { board: Places }) {
   return <section className="pc-sharing">
     <div className="share-state">
       <h3><Cloud />{choices?.name ?? "この PC"}　{state}</h3>
-      {registered && <button className="secondary" disabled={busy && !enabled}
+      {registered && <button className={enabled ? "secondary" : "primary"} disabled={!enabled && (busy || !authorized || dirty || !!data.limit || !!draft)}
         onClick={() => run({ action: enabled ? "pause" : "resume" })}>
-        {enabled ? <><Pause />共有を停止</> : "共有を再開"}</button>}
+        {enabled ? <><Pause />共有をオフにする</> : "共有をオンにする"}</button>}
     </div>
     {!ready ? state === "未設定" ? <Transfer generation={generation} exporting={false} refresh={() => run({ action: "status" })} /> :
       <p>Windows 用の接続設定と登録情報を確認し、トレイから終了して起動し直してください。</p> : <>
-      <p>画面を閉じても、閲覧からログアウトしても送信は続きます。停止しても送信済みの内容は残ります。</p>
+      <p>この PC の送信は起動するたびにオフになります。オンにすると選んだ対象をトレイでも送信します。オフにしても送信済みの内容と「全 PC」の閲覧は残ります。</p>
       {data.reports.map(r => <div className="share-progress" key={r.project}>
         <b>{choices?.projects.find(p => p.project === r.project)?.name}</b>
         <span>{r.state}{r.omitted > 0 && "・除外 " + r.omitted + "項目"}</span>
         {!!r.at && <small>最終送信　{stamp(new Date(r.at).toISOString())}</small>}
       </div>)}
       {message && <p className="notice" role="status">{message}</p>}
-      {busy && <p role="status">処理中です。ログイン時はブラウザで本人確認を完了してください。
-        <button className="link" onClick={() => run({ action: "cancel" })}>ログインを中止</button></p>}
+      {busy && !draft && <p role="status">{data.signingIn ? <>ブラウザでログインを完了してください。
+        <button className="link" onClick={() => run({ action: "cancel" })}>ログインを中止</button></> : "設定を確認しています…"}</p>}
       {!authorized && !busy && <>
-        <p>{registered ? "共有範囲の変更や別の PC の承認には、本人確認が必要です。" :
-          "所有者の Google アカウントで本人確認し、共有するプロジェクトを選んでください。2台目以降は登録済み PC で承認します。"}</p>
-        <button className="primary" onClick={() => run({ action: "login" })}>Google で本人確認</button>
+        <p>{registered ? "登録済みの PC です。共有設定と「全 PC」で同じログインを使います。" :
+          "所有者の Google アカウントで初回ログインすると、この PC を自動登録します。2台目以降は登録済み PC で承認します。"}</p>
+        <p>ログイン状態はこの Windows ユーザーに保存されます。</p>
+        <button className="primary" onClick={() => run({ action: "login" })}>Google でログイン</button>
+        {message && <button className="link" onClick={() => run({ action: "logout" })}>ログアウト</button>}
       </>}
       {authorized && <div className="share-tools">
         {registered && <button className="secondary" disabled={busy} onClick={() => run({ action: "refresh" })}><RefreshCw />承認待ちを更新</button>}
-        <button className="link" disabled={busy} onClick={() => run({ action: "logout" })}>管理を終了</button>
+        {!registered && !draft && <button className="primary" disabled={busy} onClick={() => run({ action: "login" })}>この PC を登録</button>}
+        <button className="link" disabled={busy} onClick={() => run({ action: "logout" })}>ログアウト</button>
       </div>}
+      {enabled && <p>ログアウト後も端末からの送信は続きます。止めるには「共有をオフにする」を押してください。</p>}
       {authorized && pending.map(r => <section key={r.ticket} className="share-request">
         <h3>別の PC からの申請</h3>
         <Summary request={r} />
@@ -160,17 +170,24 @@ export function Sharing({ board }: { board: Places }) {
         <button className="primary" disabled={busy || confirm !== r.ticket}
           onClick={() => { check(""); run({ action: "approve", ticket: r.ticket }); }}>この PC の追加を承認</button>
       </section>)}
-      {authorized && registered && !draft && <Transfer generation={generation} exporting refresh={() => run({ action: "status" })} />}
+      {authorized && registered && !draft ? <Transfer generation={generation} exporting refresh={() => run({ action: "status" })} /> :
+        !draft && <div className="share-summary"><h3>別の PC を準備</h3><p>ログインと端末登録が完了すると、ここから設定ファイルを作成できます。共有はオフのままで構いません。</p></div>}
       {draft ? <>
-        <Summary request={draft} />
-        {!draft.approved && <p>登録済み PC の「共有設定」で本人確認し、申請を承認してください。承認後2分以内にこちらで確定します。</p>}
-        {!!draft.projects.length && <p>確定すると選択した範囲の送信を開始します。変更前の共有一覧は置き換わります。</p>}
+        <Summary request={draft} removing={data.purpose === "remove"} />
+        {!draft.approved && <p>登録済み PC の「共有設定」で「承認待ちを更新」を押し、番号を照合して承認してください。この画面で登録完了を待てます。</p>}
+        {data.purpose === "scope" && <p>共有範囲の変更が保留中です。内容を確認してください。</p>}
         <footer>
           <button className="link" disabled={busy} onClick={() => run({ action: "discard" })}>申請を破棄</button>
-          <button className={draft.projects.length ? "primary" : "danger"} disabled={!authorized || busy}
-            onClick={() => run({ action: "finish" })}><Check />{draft.projects.length ? "確定して共有を開始" : "登録を解除する"}</button>
+          <button className={data.purpose === "remove" ? "danger" : "primary"} disabled={!authorized || busy}
+            onClick={() => run({ action: "finish" })}><Check />{data.purpose === "remove" ? "解除を再試行" : "登録状況を確認"}</button>
         </footer>
-      </> : authorized && <Choose board={board} initial={choices} run={run} busy={busy} />}
+      </> : authorized && registered && choices && <>
+        <Choose key={JSON.stringify(choices)} board={board} initial={choices} run={run} busy={busy} editing={editing} />
+        {removing ? <div className="share-summary"><p>登録を解除するとこの PC の作業を共有一覧から外します。最後の1台は解除できません。</p>
+          <button className="secondary" onClick={() => remove(false)}>キャンセル</button>
+          <button className="danger" disabled={busy} onClick={() => { remove(false); run({ action: "remove" }); }}>登録を解除する</button>
+        </div> : <button className="link" disabled={busy} onClick={() => remove(true)}>この PC の登録を解除…</button>}
+      </>}
     </>}
   </section>;
 }

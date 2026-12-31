@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { join } from "node:path";
 import { z } from "zod";
-import { deleteApp, initializeApp, setLogLevel } from "firebase/app";
-import { GoogleAuthProvider, initializeAuth, inMemoryPersistence, onAuthStateChanged, signInWithCredential } from "firebase/auth";
+import { onAuthStateChanged } from "firebase/auth";
+import { account } from "./account.ts";
 import { initializeFirestore, memoryLocalCache, terminate } from "firebase/firestore";
 import { exchangeCode } from "./probe/google.ts";
 import { desktopLogin } from "./probe/oauth.ts";
@@ -22,9 +21,20 @@ async function openBrowser(url: URL) {
   child.unref();
 }
 
-// ログイン待ちと購読は標準入出力の処理から離す。利用者ごとに Auth・Firestore を作り直す。
-export function viewer(changed: () => void, localRows?: Parameters<typeof observePlaces>[4]) {
+// 共有設定と閲覧で Auth を共有し、閲覧セッションの終了時に Firestore を破棄する。
+export function viewer(changed: () => void, localRows?: Parameters<typeof observePlaces>[4],
+  signedIn?: () => void, signedOut?: () => void) {
   const local = process.env.LOCALAPPDATA!;
+  let owner: ReturnType<typeof account> | undefined;
+  function current() {
+    if (!owner) {
+      const config = connection(local);
+      owner = account(config, signal => desktopLogin(config.clientId, openBrowser,
+        (body, abort) => exchangeCode(body, config.clientSecret, abort),
+        AbortSignal.any([signal, AbortSignal.timeout(300000)])));
+    }
+    return owner;
+  }
   let visible = false, revision = 0;
   let state: SharedBoard["state"] = "未設定";
   let session: AbortController | undefined;
@@ -49,22 +59,17 @@ export function viewer(changed: () => void, localRows?: Parameters<typeof observ
     clearTimeout(timer);
     timer = undefined;
   }
-  async function login(signal: AbortSignal) {
+  async function login(signal: AbortSignal, interactive: boolean) {
     const config = connection(local, signal);
-    const credential = await desktopLogin(config.clientId, openBrowser,
-      (body, abort) => exchangeCode(body, config.clientSecret, abort),
-      AbortSignal.any([signal, AbortSignal.timeout(300000)]));
+    const sessionOwner = current();
+    const token = await sessionOwner.token(signal, interactive);
     signal.throwIfAborted();
-    setLogLevel("silent");
-    const app = initializeApp(config.app, randomUUID());
-    const auth = initializeAuth(app, { persistence: inMemoryPersistence });
+    const { auth, app } = sessionOwner;
+    if (!token || !auth.currentUser) { stop(); state = "ログイン前"; notify(); return; }
+    const user = auth.currentUser;
+    if (interactive) signedIn?.();
     const store = initializeFirestore(app, { localCache: memoryLocalCache() });
-    signal.addEventListener("abort", () => {
-      void terminate(store).finally(() => deleteApp(app)).catch(() => {});
-    }, { once: true });
-    const { user } = await signInWithCredential(auth, GoogleAuthProvider.credential(credential));
-    signal.throwIfAborted();
-    if (user.isAnonymous || !user.emailVerified) throw new Error();
+    signal.addEventListener("abort", () => { void terminate(store).catch(() => {}); }, { once: true });
     requestPage = async query => {
       const token = await user.getIdToken();
       signal.throwIfAborted();
@@ -72,7 +77,7 @@ export function viewer(changed: () => void, localRows?: Parameters<typeof observ
       return reply.status === "pending" || reply.status === "ready";
     };
     const unwatch = onAuthStateChanged(auth, current => {
-      if (!signal.aborted && current?.uid !== user.uid) { stop(); state = "権限失効"; notify(); }
+      if (!signal.aborted && current?.uid !== user.uid) { stop(); signedOut?.(); state = "権限失効"; notify(); }
     });
     let sync = 0;
     let start = 0, issued = 0;
@@ -104,6 +109,13 @@ export function viewer(changed: () => void, localRows?: Parameters<typeof observ
     refresh();
   }
 
+  async function logout() {
+    stop();
+    signedOut?.();
+    state = "ログイン前";
+    notify();
+    if (owner) await owner.logout();
+  }
   return {
     async graph(query: GraphRead) {
       const active = reader;
@@ -118,34 +130,19 @@ export function viewer(changed: () => void, localRows?: Parameters<typeof observ
         return null;
       }
     },
-    async authorize(signal: AbortSignal) {
-      const config = connection(local, signal);
-      const credential = await desktopLogin(config.clientId, openBrowser,
-        (body, abort) => exchangeCode(body, config.clientSecret, abort), signal);
-      signal.throwIfAborted();
-      setLogLevel("silent");
-      const app = initializeApp(config.app, randomUUID());
-      try {
-        const auth = initializeAuth(app, { persistence: inMemoryPersistence });
-        const { user } = await signInWithCredential(auth, GoogleAuthProvider.credential(credential));
-        const result = await user.getIdTokenResult(true);
-        if (!user.emailVerified || result.signInProvider !== "google.com" ||
-            result.claims.aud !== config.projectId || result.claims.sub !== user.uid) throw new Error();
-        signal.throwIfAborted();
-        return result.token;
-      } finally { await deleteApp(app); }
-    },
-    change(action: ReaderAction) {
+    authorize: (signal: AbortSignal, interactive: boolean) => current().token(signal, interactive),
+    logout,
+    async change(action: ReaderAction) {
       if (action === "close") { visible = false; pause(); return; }
-      if (action === "logout") stop();
+      if (action === "logout") return logout();
       visible = true;
       if (!session) {
         state = configured(local) ? "ログイン前" : "未設定";
-        if (action === "login" && state === "ログイン前") {
+        if (state === "ログイン前") {
           const controller = new AbortController();
           session = controller;
-          state = "ログイン中";
-          void login(controller.signal).catch(() => {
+          state = action === "login" ? "ログイン中" : "接続中";
+          void login(controller.signal, action === "login").catch(() => {
             if (!controller.signal.aborted) { stop(); state = "認証失敗"; notify(); }
           });
         }
@@ -164,6 +161,6 @@ export function viewer(changed: () => void, localRows?: Parameters<typeof observ
       if (!visible || !reader) throw new Error();
       return reader;
     },
-    stop,
+    async stop() { stop(); await owner?.close(); },
   };
 }

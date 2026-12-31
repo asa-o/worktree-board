@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { GoogleAuthProvider, signInWithCredential } from "firebase/auth";
-import { checkHosts } from "../firebase/test/demo.ts";
+import { connectAuthEmulator, GoogleAuthProvider, signInWithCredential } from "firebase/auth";
+import { checkHosts, auth as authUrl } from "../firebase/test/demo.ts";
+import { demo } from "../src/cloud-contract/environment.ts";
+import { account } from "../src/windows/account.ts";
 import { database, hash } from "../firebase/functions/src/core.ts";
 import { windowsHandler } from "../firebase/functions/src/windows-api.ts";
 import { boardService } from "../src/board/service.ts";
@@ -55,6 +57,7 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
   ]);
   // 通信とブラウザだけ差し替え、本番と同じハンドラに Auth エミュレータの ID トークンを渡す。
   let answered = false;
+  let submissions = 0;
   const api: Api = async (action, token) => {
     const rawBody = Buffer.from(JSON.stringify({ boardId, action }));
     let status = 200, value: unknown;
@@ -64,6 +67,7 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     await windowsHandler(req as never, res as never);
     if (status !== 200) throw new RemoteFailure(status);
     if (action.op === "answer") answered = true;
+    if (action.op === "submit") submissions++;
     return value;
   };
   async function pc(lab: typeof first, name: string) {
@@ -76,15 +80,25 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     await service.rescan({});
     const project = service.confirmed().projects[0]!.id;
     const choices = { name, text: false, history: false, projects: [{ project, name: "旅行" }] };
-    const start = () => sharingController(file, lab.db, service, lab.run, () => user.getIdToken(), () => {},
-      lab.env.LOCALAPPDATA, (...args) => ({ ...connection(...args), api }));
+    let prompts = 0;
+    let owner: ReturnType<typeof account> | undefined;
+    const start = () => sharingController(file, lab.db, service, lab.run, async (signal, interactive) => {
+      const config = connection(lab.env.LOCALAPPDATA);
+      owner ??= account({ ...config, projectId: demo, app: { ...config.app, projectId: demo, apiKey: "demo-only" } },
+        async () => {
+          prompts++;
+          return JSON.stringify({ sub, email: sub + "@example.invalid", email_verified: true });
+        }, auth => connectAuthEmulator(auth, authUrl, { disableWarnings: true }));
+      return owner.token(signal, interactive);
+    }, () => {}, lab.env.LOCALAPPDATA, (...args) => ({ ...connection(...args), api }), async () => owner?.logout());
     let c = start();
     service.changes.on("change", (ids?: string[]) => c.change(ids));
     const label = () => [name, c.status().message, c.status().state, c.status().reports[0]?.state].join(" ");
     return {
-      choices, state: () => c.status(), command: (op: Operation) => c.command(op),
+      choices, state: () => c.status(), command: (op: Operation) => c.command(op), prompts: () => prompts,
       async run(op: Operation) {
-        c.command(op);
+        await until(() => !c.status().busy, label);
+        await c.command(op);
         await until(() => !c.status().busy, label);
         return c.status();
       },
@@ -93,8 +107,25 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
         lab.commit(lab.main, "list.txt", "持ち物");
         await service.rescan({});
       },
-      restart() { c.close(); c = start(); },
-      async close() { c.close(); await service.close(); },
+      async add() {
+        const path = join(lab.root, "追加");
+        mkdirSync(path);
+        lab.git(path, "init", "--quiet", "--initial-branch=main", "--template=");
+        lab.commit(path, "readme.txt", "追加");
+        await service.configure(null, { path, target: "main", localOnly: true });
+        assert.equal(c.status().choices?.projects.length, 1);
+        const extra = service.confirmed().projects.find(p => p.path === path)!;
+        await service.configure(extra.id, { localOnly: false });
+        await until(() => c.status().reports.length === 2 && c.status().reports.every(r => r.state === "確定"), label);
+      },
+      async restart() {
+        c.close();
+        await owner?.close();
+        owner = undefined;
+        c = start();
+        await until(() => !c.status().busy, label);
+      },
+      async close() { c.close(); await owner?.close(); await service.close(); },
     };
   }
   configure(first.env.LOCALAPPDATA, boardId, code);
@@ -102,29 +133,36 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
   const reader = observePlaces(documents(viewer.db), boardId, Date.now, () => {});
   try {
     const login = await a.run({ action: "login" });
-    assert.ok(login.authorized && login.first, login.message);
-    const begin = await a.run({ action: "begin", choices: a.choices });
-    assert.ok(begin.draft?.approved, begin.message);
-    assert.ok((await a.run({ action: "finish" })).enabled);
-    await a.sent();
+    assert.ok(login.authorized && login.registered && !login.enabled, login.message);
+    assert.equal(login.choices?.projects.length, 1);
+    assert.equal(submissions, 0);
+    assert.equal((await root.collection("directory").doc("current").get()).get("slots").length, 0);
+    const store = join(first.env.LOCALAPPDATA, "WorktreeBoard/firebase/windows");
+    const file = readdirSync(store).find(f => f.endsWith(".dpapi") && f.startsWith("auth-"))!;
+    assert.ok(file && !readFileSync(join(store, file)).includes(user.uid));
+    await a.run({ action: "save", choices: a.choices });
     assert.equal(b.state().ready, false);
     const folder = first.data;
-    assert.throws(() => a.command({ action: "export", folder }));
-    await a.run({ action: "login" });
-    const key = a.command({ action: "export", folder }).transferKey!;
+    const key = (await a.command({ action: "export", folder })).transferKey!;
     assert.ok(key && !a.state().transferKey);
-    assert.throws(() => a.command({ action: "export", folder }));
+    await assert.rejects(a.command({ action: "export", folder }));
     assert.ok(!readFileSync(join(folder, "WorktreeBoard.wtb")).includes(boardId));
-    assert.throws(() => b.command({ action: "import", folder, code: "0".repeat(32) }));
-    assert.ok(b.command({ action: "import", folder, code: key }).ready);
-    assert.ok(!(await b.run({ action: "login" })).first);
-    const request = await b.run({ action: "begin", choices: { ...b.choices, history: true } });
+    await assert.rejects(b.command({ action: "import", folder, code: "0".repeat(32) }));
+    assert.ok((await b.command({ action: "import", folder, code: key })).ready);
+    const request = await b.run({ action: "login" });
     assert.equal(request.draft?.approved, false, request.message);
     assert.ok(!(await b.run({ action: "finish" })).registered);
     const ticket = request.draft!.ticket;
     assert.equal((await a.run({ action: "refresh" })).pending[0]?.ticket, ticket);
     await a.run({ action: "approve", ticket });
-    assert.ok((await b.run({ action: "finish" })).enabled);
+    await until(() => b.state().registered && !b.state().busy, () => b.state().message);
+    assert.equal(b.state().enabled, false);
+    assert.equal(submissions, 0);
+    assert.equal((await root.collection("directory").doc("current").get()).get("slots").length, 0);
+    await a.run({ action: "resume" });
+    await a.sent();
+    await b.run({ action: "save", choices: { ...b.choices, history: true } });
+    await b.run({ action: "resume" });
     await b.sent();
     const visible = () => reader.current().slots.filter(s => s.online && s.view?.rows.length);
     await until(() => visible().length === 2, () => "2台とも全 PC に表示");
@@ -141,12 +179,34 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     assert.ok((await reader.readGraph(query)).page.commits.length > 0);
     assert.doesNotMatch(JSON.stringify(b.state()), /secret|matchKey|bootstrap|clientId|transferKey/);
     assert.ok(!(await b.run({ action: "pause" })).enabled);
-    b.restart();
+    await b.restart();
     assert.ok(b.state().registered && !b.state().enabled);
     await b.run({ action: "resume" });
     await b.sent();
-    a.restart();
+    const previous = submissions;
+    await a.restart();
+    assert.ok(a.state().authorized && !a.state().enabled, a.state().message);
+    assert.equal(submissions, previous);
+    assert.equal(a.prompts(), 1);
+    assert.equal(b.prompts(), 1);
+    await a.run({ action: "save", choices: { ...a.choices, projects: [] } });
+    await a.run({ action: "resume" });
+    assert.ok(a.state().registered && a.state().enabled);
+    assert.equal(a.state().choices?.projects.length, 0);
+    assert.equal(submissions, previous);
+    await a.restart();
+    assert.equal(a.state().choices?.projects.length, 0);
+    await a.run({ action: "save", choices: a.choices });
+    await a.run({ action: "resume" });
     await a.sent();
+    await a.add();
+    assert.equal(a.state().choices?.projects.length, 2);
+    assert.equal(a.prompts(), 1);
+    await a.run({ action: "logout" });
+    await a.restart();
+    assert.ok(!a.state().authorized && a.state().registered && !a.state().enabled);
+    await assert.rejects(a.command({ action: "export", folder: second.data }));
+    assert.equal(a.prompts(), 1);
   } finally {
     if (old === undefined) delete process.env.BOARD_OWNER_UID;
     else process.env.BOARD_OWNER_UID = old;

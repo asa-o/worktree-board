@@ -202,7 +202,7 @@ export function Shared({ generation, active, change, wide, back }: {
           state === "権限失効" ? "閲覧許可を確認してください" : state === "更新が必要" ? "対応する版に更新してください" :
           state === "ログイン前" ? "共有した作業を確認する" : state === "認証失敗" ? "ログインできませんでした" : state ?? "接続を確認中…"}</h2>
         <p>{state === "未設定" ? "「この PC」に戻り、「共有設定」で登録済み PC の接続設定を取り込んでください。" :
-          "閲覧を終了しても、この PC の送信設定は変わりません。"}</p>
+          "初回は所有者の Google アカウントで端末を登録します。ログインは共有設定と共通で、この Windows ユーザーに保存されます。"}</p>
         <div className="actions">
           {state === "ログイン前" || state === "認証失敗" ? <button className="primary" onClick={() => action("login")}>Google でログイン</button> :
             state === "未設定" || error ? <button className="secondary" onClick={() => action("refresh")}>再取得</button> :

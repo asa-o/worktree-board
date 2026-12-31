@@ -62,8 +62,10 @@ async function run() {
   const agents = agentSettings(file);
   const generation = randomUUID();
   let sequence = 0, revision = 0, started = false;
-  const shared = viewer(() => changed(["shared"]), grant => sharing.local(grant));
-  const sharing = sharingController(file, db, service, git, signal => shared.authorize(signal), () => changed(["sharing"]));
+  const shared: ReturnType<typeof viewer> = viewer(() => changed(["shared"]), grant => sharing.local(grant),
+    () => sharing.restore(), () => sharing.forget());
+  const sharing = sharingController(file, db, service, git, shared.authorize, () => changed(["sharing"]),
+    process.env.LOCALAPPDATA!, undefined, shared.logout);
   let deferred = false;
   function changed(ids?: string[]) {
     // 送信の初回照合が Git の起動より先に終わっても、世代の通知を hello より先に出さない。
@@ -116,10 +118,10 @@ async function run() {
         let result: unknown = null;
         switch (op) {
           case "manage_sharing":
-            result = sharing.command(args.operation);
+            result = await sharing.command(args.operation);
             break;
           case "change_reader":
-            shared.change(args.action);
+            await shared.change(args.action);
             break;
           case "read_shared":
             result = shared.read(args.offset, args.expected);
@@ -136,10 +138,13 @@ async function run() {
           case "read_graph":
             result = await bounded(shared.graph(args.query));
             break;
-          case "list_places":
+          case "list_places": {
+            const sharingState = sharing.status();
             result = { ...service.list(args.history ?? false), generation, sequence, revision, git: available,
-              node: process.versions.node, sqlite: process.versions.sqlite ?? "不明", sharing: sharing.status().state } satisfies Places;
+              node: process.versions.node, sqlite: process.versions.sqlite ?? "不明", sharing: sharingState.state,
+              setup: sharingState.ready && !sharingState.registered } satisfies Places;
             break;
+          }
           case "rescan":
             available = await git(process.cwd(), ["--version"]).then(() => true, () => false);
             void service.rescan({}).catch(() => {});
@@ -254,7 +259,7 @@ async function run() {
     }
   } finally {
     sharing.close();
-    shared.stop();
+    await shared.stop();
     service.changes.removeAllListeners();
     await service.close();
   }

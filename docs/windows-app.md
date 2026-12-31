@@ -2,7 +2,7 @@
 
 [概要](../README.md) ｜ [操作できる画面案](windows-preview.html) ｜ [Firestore と Android の設計](windows-sync.md) ｜ [実装順と受け入れ試験](windows-plan.md)
 
-**[0.1.1 の端末登録と複数 PC の使い方](windows-sharing.md)**　[W4 の共有](windows-w4.md)を本番に配備し、常駐送信、[W5 の全 PC 閲覧](windows-w5.md)、[W6 の通知履歴](windows-w6.md)を接続した。共有はプロジェクトを選んで確定した後に開始する。手元の機能は [W0 の常駐・配布試作](windows-w0.md)、[W1 の登録・一覧と Git 履歴](windows-w1.md)、[W2 の稼働と進捗](windows-w2.md)、[W3 のメモ・保管・削除と復旧](windows-w3.md)を参照。
+**[0.1.2 の端末登録と複数 PC の使い方](windows-sharing.md)**　[W4 の共有](windows-w4.md)を本番に配備し、常駐送信、[W5 の全 PC 閲覧](windows-w5.md)、[W6 の通知履歴](windows-w6.md)を接続した。初回の Google ログインで自動登録し、ログイン状態を保持する。PC の送信は毎回オフで起動し、各プロジェクトは初期設定でオンにする。手元の機能は [W0 の常駐・配布試作](windows-w0.md)、[W1 の登録・一覧と Git 履歴](windows-w1.md)、[W2 の稼働と進捗](windows-w2.md)、[W3 のメモ・保管・削除と復旧](windows-w3.md)を参照。
 
 以下は完成時の設計。Web 版の機能を引き継ぐ Windows 常駐アプリを Tauri 2 で作る。まず Windows だけで監視・操作・複数 PC の閲覧まで成立させる。Android は Kotlin と Jetpack Compose で、共有した情報を見るための別アプリにする。現在の Web 版の起動方法や実データに変更はない。
 

@@ -65,6 +65,12 @@ function App() {
   const { board, status, error, refreshing, rescan, retry, reload, shared } = useMonitor(filters.history,
     () => { showAll(false); if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
   const obscured = !!(dialog || memo || cleanup);
+  const prompted = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!board || prompted.current === board.generation) return;
+    prompted.current = board.generation;
+    if (board.setup && !obscured && !all) setDialog("sharing");
+  }, [board, obscured, all]);
   const [registering, setRegistering] = useState(false);
   const unsaved = dirty || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
   useLayoutEffect(() => { void invoke("set_unsaved", { dirty: unsaved }); }, [unsaved]);
