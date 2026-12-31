@@ -1,3 +1,4 @@
+.spin { animation: spin 2s linear infinite; }
 .desktop .rail { min-width: 0; }
 .desktop nav {
   display: flex;

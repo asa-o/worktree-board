@@ -16,7 +16,6 @@ function media(query: string) {
   };
 }
 export const wideScreen = media("(min-width: 1201px)");
-const reduceMotion = media("(prefers-reduced-motion: reduce)");
 type Motion = "auto" | "on" | "off";
 function loadMotion(animateOnOpen: boolean): Motion {
   if (animateOnOpen) return "on";
@@ -28,6 +27,7 @@ function loadMotion(animateOnOpen: boolean): Motion {
 }
 
 export function useMotion(connected: boolean, animateOnOpen = false) {
+  const [reduceMotion] = useState(() => media("(prefers-reduced-motion: reduce)"));
   const reduced = useSyncExternalStore(reduceMotion.subscribe, reduceMotion.matches);
   const [motion, setMotion] = useState(() => loadMotion(animateOnOpen));
   const animate = motion === "auto" ? !reduced : motion === "on";
@@ -56,9 +56,10 @@ export function Metric({ label, count, index, Icon, selected, choose }: {
   </button>;
 }
 
-export function ListInfo({ history = false, count, total, selected, choose, motion, setMotion, reduced }: {
+export function ListInfo({ history = false, count, total, selected, choose, motion }: {
   history?: boolean; count: number; total: number; selected: string; choose: (scope: typeof scopes[number]) => void;
-} & ReturnType<typeof useMotion>) {
+  motion?: ReturnType<typeof useMotion>;
+}) {
   const [explain, setExplain] = useState(false);
   return <>
     <div className="list-info">
@@ -66,9 +67,9 @@ export function ListInfo({ history = false, count, total, selected, choose, moti
       <button className="order-help" aria-expanded={explain} aria-controls="order-guide" onClick={() => setExplain(!explain)}>
         <CircleHelp />優先順位の基準
       </button>
-      {!history && <label className="motion-setting">状態の動き
-        <select value={motion} onChange={e => setMotion(e.target.value as Motion)}>
-          <option value="auto">自動（{reduced ? "オフ" : "オン"}）</option>
+      {!history && motion && <label className="motion-setting">状態の動き
+        <select value={motion.motion} onChange={e => motion.setMotion(e.target.value as Motion)}>
+          <option value="auto">自動（{motion.reduced ? "オフ" : "オン"}）</option>
           <option value="on">オン</option>
           <option value="off">オフ</option>
         </select>

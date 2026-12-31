@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, ArrowLeft, Bell, CheckCircle2, GitBranch, GitGraph, LayoutGrid, Monitor, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
-import { Brand, Labels, ListInfo, ListRow, Metric, ProjectMark, useMotion } from "../../board-view/List.tsx";
+import { Brand, Labels, ListInfo, ListRow, Metric, ProjectMark } from "../../board-view/List.tsx";
 import { Changes, GitResult, Priority, SessionState, gitLabels } from "../../board-view/Reading.tsx";
 import { compare, fromShared, pick } from "../../board-view/model.ts";
 import { orders, products, results, scopes, stages, states } from "../../board-view/labels.ts";
@@ -84,7 +84,6 @@ export function Shared({ generation, active, reader, wide, back }: {
   const [mode, setMode] = useState<"list" | "graph" | "notices">("list");
   const comparePCs = mode === "graph", notices = mode === "notices";
   const [tree, showTree] = useState(false);
-  const motion = useMotion(active);
   const last = useRef(f);
   const returning = useRef("");
   const slots = active ? board?.slots ?? [] : [];
@@ -137,7 +136,7 @@ export function Shared({ generation, active, reader, wide, back }: {
     navigate("list");
     if (wide) requestAnimationFrame(() => document.getElementById(row.key)?.focus());
   }
-  return <div className="desktop layout shared" data-motion={motion.animate ? "on" : "off"} onKeyDown={e => {
+  return <div className="desktop layout shared" data-motion="on" onKeyDown={e => {
     if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing && selected &&
         mode === "list" && e.target !== document.getElementById("shared-search")) close();
   }}>
@@ -216,7 +215,7 @@ export function Shared({ generation, active, reader, wide, back }: {
                   {orders.map(o => <option key={o}>{o}</option>)}
                 </select>
               </div>
-              <ListInfo {...motion} count={match.length} total={rows.length} selected={f.scope} choose={scope => filter({ ...f, scope })} />
+              <ListInfo count={match.length} total={rows.length} selected={f.scope} choose={scope => filter({ ...f, scope })} />
               <Labels />
               {match.map(entry => <SharedRow key={entry.key} entry={entry} name={pcName(entry.slot.pc)}
                 selected={selected === entry.key} choose={() => { choose(entry.key); showTree(false); }} />)}

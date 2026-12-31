@@ -19,7 +19,7 @@ import {
   changes, initial,
   loadFilters, products, select, stages, type Filters,
 } from "./view.ts";
-import "./style.css";
+import "./web.css";
 import { MemoButton, Memos } from "./Memos.tsx";
 import { Cleanup, type Selection } from "./Cleanup.tsx";
 import { Controls, Empty, Metrics, PlaceRows, type Filter, type View } from "./PlaceList.tsx";
@@ -225,7 +225,7 @@ function App() {
       <div className={selected ? "content selected" : "content"}>
         <div className="panel list">
           <Controls filters={filters} view={view} filter={filter} />
-          <ListInfo {...motion} history={filters.history} count={view.rows.length} total={view.counts[0]!}
+          <ListInfo motion={motion} history={filters.history} count={view.rows.length} total={view.counts[0]!}
             selected={filters.scope} choose={scope => filter({ scope })} />
           <PlaceRows view={view} history={filters.history} candidates={candidates} selected={selected} choose={choose}
             picked={picked} check={check} review={() => review({ mode: "candidates", ids: picked })} />

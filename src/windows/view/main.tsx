@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { ArrowLeft, Cloud, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
-import { Brand, Labels, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
+import { Brand, Labels, ListInfo, ProjectMark, wideScreen } from "../../board-view/List.tsx";
 import { pick } from "../../board-view/model.ts";
 import { reasons } from "../../git/labels.ts";
 import { connection, Diagnostics } from "../../ui/Activity.tsx";
@@ -76,7 +76,6 @@ function App() {
   const [registering, setRegistering] = useState(false);
   const unsaved = dirty || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
   useLayoutEffect(() => { void invoke("set_unsaved", { dirty: unsaved }); }, [unsaved]);
-  const motion = useMotion(!!board);
   const inGraph = graphId !== null;
   const combined = !!board?.device && !filters.history && !inGraph;
   const reader = useReader(board?.generation ?? "", !!board && (sharedOnly || combined), shared);
@@ -220,7 +219,7 @@ function App() {
   const snapshot = detail?.row.snapshot;
   const canSwitch = project?.monitoring && snapshot && !snapshot.bare && !detail?.row.archived;
   const inTree = !!canSwitch && tree;
-  const layout = <div className="layout desktop" data-motion={motion.animate && !filters.history ? "on" : "off"} onKeyDown={e => {
+  const layout = <div className="layout desktop" data-motion={filters.history ? "off" : "on"} onKeyDown={e => {
     if (e.key === "Escape" && !e.nativeEvent.isComposing && !obscured && !inGraph && selected && e.target !== document.getElementById("search")) close();
   }}>
     <div className="rail" inert={narrowDetail}>{navigation}</div>
@@ -281,7 +280,7 @@ function App() {
               {[...view.devices.keys()].map(pc => <option key={pc} value={pc}>{pcName(pc)}</option>)}
             </select>}
           </Controls>
-          <ListInfo {...motion} history={filters.history} count={view.items.length} total={view.counts[0]!}
+          <ListInfo history={filters.history} count={view.items.length} total={view.counts[0]!}
             selected={filters.scope} choose={scope => filter({ scope })} />
           {combined && !candidates ? <>
             <Labels />
