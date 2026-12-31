@@ -156,7 +156,10 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     }
     if (op === "apply_integration" && "token" in input && input.token === "group") {
       if (agents.result === "saved") agents.state = "ready";
-      return { state: agents.result, backups: ["架空の控え.bak"], failed: [] };
+      const backups = ["hooks.json", "config.toml", "settings.json", ".claude.json"]
+        .slice(0, agents.result === "restored" ? 3 : 4).map(name => name + ".wtb-sample.bak");
+      return { state: agents.result, backups, failed: [],
+        ...(agents.result === "restored" && { issue: { file: "settings.json", reason: "locked" } }) };
     }
     if (op === "preview_integration") return { token: "test", file: "D:/架空/設定/hooks.json",
       changed: ["UserPromptSubmit", "Stop"], review: [], remove: "backup" in input,
@@ -384,6 +387,17 @@ test("T05 一括接続の初回と旧版、競合と復元、製品別の設定�
   agents.result = "restored";
   await button("すべて Windows 版に切り替える").click();
   await page.getByText(/元に戻しました/).waitFor();
+  const warning = page.locator(".connect-result [role=alert]");
+  assert.match(await warning.innerText(), /settings\.json.*別のアプリが使用中/);
+  await page.getByText("変更前の控え（3件）").waitFor();
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 });
+    await fits(page);
+    await warning.scrollIntoViewIfNeeded();
+    if (width === 1440 && process.env.BOARD_CONNECT_IMAGES === "1") {
+      await page.screenshot({ path: "docs/windows-connect-busy.png" });
+    }
+  }
   agents.state = "review";
   await button("再確認").click();
   await page.getByText(/要確認の設定/).waitFor();

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -197,6 +198,58 @@ test("T05 旧版のフック、MCP、専用ファイルをまとめて移し、�
     assert.ok(claudeOnly.token && claudeOnly.entries.length === 2);
     writeFileSync(cases[3][2], '{"mcpServers":{"board":{"command":"other"}}}');
     assert.equal((await preview("claude")).token, undefined);
+    await host.call("shutdown");
+    assert.equal((await host.exit)[0], 0);
+  } finally { host.child.kill(); }
+});
+
+test("T05 エディターで設定を開いた状態で一括接続し、置換禁止時は3件目の控えと復元を確認する", async t => {
+  const { lab, launch } = setup(t);
+  const file = join(lab.env.CLAUDE_CONFIG_DIR, "settings.json");
+  const seed = '{"other":"sample-private"}';
+  writeFileSync(file, seed);
+  const original = integration("claude", "hooks", file, join(lab.data, "旧版.sqlite"));
+  original.apply(original.preview.code!);
+  const before = readFileSync(file, "utf8");
+  const host = launch();
+  try {
+    const { generation } = await host.call("hello");
+    for (const shared of [false, true]) {
+      const hold = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", [
+        "$ErrorActionPreference='Stop'",
+        "$stream=[IO.File]::Open($env:WTB_SAMPLE,'Open','Read',$env:WTB_MODE)",
+        "try { [Console]::WriteLine('ready'); [void][Console]::ReadLine() } finally { $stream.Dispose() }",
+      ].join(";")], {
+        cwd: lab.cwd, windowsHide: true, timeout: 15000,
+        env: { ...lab.env, WTB_SAMPLE: file, WTB_MODE: shared ? "ReadWrite, Delete" : "ReadWrite" },
+      });
+      const closed = once(hold, "close");
+      try {
+        assert.ok(await Promise.race([once(hold.stdout, "data").then(() => true), closed.then(() => false)]));
+        const { token } = await host.call("preview_integration", { generation, connect: "all" });
+        const result = await host.call("apply_integration", { generation, token });
+        assert.doesNotMatch(JSON.stringify(result), /sample-private/);
+        assert.equal(result.backups.length, shared ? 4 : 3);
+        assert.equal(readFileSync(join(dirname(file), result.backups[2]), "utf8"), before);
+        if (!shared) {
+          assert.equal(result.state, "restored");
+          assert.deepEqual(result.issue, { file: "settings.json", reason: "locked" });
+          assert.equal(readFileSync(file, "utf8"), before);
+          assert.ok(!existsSync(join(lab.env.CODEX_HOME, "config.toml")));
+          assert.ok(!existsSync(join(lab.env.CODEX_HOME, "hooks.json")));
+          assert.ok(!existsSync(join(lab.env.CLAUDE_CONFIG_DIR, ".claude.json")));
+        } else {
+          assert.equal(result.state, "saved");
+          const text = readFileSync(file, "utf8");
+          assert.match(text, /helper\.mjs/);
+          assert.doesNotMatch(text, /hook\.ts/);
+          assert.equal(JSON.parse(text).other, "sample-private");
+        }
+      } finally {
+        hold.stdin.end("\n");
+        await closed;
+      }
+    }
     await host.call("shutdown");
     assert.equal((await host.exit)[0], 0);
   } finally { host.child.kill(); }

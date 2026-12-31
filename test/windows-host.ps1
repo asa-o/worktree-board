@@ -219,8 +219,16 @@ try {
         if (!(Test-Path -LiteralPath (Join-Path $lab '.board-probe')) -or
             $env:CODEX_HOME -ne (Join-Path $lab 'home\.codex') -or
             $env:CLAUDE_CONFIG_DIR -ne (Join-Path $lab 'home\.claude')) { throw '試験用の設定先を確認できません' }
-        Invoke-BoardButton 'すべて接続する'
-        Wait-BoardCondition { Test-BoardText '連携設定を保存しました。' } '一括接続を完了できません'
+        $settings = Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json'
+        [IO.File]::WriteAllText($settings, '{"other":"sample"}')
+        $reader = [IO.File]::Open($settings, 'Open', 'Read', ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try {
+            Invoke-BoardButton '再確認'
+            Wait-BoardCondition { Test-BoardText 'すべて接続する' } '新しい設定を確認できません'
+            Invoke-BoardButton 'すべて接続する'
+            Wait-BoardCondition { Test-BoardText '連携設定を保存しました。' } '一括接続を完了できません'
+        } finally { $reader.Dispose() }
+        if ((Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).other -ne 'sample') { throw '既存の設定が失われました' }
         foreach ($file in @('home\.codex\hooks.json','home\.codex\config.toml','home\.claude\settings.json','home\.claude\.claude.json')) {
             if ((Get-Content -Raw -LiteralPath (Join-Path $lab $file)) -notmatch 'helper\.mjs') { throw '一括接続の設定に不足があります' }
         }

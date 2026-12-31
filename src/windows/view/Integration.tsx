@@ -10,6 +10,14 @@ const states = {
   switch: ["旧版", ArrowRightLeft], review: ["要確認", CircleAlert],
 } as const;
 
+const remedies = {
+  locked: "別のアプリが使用中です。設定を開いているエディターや対象の製品を閉じ、「再確認」を押してください。",
+  denied: "ファイルの書き換えが拒否されました。書き込み権限と、設定を開いているアプリを確認してください。",
+  changed: "保存中に内容が変わりました。「再確認」を押し、最新の設定を確認してください。",
+  space: "保存先の空き容量を確認してください。",
+  failed: "設定ファイルと控えの保存先を確認してください。",
+};
+
 export function Integration({ generation }: { generation: string }) {
   const [scope, setScope] = useState<Source | "all">("all");
   const [connection, setConnection] = useState<Connection>();
@@ -107,9 +115,12 @@ export function Integration({ generation }: { generation: string }) {
     </div>
     {problem && <p role="alert" className="warning">{problem}</p>}
     {result && <div className="connect-result">
-      {result.state === "saved" ? <p role="status">連携設定を保存しました。</p> : <p className="warning" role="alert">
-        {result.state === "restored" ? "保存できませんでした。変更した設定は元に戻しました。" :
-          "一部を元に戻せませんでした。控えと次のファイルを確認してください。 " + result.failed.join("、")}</p>}
+      {result.state === "saved" ? <p role="status">連携設定を保存しました。</p> : <div role="alert">
+        <p className="warning"><b>{result.issue?.file ?? "連携設定"} を保存できませんでした。</b>
+          {remedies[result.issue?.reason ?? "failed"]}</p>
+        <p className="warning">{result.state === "restored" ? "変更した設定は元に戻しました。" :
+          "一部を元に戻せませんでした。控えと次のファイルを確認してください。 " + result.failed.join("、")}</p>
+      </div>}
       {!!result.backups.length && <details><summary>変更前の控え（{result.backups.length}件）</summary>
         {result.backups.map(name => <code key={name}>{name}</code>)}</details>}
     </div>}

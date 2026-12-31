@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { integration } from "../activity/install.ts";
+import { changedSetting, saveIssue, type SaveIssue } from "../activity/replace.ts";
 import type { Source } from "../contracts.ts";
 import { localPath } from "../git/storage.ts";
 
@@ -11,7 +12,8 @@ type Scope = "all" | Source;
 type Plan = ReturnType<typeof integration>;
 type Entry = { product: Source; kind: Kind; file: string; state: "ready" | "add" | "switch" | "review"; disabled: boolean };
 export type Connection = { entries: Entry[]; token?: string };
-export type ConnectionResult = { state: "saved" | "restored" | "incomplete"; backups: string[]; failed: string[] };
+export type ConnectionResult = { state: "saved" | "restored" | "incomplete"; backups: string[]; failed: string[];
+  issue?: { file: string; reason: SaveIssue } };
 
 // WebView には対象のパスを指定させず、製品ごとの設定元だけを使う。
 function settingsFile(product: Source, kind: Kind) {
@@ -30,21 +32,26 @@ function settingsFile(product: Source, kind: Kind) {
 // 適用の途中でも、ほかのプロセスが書き換えたファイルは巻き戻さない。
 export function applyConnection(plans: Plan[]): ConnectionResult {
   const saved: Plan[] = [], backups: string[] = [], failed: string[] = [];
+  let file = "";
   if (plans.some(p => p.preview.review.length || !p.current())) throw new Error();
   try {
     for (const plan of plans) {
       if (!plan.preview.code) continue;
-      backups.push(plan.apply(plan.preview.code));
+      file = basename(plan.preview.file);
+      plan.apply(plan.preview.code, name => backups.push(name));
       saved.push(plan);
     }
-    if (!plans.every(p => p.installed())) throw new Error();
+    for (const plan of plans) {
+      file = basename(plan.preview.file);
+      if (!plan.installed()) throw changedSetting();
+    }
     return { state: "saved", backups, failed };
-  } catch {
+  } catch (error) {
     for (const plan of saved.reverse()) {
       try { plan.rollback(); }
       catch { failed.push(plan.preview.file); }
     }
-    return { state: failed.length ? "incomplete" : "restored", backups, failed };
+    return { state: failed.length ? "incomplete" : "restored", backups, failed, issue: { file, reason: saveIssue(error) } };
   }
 }
 

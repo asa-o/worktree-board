@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { jsonSettings as json, editSetting as edit } from "./settings-json.ts";
@@ -8,6 +8,7 @@ import type { Source } from "../contracts.ts";
 import { databasePath, localPath } from "../git/storage.ts";
 import { additions, handler, progressServer } from "./setup.ts";
 import { legacySettings } from "./legacy.ts";
+import { changedSetting, replaceSetting } from "./replace.ts";
 
 function hash(...parts: unknown[]) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
@@ -127,8 +128,12 @@ export function integration(product: Source, kind: "hooks" | "mcp", file: string
     const temp = join(dirname(file), ".wtb-" + randomUUID() + ".tmp");
     writeFileSync(temp, value, options);
     try {
-      if (read(file) !== expected || read(temp) !== value) throw new Error();
-      renameSync(temp, file);
+      if (read(file) !== expected || read(temp) !== value) throw changedSetting();
+      try { replaceSetting(temp, file, expected, value); }
+      catch (error) {
+        // 応答を失った場合でも、置き換え済みなら一括復元の対象に含める。
+        if (existsSync(temp) || read(file) !== value) throw error;
+      }
     } finally {
       if (existsSync(temp)) unlinkSync(temp);
     }
@@ -139,12 +144,13 @@ export function integration(product: Source, kind: "hooks" | "mcp", file: string
     installed: () => read(file) === next,
     preview: { file, remove: !!remove, changed: patch.changed, review: patch.review, disabled: patch.disabled,
       definition: patch.definition, code: patch.changed.length ? code : null },
-    apply(confirm: string) {
-      if (!patch.changed.length || confirm !== code || read(file) !== prior) throw new Error();
+    apply(confirm: string, onBackup?: (name: string) => void) {
+      if (!patch.changed.length || confirm !== code || read(file) !== prior) throw changedSetting();
       const backup = file + ".wtb-" + (remove ? "undo" : signature(initial)) + "-" + randomUUID() + ".bak";
       if (connect) mkdirSync(dirname(file), { recursive: true });
       writeFileSync(backup, initial, options);
       if (read(backup) !== initial) throw new Error();
+      onBackup?.(basename(backup));
       replace(prior, next);
       return basename(backup);
     },
