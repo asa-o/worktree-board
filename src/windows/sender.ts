@@ -1,173 +1,141 @@
-import { isDeepStrictEqual } from "node:util";
+import { randomInt, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BoardService } from "../board/service.ts";
 import { origin } from "../cloud/origin.ts";
-import { pageRequest } from "../cloud-contract/reader.ts";
-import { ack, received, registration, type Proof } from "../cloud-contract/windows-registration.ts";
-import type { Access } from "../cloud-contract/windows.ts";
+import { packetId, type Snapshot } from "../cloud-contract/windows.ts";
 import type { Git } from "../git/read.ts";
-import { RemoteFailure, type Api } from "./connection.ts";
+import { grant, type Channel, type Entry, type Query } from "./direct.ts";
 import { historySource } from "./history.ts";
-import { deliver, key, localProjection, pause, prepare, select, type Selection } from "./sharing.ts";
+import { journal } from "./journal.ts";
+import { consume, key, openOutbox, pause, prepare, select, type Selection } from "./sharing.ts";
 
-type Service = Pick<BoardService, "confirmed" | "historyVersions" | "commits" | "worktreeCommits">;
-type Answer = NonNullable<Awaited<ReturnType<typeof historySource>>>;
-export type Report = { project: string; state: string; at: number; omitted: number };
-export type SenderConfig = { proof: Proof; selection: Selection; matchKey: string; revision: number };
+export type Project = { name: string; project: string; slot: string; stamp: string };
+export type Choices = { text: boolean; history: boolean; projects: Project[] };
+type Answer = Awaited<ReturnType<typeof historySource>>;
 
-export function sender(db: DatabaseSync, source: DatabaseSync, service: Service, git: Git, api: Api,
-  config: SenderConfig, notify: () => void, clock = Date.now) {
-  const { proof, selection, matchKey, revision } = config;
-  const slots = selection.slots.map(entry => ({
-    entry, stamp: null as string | null, due: 0, check: 0, last: 0, sent: -1, revision: 0, retry: 0,
-    answer: undefined as Answer | undefined, report: { project: entry.project, at: 0, omitted: 0, state: "接続待ち" },
-  }));
-  let active = true, working = false, verified = false, ready = false, errors = 0, retry = 0;
-  let pulse = 0, nextClaim = 0, due = 0;
-  let status = "接続待ち";
-  const set = (value: string) => { if (value !== status) { status = value; notify(); } };
-  function change(ids?: string[]) {
-    if (!active || ids?.length === 0) return;
-    // 対象行を特定できるときは無関係なプロジェクトの一覧・履歴の版を更新しない。
-    const changed = ids && new Set(ids);
-    const rows = changed && service.confirmed().rows.filter(r => changed.has(r.id));
-    const projects = rows && rows.length === changed?.size ? new Set<string>(rows.map(r => r.projectId)) : undefined;
-    for (const s of slots) if (!projects || projects.has(s.entry.project)) s.revision++;
-    if (!due) due = clock() + 2000;
+// 同じ PC でも相手ごとに許可と別 ID を分離する。切断中に送信待ちの古い一覧を積み上げない。
+export function sender(source: DatabaseSync, service: BoardService, git: Git, pc: string, recipient: string,
+  matchKey: Buffer, choices: Choices, connection: () => Channel | undefined, clock = Date.now) {
+  const db = openOutbox();
+  let active = true, busy = false, revision = 0;
+  const slots = choices.projects.map(p => {
+    const entry: Entry = { slot: p.slot, project: p.name, text: choices.text, history: choices.history,
+      epoch: randomInt(1, 2147483647) };
+    const access = grant(pc, recipient, entry);
+    return { p, entry, access, date: 0, verified: false, due: 0, dirty: true, published: undefined as Snapshot | undefined,
+      report: "準備中", answer: undefined as Answer, log: journal() };
+  });
+  type Slot = typeof slots[number];
+  const selection: Selection = { enabled: true, target: { boardId: recipient, pc, generation: 1 },
+    extra: [...choices.text ? ["text" as const] : [], ...choices.history ? ["history" as const] : []],
+    slots: slots.map(({ p, access }) => ({ project: p.project, stamp: p.stamp, grant: access })) };
+  function current(s: Slot) {
+    if (!active || !s.verified) return "停止";
+    return select(service.confirmed(), selection, s.p.project, s.p.stamp);
   }
-  function current(s: typeof slots[number]) {
-    if (!active || !verified) return "停止";
-    return select(service.confirmed(), selection, s.entry.project, s.stamp);
+  function catalog() {
+    connection()?.send({ kind: "catalog", pc, recipient,
+      slots: active ? slots.filter(s => typeof current(s) !== "string").map(s => s.entry) : [] });
   }
-  async function check(s: typeof slots[number]) {
-    const p = service.confirmed().projects.find(p => p.id === s.entry.project);
-    s.stamp = null;
-    if (p?.monitoring && !p.localOnly) {
-      try { s.stamp = (await origin(git, p, Buffer.from(matchKey, "base64url"), 1)).stamp; }
-      catch { /* 接続先を確認できない間はこの枠だけ保留する。 */ }
-    }
-    s.check = clock() + 30000;
-    return current(s);
-  }
-  async function send(s: typeof slots[number], now: number) {
-    const { grant, project } = s.entry;
-    const updated = s.revision;
-    const changed = s.sent !== updated && now >= due && now - s.last >= 10000;
-    if (!s.retry && s.check > now && !changed && now < s.due || s.retry > now) return;
-    const result = await check(s);
-    if (!active) return;
-    if (typeof result === "string") {
-      pause(db, grant);
+  function revoke(s: Slot) {
+    if (s.verified) {
+      s.verified = false;
       s.answer = undefined;
-      s.retry = 0;
-      s.sent = updated;
-      s.last = now;
-      s.due = now + 30000;
-      s.report.state = result;
-      return;
+      s.published = undefined;
+      s.log = journal();
+      pause(db, s.access);
+      catalog();
     }
-    if (!s.retry && !changed && now < s.due) return;
-    const board = service.confirmed();
-    if (board.scanning) { s.retry = now + 2000; return; }
-    const job = prepare(db, board, project, grant, now, source);
-    if (typeof job === "object") {
-      s.report.omitted = job.omitted;
-      s.sent = updated;
-      s.last = now;
-      s.answer = await historySource(db, service, grant, () => current(s), clock).catch(() => undefined);
-    } else if (job !== "受領待ち") {
-      s.report.state = job;
-      s.retry = now + 10000;
-      return;
-    }
-    if (!active) return;
-    let denied = false;
-    const state = await deliver(db, {
-      async submit(body) {
-        try {
-          return received.parse(await api({ op: "submit", proof, slot: grant.slot, bytes: Buffer.from(body).toString("base64") }));
-        } catch (e) {
-          if (e instanceof RemoteFailure && [401, 403, 409].includes(e.status)) denied = true;
-          throw e;
-        }
-      },
-    }, grant, () => current(s), now);
-    if (!active) return;
-    if (denied) throw new RemoteFailure(403);
-    s.report.state = state;
-    if (state === "確定" || state === "一部取得失敗") {
-      if (state === "確定") s.report.at = clock();
-      s.retry = 0;
-      const more = db.prepare("SELECT 1 FROM signal WHERE slot=? LIMIT 1").get(key(grant));
-      const delayed = db.prepare("SELECT min(due) AS due FROM delayed WHERE slot=? AND done=0").get(key(grant));
-      s.due = Math.min(now + (more ? 10000 : state === "確定" ? 300000 : 30000), Number(delayed?.due ?? Infinity));
-      if (typeof job === "string") s.sent = -1;
-    } else {
-      s.retry = Math.max(now + 5000, Number(db.prepare("SELECT retry FROM stream WHERE id=?").get(key(grant))?.retry ?? 0));
-    }
+    s.report = "対象・接続先を確認";
   }
-  async function answer() {
-    const ticket = pageRequest.nullable().parse(await api({ op: "claim", proof }));
-    if (!active || !ticket) return;
-    const slot = slots.find(s => s.entry.grant.slot === ticket.query.slot);
-    if (!slot?.answer || typeof await check(slot) === "string") return;
-    const result = await slot.answer(ticket);
-    if (result && active && typeof current(slot) !== "string") await api({ op: "answer", proof, ticket, result });
+  async function allowed(s: Slot) {
+    const item = service.confirmed().projects.find(p => p.id === s.p.project);
+    if (!item?.monitoring || item.localOnly) return false;
+    try { return (await origin(git, item, matchKey, 1)).stamp === s.p.stamp; }
+    catch { return false; }
+  }
+  function pending(s: Slot, message: string) {
+    s.log.missing();
+    s.answer = undefined;
+    s.report = message;
+    s.due = clock() + 10000;
+    connection()?.send({ kind: "pending", slot: s.entry.slot });
+  }
+  async function update(s: Slot, start: number) {
+    const permitted = await allowed(s);
+    if (!active || start !== revision) return;
+    s.date = clock();
+    if (!permitted) { revoke(s); s.due = s.date + 30000; return; }
+    const first = !s.verified;
+    s.verified = true;
+    if (typeof current(s) === "string") { revoke(s); return; }
+    if (first) catalog();
+    const board = service.confirmed();
+    if (board.scanning) { s.due = s.date + 1500; return; }
+    const result = prepare(db, board, s.p.project, s.access, s.date, source);
+    if (typeof result === "string") { pending(s, result); return; }
+    const value = result.value;
+    try {
+      const read = choices.history ? await historySource(db, service, s.access, () => current(s), clock) : undefined;
+      if (!active || start !== revision || typeof current(s) === "string") return;
+      s.log.update(value, s.date);
+      s.published = value;
+      s.answer = read;
+      s.report = value.quality === "partial" ? "一部取得失敗" : value.rows.length + "件" +
+        (result.omitted ? "・除外 " + result.omitted + "項目" : "");
+      connection()?.send({ kind: "snapshot", slot: s.entry.slot, value, head: s.log.head() });
+      const stream = key(s.access);
+      const more = db.prepare("SELECT 1 FROM signal WHERE slot=? LIMIT 1").get(stream);
+      const delayed = db.prepare("SELECT min(due) AS due FROM delayed WHERE slot=? AND done=0").get(stream);
+      s.due = Math.min(s.date + (more ? 5000 : 30000), Number(delayed?.due ?? Infinity));
+    } finally { if (active) consume(db, value); }
   }
   async function tick() {
-    const now = clock();
-    if (!active || working || now < retry) return;
-    working = true;
+    if (!active || busy) return;
+    busy = true;
     try {
-      if (!verified) {
-        const result = registration.parse(await api({ op: "session", proof }));
-        if (!active) return;
-        if (result.pc !== proof.pc || result.generation !== proof.generation || result.revision !== revision ||
-            !isDeepStrictEqual(result.grants, selection.slots.map(s => s.grant))) throw new RemoteFailure(403);
-        verified = true;
+      for (const s of slots) {
+        if (!active) break;
+        if (!s.dirty && clock() < s.due) continue;
+        if (s.date && clock() - s.date < 1500) continue;
+        s.dirty = false;
+        try { await update(s, revision); }
+        catch { if (active) pending(s, "取得できません"); }
       }
-      if (now >= pulse) {
-        ack.parse(await api({ op: "pulse", proof }));
-        pulse = now + 60000;
-      }
-      if (!active) return;
-      if (now >= due) due = 0;
-      for (const slot of slots) {
-        if (!active) return;
-        await send(slot, clock());
-      }
-      if (!active) return;
-      if (now >= nextClaim && slots.some(s => s.answer)) {
-        nextClaim = now + 10000;
-        await answer().catch(() => {});
-      }
-      errors = 0;
-      ready = true;
-      set(slots.some(s => s.report.state !== "確定") ? "共有中・要確認" : "共有中");
-    } catch (e) {
-      if (!active) return;
-      if (e instanceof RemoteFailure && [401, 403].includes(e.status)) {
-        verified = false;
-        active = false;
-        set("登録・許可の確認");
-      } else {
-        retry = now + Math.min(300000, 5000 * 2 ** errors++);
-        set("通信再試行待ち");
-      }
-    } finally { working = false; }
+    } finally { busy = false; }
   }
-  return {
-    tick, change,
-    reports: () => slots.map(s => s.report),
-    status: () => status,
-    local(grant: Access) {
-      const item = slots.find(s => s.entry.grant.slot === grant.slot);
-      if (!active || !ready || !verified || !item || item.check < clock() || item.report.state !== "確定") return;
-      return localProjection(db, service.confirmed(), selection, grant, item.stamp);
-    },
-    stop(discard: boolean) {
-      active = false;
-      if (discard) for (const s of slots) pause(db, s.entry.grant);
-    },
-  };
+  function change(ids?: string[]) {
+    if (!active) return;
+    const board = service.confirmed();
+    const changed = ids && new Set(ids);
+    const rows = changed && board.rows.filter(r => changed.has(r.id));
+    for (const s of slots) {
+      if (s.verified && typeof current(s) === "string") revoke(s);
+      if (!rows?.length || rows.length !== changed?.size || rows.some(r => r.projectId === s.p.project)) s.dirty = true;
+    }
+  }
+  function refresh() {
+    revision++;
+    catalog();
+    for (const s of slots) { s.dirty = true; s.date = 0; }
+    void tick();
+  }
+  async function answer(q: Query) {
+    const s = slots.find(s => s.entry.slot === q.input.slot);
+    const value = s?.published;
+    if (!s || !value || value.quality !== "complete" || q.input.version !== packetId(value) ||
+        typeof current(s) === "string" || !await allowed(s) || s.published !== value || typeof current(s) === "string") return;
+    if (q.kind === "notices") return s.log.notices(q.input.cursor);
+    if (q.kind === "timeline") return s.log.events(q.input.placeId, q.input.cursor);
+    if (!s.answer || !s.access.options.includes(q.input.kind)) return;
+    const at = clock();
+    const result = await s.answer({ v: 3, boardId: recipient, pc, generation: value.generation, epoch: value.epoch, query: q.input, requestId: randomUUID(),
+      lease: randomUUID(), expiresAt: new Date(at + 30000).toISOString(), until: new Date(at + 15000).toISOString() });
+    if (!result || s.published !== value || typeof current(s) === "string") return;
+    const { version, kind, placeId, cursor } = q.input;
+    return { ...result, v: 3, pc, generation: value.generation, epoch: value.epoch, version, kind, placeId, cursor,
+      at: new Date(at).toISOString(), expiresAt: new Date(at + 300000).toISOString() };
+  }
+  return { tick, change, refresh, answer, reports: () => slots.map(s => s.p.name + "　" + s.report),
+    stop() { active = false; catalog(); db.close(); } };
 }

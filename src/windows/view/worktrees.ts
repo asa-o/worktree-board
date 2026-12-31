@@ -3,7 +3,7 @@ import { compare, fromLocal, type Reading } from "../../board-view/model.ts";
 import { categories, integrated, live, orders, select, type Category, type Filters } from "../../ui/view.ts";
 import type { Places } from "../protocol.ts";
 import type { SharedSlot } from "../reader.ts";
-import { entries, matchesShared, normalize, type Entry } from "./sharedRows.ts";
+import { deviceName, entries, matchesShared, normalize, type Entry } from "./sharedRows.ts";
 
 type Item = Entry | { key: string; local: BoardRow; value: Reading; fresh: true };
 // 他の PC には目録の UUID を使う。登録世代の異なる同一 ID も手元の操作対象にしない。
@@ -36,22 +36,18 @@ export function worktrees(board: Places, filters: Filters & { pc: string }, slot
   const device = filters.history ? undefined : board.device;
   const devices = new Map<string, string>();
   const remoteProjects = new Map<string, string>();
-  const localGroups = new Map<string, string>();
   const remote: SharedSlot[] = [];
   if (device) {
     devices.set(localPC, device.name + "（この PC）");
     for (const s of slots) {
-      if (s.pc === device.pc && s.generation === device.generation) {
-        const id = device.projects.find(p => p.slot === s.slot)?.project;
-        if (id && board.projects.some(p => p.id === id && p.monitoring && !p.localOnly)) localGroups.set(s.group, id);
-      } else {
+      if (s.pc !== device.pc || s.generation !== device.generation) {
         devices.set(s.pc, s.name);
         remote.push(s);
       }
     }
   }
-  const projectId = (slot: SharedSlot) => localGroups.get(slot.group) ?? "shared/" + slot.group;
-  for (const s of remote) if (!localGroups.has(s.group)) remoteProjects.set(projectId(s), s.project);
+  const projectId = (slot: SharedSlot) => "shared/" + slot.group;
+  for (const s of remote) remoteProjects.set(projectId(s), s.project + " · " + deviceName(devices, s.pc));
   const local = !device || !pc || pc === localPC;
   const view = select(local ? board : { ...board, rows: [] }, filters);
   const shared = entries(remote, now);

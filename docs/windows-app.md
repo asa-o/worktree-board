@@ -1,6 +1,6 @@
 # Windows 版 Worktree Board の設計
 
-> 次期版の共有は [LAN・VPN 内の直接通信](windows-direct.md)へ方針を変更した。この文書の Firebase 連携と Android 閲覧は従来の設計。手元の機能と他 PC の閲覧専用という区別は引き継ぐ。
+> Windows 版 0.2.0 の共有は [LAN・VPN 内の直接通信](windows-direct.md)へ切り替えた。以下の Firebase 連携と Android 閲覧は旧計画。
 
 [概要](../README.md) ｜ [操作できる画面案](windows-preview.html) ｜ [Firestore と Android の設計](windows-sync.md) ｜ [実装順と受け入れ試験](windows-plan.md)
 

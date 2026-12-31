@@ -9,7 +9,7 @@ import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation, type LocalDevice } from "./enrollment.ts";
 
-export const version = 10;
+export const version = 11;
 export const maxRequest = 32 * 1024;
 export const maxResponse = 4 * 1024 * 1024;
 const base = { version: z.literal(version), id: z.int().positive() };
@@ -31,7 +31,7 @@ export const request = z.discriminatedUnion("op", [
   z.strictObject({ ...base, op: z.literal("manage_sharing"), args: z.strictObject({ generation, operation }) }),
   z.strictObject({ ...base, op: z.literal("list_places"), args: z.strictObject({ history: z.boolean().optional() }) }),
   z.strictObject({ ...base, op: z.literal("change_reader"), args: z.strictObject({
-    generation, action: z.enum(["open", "close", "login", "logout", "refresh"]),
+    generation, action: z.enum(["open", "close", "refresh"]),
   }) }),
   z.strictObject({ ...base, op: z.literal("read_shared"), args: z.strictObject({
     generation, offset: z.int().nonnegative().multipleOf(4), expected: revision.optional(),
@@ -108,7 +108,6 @@ export interface Change {
 export interface Places extends Board {
   device?: LocalDevice | undefined;
   sharing?: string;
-  setup?: boolean;
   generation: string;
   revision: number;
   git: boolean;

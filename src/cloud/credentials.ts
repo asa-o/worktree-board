@@ -1,32 +1,13 @@
-import { spawnSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dpapi, hash, identity } from "../protected.ts";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { id } from "../cloud-contract/sync.ts";
 import { production, savedTarget, type Target } from "../cloud-contract/environment.ts";
 import { databasePath } from "../git/storage.ts";
 
-export const hash = (v: string) => createHash("sha256").update(v).digest("hex");
-export function identity(file: string) {
-  const stat = statSync(file, { bigint: true });
-  return [stat.dev, stat.ino, stat.birthtimeNs].join("-");
-}
-
-export function dpapi(input: Buffer, protect: boolean) {
-  if (process.platform !== "win32") throw new Error();
-  const command = [
-    "$ErrorActionPreference='Stop'", "Add-Type -AssemblyName System.Security",
-    "$stream=New-Object IO.MemoryStream", "[Console]::OpenStandardInput().CopyTo($stream)",
-    "$result=[Security.Cryptography.ProtectedData]::" + (protect ? "Protect" : "Unprotect") +
-      "($stream.ToArray(),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)",
-    "[Console]::OpenStandardOutput().Write($result,0,$result.Length)",
-  ].join(";");
-  const result = spawnSync(join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe"),
-    ["-NoProfile", "-NonInteractive", "-Command", command], { input, windowsHide: true, timeout: 8000 });
-  if (result.status !== 0 || !result.stdout.length) throw new Error("送信資格を保護・確認できません");
-  return result.stdout;
-}
+export { dpapi, hash, identity };
 const schema = z.strictObject({
   deviceId: id, secret: z.string().regex(/^[\w-]{43}$/), target: production, fileId: z.string(),
 });

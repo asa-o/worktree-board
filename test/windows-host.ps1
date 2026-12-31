@@ -177,6 +177,7 @@ try {
         (Find-BoardWindow).FindFirst($scope, $value)
     } '選択されたパスが登録画面に反映されません'
     Invoke-BoardButton '登録を閉じる'
+    Wait-BoardCondition { !(Test-BoardText '登録を閉じる') } '下書きを残した登録画面が閉じません'
     Write-Output 'T04 フォルダの選択とキャンセル、下書きへの反映を確認'
     Invoke-BoardQuit
     Dismiss-BoardConfirmation '未保存の入力'

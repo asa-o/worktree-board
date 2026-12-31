@@ -14,6 +14,7 @@ test-results/
 .secret
 .secret.*
 firebase-target.json
+WorktreeBoard.peer
 firebase-web.json
 firebase-server.json
 firebase-config.json

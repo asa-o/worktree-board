@@ -10,7 +10,7 @@ import { fieldLabels } from "../../cloud-contract/labels.ts";
 import type { Extra } from "../../cloud-contract/progress.ts";
 import { reasons } from "../../git/labels.ts";
 import type { History, SharedBoard } from "../reader.ts";
-import type { Portion, ReaderAction } from "../viewer.ts";
+import type { Portion, ReaderAction } from "../reader.ts";
 import { deviceName, entries, matchesShared, normalize, type Entry } from "./sharedRows.ts";
 import { freshness } from "../freshness.ts";
 import { command } from "./monitor.ts";
@@ -32,7 +32,6 @@ export function useReader(generation: string, active: boolean, change: number) {
     return () => document.removeEventListener("visibilitychange", visibility);
   }, []);
   function action(value: ReaderAction) {
-    if (value === "logout") { serial.current++; setBoard(undefined); }
     void command("change_reader", { generation, action: value }).then(() => retry(n => n + 1)).catch(() => warn(true));
   }
   useEffect(() => {
@@ -89,7 +88,7 @@ export function Shared({ generation, active, reader, wide, back }: {
   const returning = useRef("");
   const slots = active ? board?.slots ?? [] : [];
   const devices = new Map(slots.map(s => [s.pc, s.name]));
-  const groups = new Map(slots.map(s => [s.group, s.project]));
+  const groups = new Map(slots.map(s => [s.group, s.project + " · " + deviceName(devices, s.pc)]));
   const rows = entries(slots, now);
   const words = normalize(f.query).trim().split(/\s+/);
   const pool = rows.filter(e => (!f.pc || e.slot.pc === f.pc) && (!f.group || e.slot.group === f.group) &&
@@ -103,7 +102,7 @@ export function Shared({ generation, active, reader, wide, back }: {
   useLayoutEffect(() => {
     if (!active || !board) return;
     if (!["受信中", "切断"].includes(board.state)) {
-      if (["ログイン前", "権限失効", "更新が必要", "認証失敗"].includes(board.state)) {
+      if (["未設定", "権限失効"].includes(board.state)) {
         choose(undefined); filter(initial); showTree(false); setMode("list");
       }
       return;
@@ -148,7 +147,7 @@ export function Shared({ generation, active, reader, wide, back }: {
         <button aria-pressed={comparePCs} disabled={!reading} onClick={() => navigate("graph")}><GitGraph />Git 履歴</button>
         <button aria-pressed={notices} disabled={!reading} onClick={() => navigate("notices")}><Bell />通知</button>
       </div>
-      {reading && !notices && <div><h2>共通プロジェクト</h2>
+      {reading && !notices && <div><h2>共有プロジェクト</h2>
         <button aria-pressed={!f.group} onClick={() => filter({ ...f, group: "" })}><LayoutGrid />すべて<b>{rows.length}</b></button>
         {[...groups].map(([id, name]) => <button key={id} aria-pressed={f.group === id} onClick={() => filter({ ...f, group: id })}>
           <ProjectMark project={{ name }} />{name}<b>{rows.filter(e => e.slot.group === id).length}</b>
@@ -174,24 +173,16 @@ export function Shared({ generation, active, reader, wide, back }: {
         </div>
         {reading && <div className="actions">
           {latest && <small title={stamp(latest)}>最終受信 {clock(latest)}</small>}
-          <button className="secondary" onClick={() => { filter(initial); choose(undefined); navigate("list"); action("logout"); }}>ログアウト</button>
           <button className="primary" onClick={() => action("refresh")}><RefreshCw />再取得</button>
         </div>}
       </div>
       {!reading ? <div className="panel empty">
         <h2 role="status">{error ? "閲覧情報を取得できません" : state === "未設定" ? "全 PC の接続先が未設定です" :
-          state === "権限失効" ? "閲覧許可を確認してください" : state === "更新が必要" ? "対応する版に更新してください" :
-          state === "ログイン前" ? "共有した作業を確認する" : state === "認証失敗" ? "ログインできませんでした" : state ?? "接続を確認中…"}</h2>
-        <p>{state === "未設定" ? "「通常表示」に戻り、「共有設定」で登録済み PC の接続設定を取り込んでください。" :
-          state === "権限失効" ? "追加 PC の場合は「通常表示」の「共有設定」で申請状況を確認してください。所有者の承認と端末登録が必要です。" :
-          "所有者または追加 PC 用に指定した Google アカウントを使います。ログインは共有設定と共通で、この Windows ユーザーに保存されます。"}</p>
-        <div className="actions">
-          {state === "ログイン前" || state === "認証失敗" ? <button className="primary" onClick={() => action("login")}>Google でログイン</button> :
-            state === "未設定" || error ? <button className="secondary" onClick={() => action("refresh")}>再取得</button> :
-            <button className="secondary" onClick={() => action("logout")}>{state === "ログイン中" ? "中止" : "ログアウト"}</button>}
-        </div>
+          state === "権限失効" ? "閲覧許可を確認してください" : "接続を確認中…"}</h2>
+        <p>「通常表示」に戻り、「共有設定」で相手の PC を登録して直接接続をオンにしてください。</p>
+        <button className="secondary" onClick={() => action("refresh")}>再取得</button>
       </div> : <>
-        {state === "切断" && <p role="status" className="notice warning">閲覧側の通信が切れました。前回値を表示しています。</p>}
+        {state === "切断" && <p role="status" className="notice warning">接続中の PC はありません。取得済みの作業は前回値です。</p>}
         {slots.filter(s => !s.view || Date.parse(s.view.expiresAt) <= now).map(s =>
           <p className="notice warning" role="status" key={s.slot}>{pcName(s.pc)}　{ s.project }　{freshness(s, now)}</p>)}
         {notices ? <SharedNotices generation={generation} slots={slots} pcName={pcName} now={now} open={openNotice} /> :
@@ -209,7 +200,7 @@ export function Shared({ generation, active, reader, wide, back }: {
                 <select aria-label="PC" value={f.pc} onChange={e => filter({ ...f, pc: e.target.value })}>
                   <option value="">すべての PC</option>{[...devices.keys()].map(pc => <option value={pc} key={pc}>{pcName(pc)}</option>)}
                 </select>
-                <select aria-label="共通プロジェクト" value={f.group} onChange={e => filter({ ...f, group: e.target.value })}>
+                <select aria-label="共有プロジェクト" value={f.group} onChange={e => filter({ ...f, group: e.target.value })}>
                   <option value="">全プロジェクト</option>{[...groups].map(([id, name]) => <option value={id} key={id}>{name}</option>)}
                 </select>
                 <select aria-label="並び順" value={f.order} onChange={e => filter({ ...f, order: e.target.value })}>
@@ -287,7 +278,7 @@ function Details({ entry, generation, now }: { entry: Entry; generation: string;
   const placeId = row.placeId;
   const detail = slot.options.includes("detail"), timeline = slot.options.includes("timeline");
   useEffect(() => {
-    if (!slot.online || !detail) return;
+    if (!detail) return;
     let active = true;
     void command<Extra | null>("read_shared_detail", { generation, slot: slot.slot, version, placeId })
       .then(value => { if (active) setExtra(value); }).catch(() => { if (active) setExtra(null); });

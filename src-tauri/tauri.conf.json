@@ -44,7 +44,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
-    "resources": ["runtime/board-node.exe", "runtime/core.mjs", "runtime/helper.mjs", "runtime/NODE-LICENSE.txt", "runtime/NOTICE.txt"],
+    "resources": ["runtime/board-node.exe", "runtime/board-link.exe", "runtime/core.mjs", "runtime/helper.mjs", "runtime/NODE-LICENSE.txt", "runtime/NOTICE.txt"],
     "windows": {
       "nsis": { "installMode": "currentUser", "languages": ["Japanese"] },
       "webviewInstallMode": { "type": "downloadBootstrapper" }

@@ -1,5 +1,7 @@
 # Windows 版で複数の PC を共有する
 
+> 旧 Windows 版の記録。0.2.0 の共有設定と試験は [LAN・VPN での直接接続](windows-direct.md)を参照。旧クラウドの接続・配備手順は廃止した。
+
 [Windows 版](windows-app.md) ｜ [本番設定と配備](firebase-operations.md#windows-専用の配備) ｜ [狭い画面](windows-sharing-narrow.png)
 
 最初の PC は固定所有者の Google アカウントで使う。0.1.4 から、追加 PC には別の Google アカウントも指定できる。Windows x64、Git と WebView2 が必要。既存の Web 版とは別の一覧で、Web 版の送信や許可に影響しない。
@@ -74,6 +76,6 @@
 - 架空のデバイス名で初回登録と追加 PC の申請・承認を確認した。登録後に手入力した名前は Windows 側の改名と再起動を経ても変わらない。画面では「Windows の名前を使う」を押した直後は未保存で、保存後に切り替わる。空白、長すぎる名前、パス、メールアドレス、取得エラーは初期値に採用しない。
 - [設定画面の操作試験](../test/windows.browser.ts)で、PC 名の欄から背景までドラッグしても選択と入力が残り、次の背景クリックで閉じることを確認した。1440×960、390×844、320×360 で全5タブの外枠とタブ位置を比較し、共有設定の末尾までスクロールしてもタブが動かず、Esc で閉じられた。架空データを使った Chrome での確認で、配布版の WebView2 での実操作は未確認。
 - 0.1.2 で `npm run check` は217件、`npm run test:windows` は31件、`npm run test:windows:sharing` は8件、関数の割り当てと配備の試験は3件成功。共有対象の編集中に未保存のままオンにできないようにし、幅1440・390・320ピクセルで操作を確認した。
-- [登録と送信の通し試験](../test/windows-enrollment.emulator.ts)は Auth・Firestore エミュレーターと一時 Git を使う。ブラウザを架空の Google 資格に置き換え、HTTPS の代わりに実際の関数ハンドラを呼び出す。初回のみログイン、DPAPI での保持、登録と共有範囲の分離、追加承認、再起動時の共有オフ、除外の維持、ログアウト後の復元拒否を確認した。
-- [認証情報の保存](../src/windows/account.ts)は Firebase JS SDK の Persistence 実装に依存する。SDK 更新時は上記の再起動試験を行う。画面例は `BOARD_SHARING_IMAGES=1` を指定して `npm run test:windows` で更新できる。
+- 登録と送信の通し試験（旧版の`test/windows-enrollment.emulator.ts`）は Auth・Firestore エミュレーターと一時 Git を使う。ブラウザを架空の Google 資格に置き換え、HTTPS の代わりに実際の関数ハンドラを呼び出す。初回のみログイン、DPAPI での保持、登録と共有範囲の分離、追加承認、再起動時の共有オフ、除外の維持、ログアウト後の復元拒否を確認した。
+- 認証情報の保存（旧版の`src/windows/account.ts`）は Firebase JS SDK の Persistence 実装に依存する。SDK 更新時は上記の再起動試験を行う。画面例は `BOARD_SHARING_IMAGES=1` を指定して `npm run test:windows` で更新できる。
 - 本番の配備記録は [W4](windows-w4.md) を参照。新版での実アカウントの登録、実機間の送受信、長時間の停止・復帰は未確認。所有者自身の紛失端末の遠隔解除、全台紛失時の復旧、履歴の物理削除、OS 通知は未実装。

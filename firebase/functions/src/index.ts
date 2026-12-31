@@ -1,5 +1,4 @@
 import { httpHandler } from "./http.ts";
-export { windowsApi } from "./windows-entry.ts";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { database, env } from "./core.ts";
 import { cleanup } from "./maintenance.ts";

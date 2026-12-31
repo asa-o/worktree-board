@@ -1,10 +1,10 @@
 import type { SharedSlot } from "./reader.ts";
 
-// 判定はサーバー時計で行う。閲覧側が切断したときに送信元を「通信途絶」と判定しない。
+// 受信時刻と最終応答は手元の時計で記録する。
 export function freshness(slot: SharedSlot, now: number) {
   const v = slot.view;
   if (!v || Date.parse(v.expiresAt) <= now) return slot.problem || "保存期限切れ";
-  if (!slot.online) return "閲覧側切断";
+  if (!slot.online) return slot.problem || "切断";
   if (slot.source !== "共有") return slot.source;
   if (!slot.lastSeen) return "接続未確認";
   if (now - Date.parse(slot.lastSeen) >= 180000) return "通信途絶";

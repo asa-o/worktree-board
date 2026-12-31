@@ -1,5 +1,7 @@
 # W0　Windows 常駐版の試作と検証
 
+> 旧 Windows 版の記録。0.2.0 の共有設定と試験は [LAN・VPN での直接接続](windows-direct.md)を参照。旧クラウドの接続・配備手順は廃止した。
+
 [完成時の設計](windows-app.md) ｜ [段階と受け入れ条件](windows-plan.md) ｜ [狭い画面](windows-w0-narrow.png)
 
 以下は W0 時点の記録。現在の操作と試験は [W1 の一覧と詳細](windows-w1.md)を参照。
@@ -46,8 +48,8 @@ npm run probe:windows
 | T01 通信 | UTF-8 の改行区切り。版1、単調増加する要求 ID、操作ごとの引数、応答の版と ID を照合。要求 32 KiB、応答 4 MiB まで。初回 15 秒、通常 35 秒、終了待ち 5 秒。未対応版・順序違い・未知の操作・余計な引数・過大な要求・不正な UTF-8 を拒否。変更の通知は起動世代・連番・対象 ID のみ。購読後に一覧を取得し、欠番と世代交代でも取り直す |
 | T01 Windows 実機 | [自動試験](../test/windows-host.ps1)でトレイ起動、二重起動、WebView2 での Git 一覧、閉じる、再表示を確認。子の終了から 2・4・8 秒の間隔で再起動し、連続失敗時は停止。手動で再試行して復帰。親の強制終了で子が残らず、再起動後も登録を保持。トレイの「終了」で双方が終了コード 0 |
 | W04・W05 の起動口 | 同梱の `board-node.exe` から `helper.mjs` を hook または mcp と製品名で起動。DB の任意指定は不可。空入力のフック終了と MCP 初期化の往復を確認。実製品の設定は変更していない |
-| T02 認証 | [試験用の一時ポート](../src/windows/probe/oauth.ts)で PKCE、state、固定した戻り先、複数コードの拒否、取消・時間切れ・正常時の閉鎖を確認。ブラウザと Google のコード交換を試験関数に置き換えた |
-| T02 直接接続 | [同梱 Node での独立試験](../src/windows/probe/sdk.ts)で架空の Google 資格と PC 用カスタムトークンを別の Firebase App に設定。再認証、ID トークン更新、一覧購読、通信停止中の別接続での受領取得、再接続後の更新、相互の読み取り拒否を確認。ログアウト後の拒否、アカウント変更時のメモリキャッシュ破棄と旧ユーザーの文書へのアクセス拒否も確認 |
+| T02 認証 | 試験用の一時ポート（旧版の`src/windows/probe/oauth.ts`）で PKCE、state、固定した戻り先、複数コードの拒否、取消・時間切れ・正常時の閉鎖を確認。ブラウザと Google のコード交換を試験関数に置き換えた |
+| T02 直接接続 | 同梱 Node での独立試験（旧版の`src/windows/probe/sdk.ts`）で架空の Google 資格と PC 用カスタムトークンを別の Firebase App に設定。再認証、ID トークン更新、一覧購読、通信停止中の別接続での受領取得、再接続後の更新、相互の読み取り拒否を確認。ログアウト後の拒否、アカウント変更時のメモリキャッシュ破棄と旧ユーザーの文書へのアクセス拒否も確認 |
 | 画面と回帰 | 1440・1024・390・320px の Chrome で長い件名、幅変更時の入力保持、監視停止・復帰、外部通信なしを確認。試作の試験 5 件、SDK 試験 1 件、実機試験に成功。`npm run check` は 199 件成功、リンク作成不可で 3 件スキップ。`npm run test:ui` は 43 件成功、Firefox 未導入で 1 件スキップ。OAuth の 2 件は check と試作の両方に含む |
 
 ### 実測
@@ -63,7 +65,7 @@ npm run probe:windows
 
 ### W3 後の T02 追加確認
 
-`npm run probe:windows` で [同梱 Node の試験](../src/windows/probe/sdk.ts) 4件が成功。接続先は同じ PC の Auth・Firestore Emulator に限定し、[試験専用の Rules](../src/windows/probe/firestore.rules) と架空の資格を使用した。
+`npm run probe:windows` で 同梱 Node の試験（旧版の`src/windows/probe/sdk.ts`） 4件が成功。接続先は同じ PC の Auth・Firestore Emulator に限定し、試験専用の Rules（旧版の`src/windows/probe/firestore.rules`） と架空の資格を使用した。
 
 - **閲覧許可の期限と解除**　期限切れを拒否し、有効な間に一度読み取った後で通信を止めて許可を解除した。切断中に購読すると前回の値をメモリから読める。再接続では更新を受け取れず、ID トークンを更新しても権限エラーとなり、閲覧用アプリを作り直すと前回値も残らなかった。端末用の受領欄は引き続き読み取れた。
 - **プロキシ経由の復帰**　試験プロセスの `grpc_proxy` にループバックの HTTP CONNECT プロキシを指定。中継先を Firestore Emulator のみに固定した。購読中にトンネルを切断し、新しいトンネルで同じ購読が受領欄の更新を受け取るところまで確認した。
@@ -79,12 +81,12 @@ npm run probe:windows
 3. `npm run probe:windows:login -- --login` で実際に接続する。既定ブラウザの代わりに Zen を使う場合は、そのシェルだけで `BOARD_ZEN_EXE` に Zen の実行ファイルの絶対パスを指定する。ログインと再認証で同じ本人のアカウントを選ぶ。各回の制限時間は5分。取り消し・時間切れではポートを閉じ、再試行には新しい要求を使う。
 4. 「試験用の閲覧セッションを終了しました。」までを確認する。Google からの応答を受け取ったというブラウザ表示だけでは Firebase へのログイン成功とは判断できない。
 
-[起動処理](../src/windows/probe/run-login.ts)は実行中の Node と同じ同梱版を照合し、一時フォルダに試験用コードだけを生成する。[実認証試験](../src/windows/probe/login.ts)は Google の ID トークンを [Firebase の認証](https://firebase.google.com/docs/auth/web/google-signin) に渡し、強制更新した Firebase トークンの対象と利用者、再認証後の同一性を確認する。認証状態はメモリ内に限定し、アカウント情報や SDK の生のエラーを出力しない。
+起動処理（旧版の`src/windows/probe/run-login.ts`）は実行中の Node と同じ同梱版を照合し、一時フォルダに試験用コードだけを生成する。実認証試験（旧版の`src/windows/probe/login.ts`）は Google の ID トークンを [Firebase の認証](https://firebase.google.com/docs/auth/web/google-signin) に渡し、強制更新した Firebase トークンの対象と利用者、再認証後の同一性を確認する。認証状態はメモリ内に限定し、アカウント情報や SDK の生のエラーを出力しない。
 
 #### 試験記録
 
 - **実環境で確認済み**　Windows x64 と Zen で設定の照合、Google のデスクトップ OAuth、同梱 Node からの Firebase ログイン、トークン更新後の発行対象・利用者の一致、同じ利用者での再認証、ログアウトが成功した。初回は5分で期限を迎え、新しい要求で完了。実アカウントの他のセッションは失効させていない。
-- **自動試験**　型検査を含む `npm run check` は205件、`npm run test:windows` は26件、`npm run probe:windows` は4件成功。共通と Windows の両方に含む[認証試験5件](../test/windows-oauth.test.ts)では、戻り先の検査、取消・時間切れ、別プロジェクトや別アプリ番号の拒否、Google の交換先と返却値、ブラウザ起動失敗時の秘匿とポート閉鎖を確認した。
+- **自動試験**　型検査を含む `npm run check` は205件、`npm run test:windows` は26件、`npm run probe:windows` は4件成功。共通と Windows の両方に含む認証試験5件（旧版の`test/windows-oauth.test.ts`）では、戻り先の検査、取消・時間切れ、別プロジェクトや別アプリ番号の拒否、Google の交換先と返却値、ブラウザ起動失敗時の秘匿とポート閉鎖を確認した。
 - **別途確認**　業務用プロキシの認証・TLS、実サービス側での期限切れ・失効は未検証。今回の W4 着手にあたり実機のスリープ復帰試験は対象外とした。
 
 ### 残件

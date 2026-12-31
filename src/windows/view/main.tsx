@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, Cloud, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
+import { ArrowLeft, Network, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
 import { Brand, Labels, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
 import { pick } from "../../board-view/model.ts";
 import { reasons } from "../../git/labels.ts";
@@ -67,12 +67,6 @@ function App() {
   const { board, status, error, refreshing, rescan, retry, reload, shared } = useMonitor(filters.history,
     () => { setSharedOnly(false); if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
   const obscured = !!(dialog || memo || cleanup);
-  const prompted = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!board || prompted.current === board.generation) return;
-    prompted.current = board.generation;
-    if (board.setup && !obscured && !sharedOnly) setDialog("sharing");
-  }, [board, obscured, sharedOnly]);
   const [registering, setRegistering] = useState(false);
   const unsaved = dirty || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
   useLayoutEffect(() => { void invoke("set_unsaved", { dirty: unsaved }); }, [unsaved]);
@@ -129,7 +123,7 @@ function App() {
   }, [board, filters, first, visible, wide, selected, inGraph]);
   useEffect(() => {
     if (!board || !view || inGraph) return;
-    const pending = combined && !reader.error && (!stateOfReader || stateOfReader === "接続中" || stateOfReader === "ログイン中");
+    const pending = combined && !reader.error && (!stateOfReader || stateOfReader === "接続中");
     if (pending) return;
     const lostPC = !filters.history && filters.pc && !view.devices.has(filters.pc);
     const lostProject = filters.project && !view.remoteProjects.has(filters.project) &&
@@ -208,7 +202,7 @@ function App() {
     </div>
     <div className="device">
       <button onClick={openShared}><Monitor />共有一覧<span>履歴・通知</span></button>
-      <button onClick={() => setDialog("sharing")}><Cloud />共有設定<span>{board.sharing ?? "共有オフ"}</span></button>
+      <button onClick={() => setDialog("sharing")}><Network />共有設定<span>{board.sharing ?? "共有オフ"}</span></button>
       <button onClick={() => setDialog("startup")}><Monitor />この PC<span>起動と診断</span></button>
     </div>
   </nav>;
@@ -263,7 +257,7 @@ function App() {
         </div>
         {warning && <p className="notice warning" role="status">{warning}</p>}
         {combined && (!reading || stateOfReader === "切断") && <p className="notice" role="status">
-          {reader.error ? "他の PC の情報を取得できません。" : stateOfReader === "切断" ? "他の PC は前回の受信内容です。" :
+          {reader.error ? "他の PC の情報を取得できません。" : stateOfReader === "切断" ? "接続中の PC はありません。取得済みの作業は前回値です。" :
             !stateOfReader || stateOfReader === "接続中" ? "他の PC に接続中…" : "他の PC を表示できません（" + stateOfReader + "）。"}
           {" "}<button className="link" onClick={openShared}>共有一覧で確認</button>
         </p>}

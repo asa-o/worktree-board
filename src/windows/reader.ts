@@ -1,227 +1,159 @@
-import { doc, getDocFromServer, onSnapshot, Timestamp, type Firestore } from "firebase/firestore";
-import { access, type Access, type Snapshot } from "../cloud-contract/windows.ts";
-import { allowedHistory, allowedPage, allowedRows, detail, directory, event, graph, pageId, publication, pulse, valid,
-  sharedNotice, type SharedNotice, type GraphRead, type Listing, type Publication } from "../cloud-contract/reader.ts";
-import type { Milestone } from "../cloud-contract/progress.ts";
+import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
+import { allowedPage, graph, sharedNotice, valid, type GraphRead, type Listing, type Publication } from "../cloud-contract/reader.ts";
+import { allowedEvent, timeline, type Milestone } from "../cloud-contract/progress.ts";
+import { decodeSnapshot, packetId, type Access, type Snapshot } from "../cloud-contract/windows.ts";
+import { digest } from "../cloud-contract/sync.ts";
+import { grant, type Channel, type Update } from "./direct.ts";
 
-type Local = Pick<Snapshot, "rows" | "details"> | "paused" | undefined;
-type Source = "共有" | "この PC" | "共有停止中";
+export type ReaderAction = "open" | "close" | "refresh";
 export type SharedSlot = Listing & {
-  source: Source; lastSeen: string | null; online: boolean; view: Publication | null; problem: string;
+  source: "共有" | "この PC" | "共有停止中"; lastSeen: string | null; online: boolean; view: Publication | null; problem: string;
 };
 export type SharedBoard = {
-  state: "未設定" | "ログイン前" | "ログイン中" | "接続中" | "受信中" | "切断" | "権限失効" | "更新が必要" | "認証失敗";
+  state: "未設定" | "接続中" | "受信中" | "切断" | "権限失効";
   now: number; slots: SharedSlot[];
 };
+export type Portion = SharedBoard & { revision: number; more: boolean };
 export type History = { items: Milestone[]; next: string | null; expiresAt: string | null };
-type Tracked = { listing: Listing; view?: Publication; online: boolean; problem: string };
-type Pulse = { at: string | null; online: boolean; blocked: boolean };
-type Watch = (path: string, accept: (data: unknown, cached: boolean, denied: boolean) => void) => () => void;
-export type Documents = { watch: Watch; get: (path: string) => Promise<unknown> };
+type Item = { slot: SharedSlot; access: Access; details: Snapshot["details"]; seq: number; cursors: Map<string, string> };
+const notices = z.strictObject({ items: z.array(sharedNotice).max(20), next: digest.nullable() });
 
-function normalize(data: Record<string, unknown> | undefined) {
-  return data && Object.fromEntries(Object.entries(data).map(([key, value]) =>
-    [key, value instanceof Timestamp ? value.toDate().toISOString() : value]));
-}
-
-export function documents(store: Firestore): Documents {
-  return {
-    watch(path, accept) {
-      return onSnapshot(doc(store, path), { includeMetadataChanges: true }, snapshot => {
-        accept(normalize(snapshot.data()), snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites, false);
-      }, () => accept(undefined, false, true));
-    },
-    async get(path) {
-      const value = await getDocFromServer(doc(store, path));
-      return normalize(value.data());
-    },
-  };
-}
-
-export function observePlaces(source: Documents, boardId: string, clock: () => number,
-  notify: () => void, local?: (grant: Access) => Local) {
-  const path = "boardsV3/" + boardId;
-  let revision = 0, closed = false, connected = false, epoch = 0;
-  let state: SharedBoard["state"] = "接続中";
-  const stops: (() => void)[] = [];
-  const slots = new Map<string, Tracked>(), pulses = new Map<string, Pulse>();
-  const continuations = new Map<string, { scope: string; expires: number; root?: string }>();
-  function continuation(cursor: string, key: string) {
-    const link = continuations.get(cursor);
-    if (!link || link.scope !== key || link.expires <= clock()) throw new Error();
-    return link;
+// 閲覧値はメモリのみ。送信元ごとに別の接続を割り当て、別端末・旧接続の遅延応答を採用しない。
+export function reader(enabled: () => boolean, notify: () => void, refresh: () => void, clock = Date.now) {
+  const slots = new Map<string, Item>();
+  const links = new Map<string, Channel>();
+  let revision = 0;
+  function changed() { revision++; notify(); }
+  function disconnect(pc: string, forget = false) {
+    links.delete(pc);
+    for (const [key, item] of slots) if (item.slot.pc === pc) {
+      if (forget) slots.delete(key);
+      else item.slot.online = false;
+    }
+    changed();
   }
-  function clear() {
-    epoch++;
-    stops.splice(0).forEach(stop => stop());
-    slots.clear();
-    pulses.clear();
-    continuations.clear();
-    revision = 0;
-  }
-  function subscribe(s: Listing) {
-    const token = epoch;
-    if (!pulses.has(s.pc)) {
-      const heartbeat: Pulse = { at: null, online: false, blocked: false };
-      pulses.set(s.pc, heartbeat);
-      stops.push(source.watch(path + "/pulses/" + s.pc, (data, cached, denied) => {
-        if (epoch !== token) return;
-        heartbeat.online = !cached && !denied;
-        if (!cached) {
-          const value = pulse.safeParse(data).data;
-          heartbeat.at = value?.generation === s.generation ? value.receivedAt : null;
-          heartbeat.blocked = denied || !!data && value?.generation !== s.generation;
-          if (heartbeat.blocked) {
-            for (const item of slots.values()) if (item.listing.pc === s.pc) block(item, "PC の登録を確認してください");
+  function connect(pc: string, name: string, local: string, link: Channel) {
+    disconnect(pc);
+    links.set(pc, link);
+    let initialized = false;
+    return (data: Update) => {
+      if (links.get(pc) !== link) throw new Error();
+      const now = clock(), at = new Date(now).toISOString();
+      if (data.kind === "catalog") {
+        if (data.pc !== pc || data.recipient !== local || data.slots.some(s => slots.has(s.slot) && slots.get(s.slot)!.slot.pc !== pc))
+          throw new Error();
+        for (const [key, item] of slots) {
+          if (item.slot.pc === pc && !data.slots.some(s => s.slot === key)) slots.delete(key);
+        }
+        for (const entry of data.slots) {
+          const access = grant(pc, local, entry);
+          const old = slots.get(entry.slot);
+          if (old && isDeepStrictEqual(access, old.access) && old.slot.project === entry.project) {
+            if (!initialized) old.seq = 0;
+            continue;
+          }
+          const { boardId, ...scope } = access;
+          slots.set(entry.slot, { access, details: null, seq: 0, cursors: new Map(), slot: { ...scope, name, project: entry.project,
+            group: entry.slot, lastSeen: at, online: true, source: "共有", view: null, problem: "初回受信待ち" } });
+        }
+        initialized = true;
+      } else if (!initialized) throw new Error();
+      else if (data.kind === "beat") {
+        for (const { slot } of slots.values()) if (slot.pc === pc) slot.lastSeen = at;
+      } else {
+        const item = slots.get(data.slot);
+        if (item?.slot.pc !== pc) throw new Error();
+        const s = item.slot;
+        if (data.kind === "pending") {
+          s.problem = "送信元で取得保留";
+          s.online = false;
+        } else {
+          const value = decodeSnapshot(Buffer.from(JSON.stringify(data.value)), item.access);
+          if (!value || value.seq <= item.seq) throw new Error();
+          item.seq = value.seq;
+          item.cursors.clear();
+          s.lastSeen = at;
+          s.online = true;
+          s.problem = "";
+          if (value.quality === "partial" && s.view) {
+            s.view = { ...s.view, quality: "partial" };
+          } else {
+            item.details = value.details;
+            s.view = { v: 3, pc, epoch: value.epoch, generation: s.generation, version: packetId(value),
+              quality: value.quality, rows: value.rows, receivedAt: at, capturedAt: value.capturedAt,
+              skew: Math.abs(now - Date.parse(value.capturedAt)) >= 120000,
+              expiresAt: new Date(now + 30 * 86400000).toISOString(), noticeHead: data.head };
           }
         }
-        notify();
-      }));
-    }
-    const item: Tracked = { listing: s, online: false, problem: "初回受信待ち" };
-    slots.set(s.slot, item);
-    stops.push(source.watch(path + "/views/" + s.slot, (data, cached, denied) => {
-      if (epoch !== token) return;
-      item.online = !cached && !denied;
-      if (!cached) {
-        const value = publication.safeParse(data).data;
-        if (pulses.get(s.pc)?.blocked) block(item, "PC の登録を確認してください");
-        else if (denied || !value || !valid(s, value, clock()) || !allowedRows(s, value)) {
-          block(item, denied ? "共有解除または期限切れ" : !data ? "初回受信待ち" :
-            value ? "期限・許可を確認してください" : "未対応の一覧");
-        } else {
-          if (value.version !== item.view?.version) invalidate(s.slot);
-          item.view = value;
-          item.problem = "";
-        }
       }
-      notify();
-    }));
+      changed();
+    };
   }
-  function invalidate(slot: string) {
-    for (const [key, link] of continuations) if (link.scope.startsWith(slot + "/")) continuations.delete(key);
-  }
-  function block(item: Tracked, problem: string) {
-    delete item.view;
-    item.problem = problem;
-    invalidate(item.listing.slot);
-  }
-  const unsubscribe = source.watch(path + "/directory/current", (data, cached, denied) => {
-    if (closed) return;
-    connected = !cached && !denied;
-    if (cached) state = revision ? "切断" : "接続中";
-    else {
-      const current = directory.safeParse(data).data;
-      if (denied || !current) {
-        clear();
-        state = denied ? "権限失効" : "更新が必要";
-      } else {
-        state = "受信中";
-        if (current.revision !== revision) {
-          clear();
-          revision = current.revision;
-          current.slots.forEach(subscribe);
-        }
-      }
-    }
-    notify();
-  });
-
-  function read(item: Tracked) {
-    const s = item.listing, heartbeat = pulses.get(s.pc)!;
-    if (item.view && !valid(s, item.view, clock())) block(item, "保存期限切れ");
-    const online = connected && heartbeat.online && item.online;
-    const saved = item.view;
-    const current = online && saved && local?.(access.strip().parse({ ...s, boardId }));
-    const own = current && current !== "paused" ? current : undefined;
-    const output: SharedSlot = { ...s, problem: item.problem, lastSeen: heartbeat.at, online,
-      source: own ? "この PC" : current === "paused" ? "共有停止中" : "共有",
-      view: saved && own ? { ...saved, rows: own.rows } : saved ?? null };
-    return { output, own };
-  }
-  function target(key: string, version: string, placeId?: string | null) {
+  function target(key: string, version: string, place?: string | null) {
     const item = slots.get(key);
-    if (!item || item.view?.version !== version) throw new Error();
-    const { output, own } = read(item);
-    if (!output.online || !output.view || placeId && !output.view.rows.some(r => r.placeId === placeId)) throw new Error();
-    return { item, s: item.listing, view: output.view, own };
+    const view = item?.slot.view;
+    if (!item || !view || view.version !== version || Date.parse(view.expiresAt) <= clock() ||
+        place && !view.rows.some(r => r.placeId === place)) throw new Error();
+    return item;
   }
-  async function fetchDocument(item: Tracked, version: string, suffix: string) {
-    const slot = item.listing.slot;
-    const data = await source.get(path + "/views/" + slot + "/" + suffix);
-    if (target(slot, version).item !== item) throw new Error();
-    return data;
+  async function ask(input: Parameters<Channel["read"]>[0]) {
+    const { slot, version } = input.input;
+    const item = target(slot, version, "placeId" in input.input ? input.input.placeId : null);
+    const s = item.slot, link = links.get(s.pc);
+    if (!link || !s.online || s.view?.quality !== "complete" ||
+        input.kind === "graph" && !s.options.includes(input.input.kind)) throw new Error();
+    const { cursor } = input.input;
+    const path = [input.kind, "placeId" in input.input ? input.input.placeId : ""].join("/");
+    const root = cursor ? item.cursors.get(path + "/" + cursor) : undefined;
+    if (cursor && root === undefined) throw new Error();
+    const seq = item.seq;
+    const value = await link.read(input);
+    if (links.get(s.pc) !== link || target(slot, version) !== item || item.seq !== seq || !s.online) throw new Error();
+    return { s, value, more(next: string | null, pageRoot = "") {
+      if (root !== undefined && root !== pageRoot || next && next === cursor) throw new Error();
+      if (next) item.cursors.set(path + "/" + next, pageRoot);
+    } };
   }
-  return {
-    current(): SharedBoard {
-      return { state, now: clock(), slots: Array.from(slots.values(), item => read(item).output) };
+  const api = {
+    connect, disconnect,
+    change(action: ReaderAction) {
+      if (action === "refresh") {
+        refresh();
+        for (const link of links.values()) link.send({ kind: "refresh" });
+      }
     },
-    async readDetail(slot: string, version: string, placeId: string) {
-      const { item, s, own, view } = target(slot, version, placeId);
-      if (!s.options.includes("detail")) throw new Error();
-      if (own) return own.details?.find(d => d.placeId === placeId) ?? null;
-      const data = detail.parse(await fetchDocument(item, version, "details/" + version));
-      if (!valid(s, data, clock()) || data.version !== version || data.details.length !== view.rows.length ||
-          data.details.some((d, i) => d.placeId !== view.rows[i]?.placeId)) throw new Error();
-      return data.details.find(d => d.placeId === placeId) ?? null;
+    read(offset: number, expected?: number): Portion {
+      if (offset && revision !== expected) throw new Error();
+      const list = Array.from(slots.values(), v => v.slot);
+      return { state: !enabled() ? "未設定" : links.size ? "受信中" : "切断", now: clock(), revision,
+        slots: list.slice(offset, offset + 4), more: list.length > offset + 4 };
+    },
+    async readDetail(slot: string, version: string, place: string) {
+      const item = target(slot, version, place);
+      return item.details?.find(d => d.placeId === place) ?? null;
     },
     async readTimeline(slot: string, version: string, placeId: string, cursor: string | null): Promise<History> {
-      const { item, s, view } = target(slot, version, placeId);
-      const key = [slot, version, placeId, "events"].join("/");
-      if (!s.options.includes("timeline")) throw new Error();
-      if (cursor) continuation(cursor, key);
-      const items: Milestone[] = [];
-      const head = view.heads?.[placeId];
-      let next = cursor ?? (head && Date.parse(head.expiresAt) > clock() ? head.id : null);
-      let expiresAt: string | null = null;
-      while (next && items.length < 20) {
-        const e = event.parse(await fetchDocument(item, version, "events/" + next));
-        if (!valid(s, e, clock()) || !allowedHistory(s, e, placeId) || e.item.id !== next ||
-            items.length && items.at(-1)!.order <= e.item.order) throw new Error();
-        if (!expiresAt || e.expiresAt < expiresAt) expiresAt = e.expiresAt;
-        items.push(e.item);
-        next = e.previous && Date.parse(e.previous.expiresAt) > clock() ? e.previous.id : null;
-      }
-      if (next && expiresAt) continuations.set(next, { scope: key, expires: Date.parse(expiresAt) });
-      return { items, next, expiresAt };
+      const { s, value, more } = await ask({ kind: "timeline", input: { slot, version, placeId, cursor } });
+      const data = timeline.parse(value);
+      if (data.items.some(m => m.placeId !== placeId || !allowedEvent({ ...s, slotId: slot, omitted: 0, rows: 0 }, m))) throw new Error();
+      more(data.next);
+      return { ...data, expiresAt: s.view!.expiresAt };
     },
     async readNotices(slot: string, version: string, cursor: string | null) {
-      const { item, s, view } = target(slot, version);
-      const head = view.noticeHead;
-      const key = [slot, version, "notices", head?.id ?? ""].join("/");
-      if (cursor) continuation(cursor, key);
-      let next = cursor ?? (head && Date.parse(head.expiresAt) > clock() ? head.id : null);
-      const items: SharedNotice[] = [];
-      let expires = Infinity;
-      while (next && items.length < 20) {
-        const data = await source.get(path + "/feeds/slot_" + slot + "/notices/" + next);
-        const current = target(slot, version);
-        const value = sharedNotice.parse(data);
-        if (current.item !== item || current.view.noticeHead?.id !== head?.id || value.id !== next ||
-            value.slot !== slot || !valid(s, value, clock()) || items.some(n => n.id === next)) throw new Error();
-        items.push(value);
-        expires = Math.min(expires, Date.parse(value.expiresAt));
-        next = value.previous && Date.parse(value.previous.expiresAt) > clock() ? value.previous.id : null;
-      }
-      if (next) continuations.set(next, { scope: key, expires });
-      return { items, next };
+      const { s, value, more } = await ask({ kind: "notices", input: { slot, version, cursor } });
+      const data = notices.parse(value);
+      if (data.items.some(n => n.slot !== slot || !valid(s, n, clock()))) throw new Error();
+      more(data.next);
+      return data;
     },
-    async readGraph(q: GraphRead) {
-      const { item, s } = target(q.slot, q.version, q.placeId);
-      const key = [q.slot, q.version, q.placeId, q.kind].join("/");
-      if (!s.options.includes(q.kind)) throw new Error();
-      const previous = q.cursor && continuation(q.cursor, key);
-      const page = graph.parse(await fetchDocument(item, q.version, "pages/" + pageId(q)));
-      if (!valid(s, page, clock()) || !allowedPage(s, page, q) || page.next && page.next === page.cursor ||
-          previous && (previous.root !== page.root || previous.expires <= clock())) throw new Error();
-      if (page.next) continuations.set(page.next, { scope: key, root: page.root,
-        expires: Math.min(previous ? previous.expires : Infinity, Date.parse(page.expiresAt)) });
+    async graph(input: GraphRead) {
+      const { s, value, more } = await ask({ kind: "graph", input });
+      const page = graph.parse(value);
+      if (!valid(s, page, clock()) || !allowedPage(s, page, input)) throw new Error();
+      more(page.next, page.root);
       return page;
     },
-    close() {
-      closed = true;
-      unsubscribe();
-      clear();
-    },
   };
+  return api;
 }
