@@ -3,6 +3,7 @@
 mod confirmation;
 mod folder;
 mod job;
+mod placement;
 mod supervisor;
 
 use serde_json::{json, Value};
@@ -84,6 +85,9 @@ fn change_startup(app: AppHandle, enabled: bool) -> Result<bool, &'static str> {
 
 fn show_board(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        if let Ok(hwnd) = window.hwnd() {
+            placement::restore(windows::Win32::Foundation::HWND(hwnd.0));
+        }
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -137,6 +141,7 @@ fn main() {
             change_startup
         ])
         .setup(|app| {
+            app.manage(placement::WindowState::default());
             app.manage(confirmation::Review::default());
             app.manage(Monitor::start(app.handle().clone()));
             tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
@@ -186,6 +191,12 @@ fn main() {
                                 return;
                             }
                         }
+                        if let Some(hwnd) =
+                            app.get_webview_window("main").and_then(|w| w.hwnd().ok())
+                        {
+                            app.state::<placement::WindowState>()
+                                .record(windows::Win32::Foundation::HWND(hwnd.0), true);
+                        }
                         app.state::<Monitor>().shutdown();
                     }
                     _ => (),
@@ -197,6 +208,14 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            let close = matches!(event, WindowEvent::CloseRequested { .. });
+            if close || matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+                if let Ok(hwnd) = window.hwnd() {
+                    window
+                        .state::<placement::WindowState>()
+                        .record(windows::Win32::Foundation::HWND(hwnd.0), close);
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
