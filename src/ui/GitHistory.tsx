@@ -1,11 +1,9 @@
 import { CommitList, CommitDetail } from "../board-view/Commits.tsx";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, GitBranch, GitGraph, Plus, RefreshCw } from "lucide-react";
 import type { Project, Snapshot } from "../board/model.ts";
 import type { CommitPage } from "../git/graph.ts";
-import { api } from "./api.ts";
-import { Modal } from "./Settings.tsx";
-import { MemoButton } from "./Memos.tsx";
+import { Modal } from "./Projects.tsx";
 import { branchName, clock, stamp } from "./view.ts";
 import "./graph.css";
 
@@ -15,7 +13,13 @@ function focusCommit(id: string) {
   row?.focus({ preventScroll: true });
 }
 
-function useCommits(path: string | undefined, showFirst: boolean, head?: string) {
+export type ReadCommits = (scope: string | Snapshot, offset: number, version: string | undefined, signal: AbortSignal) => Promise<CommitPage>;
+
+function useCommits(read: ReadCommits, scope: string | Snapshot | undefined, showFirst: boolean) {
+  const id = typeof scope === "string" ? scope : scope?.worktreeId;
+  const head = typeof scope === "string" ? null : scope?.head;
+  const fetchPage = useEffectEvent((offset: number, version: string | undefined, signal: AbortSignal) =>
+    read(scope!, offset, version, signal));
   const [request, load] = useState<{ previous?: CommitPage }>({});
   const [page, setPage] = useState<CommitPage>();
   const [error, setError] = useState("");
@@ -24,14 +28,14 @@ function useCommits(path: string | undefined, showFirst: boolean, head?: string)
   const [selection, select] = useState<string | null>();
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!path) return;
+    if (!id) return;
     const controller = new AbortController();
     const { signal } = controller;
     const { previous } = request;
     const offset = previous?.commits.length ?? 0;
     setLoading(true);
     setError("");
-    api<CommitPage>(path + "/commits?offset=" + offset, undefined, "GET", signal).then(result => {
+    fetchPage(offset, previous?.version, signal).then(result => {
       if (signal.aborted) return;
       if (!previous && head && result.commits[0]?.id !== head) {
         setError("先端が変わりました。一覧を再取得してください。");
@@ -50,7 +54,7 @@ function useCommits(path: string | undefined, showFirst: boolean, head?: string)
     }).catch(e => { if (!signal.aborted) setError(e.message); })
       .finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [path, head, request]);
+  }, [id, head, request]);
 
   const current = showFirst && selection === undefined ? page?.commits[0] : page?.commits.find(c => c.id === selection);
   function close() {
@@ -80,9 +84,9 @@ function CommitTree({ history, target }: { history: History; target: string | nu
   </div>;
 }
 
-export function WorktreeGraph({ snapshot: s }: { snapshot: Snapshot }) {
+export function WorktreeGraph({ snapshot: s, read }: { snapshot: Snapshot; read: ReadCommits }) {
   const available = s.presence === "registered" && s.worktreeId;
-  const history = useCommits(available && s.head ? "worktrees/" + s.worktreeId : undefined, false, s.head ?? undefined);
+  const history = useCommits(read, available && s.head ? s : undefined, false);
   const { page, current, loading, load, close, select } = history;
   if (!available) return <p className="notice">作業場所を確認できません。一覧を再取得してください。</p>;
   return <div className="worktree-graph" onKeyDown={event => {
@@ -108,20 +112,20 @@ export function WorktreeGraph({ snapshot: s }: { snapshot: Snapshot }) {
   </div>;
 }
 
-export function GitHistory({ project, wide, obscured, register, openMemos }: {
-  openMemos: () => void;
+export function GitHistory({ project, wide, obscured, register, read, memos }: {
+  read: ReadCommits; memos?: (compact: boolean) => ReactNode;
   project: Project | undefined; wide: boolean; obscured: boolean; register: () => void;
 }) {
-  const history = useCommits(project && "repositories/" + project.id, wide);
+  const history = useCommits(read, project?.id, wide);
   const { page, current, loading, at, load, select, close } = history;
 
   if (!project) return <main>
-    <div className="head"><h1>Git 履歴</h1><MemoButton open={openMemos} /></div>
+    <div className="head"><h1>Git 履歴</h1>{memos?.(false)}</div>
     <div className="empty"><GitGraph /><h2>登録中のプロジェクトはありません</h2>
       <button className="primary" onClick={register}><Plus />プロジェクトを登録</button>
     </div>
   </main>;
-  const detail = page && current && <CommitDetail key={current.id} commit={current} commits={page.commits} close={close} actions={<MemoButton compact open={openMemos} />}
+  const detail = page && current && <CommitDetail key={current.id} commit={current} commits={page.commits} close={close} actions={memos?.(true)}
     jump={id => { select(id); if (wide) focusCommit(id); }} />;
   return <main className="git-history" onKeyDown={e => {
     if (e.key === "Escape" && wide && current) close();
@@ -132,7 +136,7 @@ export function GitHistory({ project, wide, obscured, register, openMemos }: {
         <small role="status" title={at && stamp(at)}>
           {loading ? "履歴を取得中…" : page && page.commits.length + "件を表示 ・ " + clock(at) + " 取得"}
         </small>
-        <MemoButton open={openMemos} />
+        {memos?.(false)}
         <button className="primary" onClick={() => load({})} disabled={loading}>
           <RefreshCw className={loading ? "spin" : ""} />再取得
         </button>

@@ -5,7 +5,7 @@ import { Activity, Check, Radio, Undo2, X } from "lucide-react";
 import { isAction, isWaiting, type Board, type BoardRow, type Detail, type Reception, type Session } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
 import type { Save } from "./api.ts";
-import { Modal } from "./Settings.tsx";
+import { Modal } from "./Projects.tsx";
 import { included, live, notifications, primary, products, sessionStates, stages, stamp } from "./view.ts";
 
 const issues = {

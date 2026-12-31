@@ -4,19 +4,28 @@ import { delimiter, join, resolve } from "node:path";
 import { createLab } from "../src/probe/lab.ts";
 
 // 配布するファイルだけを複製。試験対象が既に起動中なら触れない。
+const isolated = process.argv.includes("--isolated");
+const target = resolve(process.env.CARGO_TARGET_DIR || "src-tauri/target");
+const release = join(target, "release");
 const lab = createLab();
 try {
   const directory = join(lab.data, "Worktree Board");
-  const release = resolve("src-tauri/target/release");
+  // 別の識別子でビルドした直後の本体に限り、稼働中の通常版と並べて試せる。
+  if (isolated) {
+    if (!process.env.CARGO_TARGET_DIR || target === resolve("src-tauri/target")) throw new Error("試験用の出力先を指定してください。");
+    execFileSync(process.execPath, ["node_modules/@tauri-apps/cli/tauri.js", "build", "--no-bundle",
+      "--config", JSON.stringify({ identifier: "net.worktree-board.host-test" })], { windowsHide: true, stdio: "inherit" });
+  }
   mkdirSync(directory);
   for (const name of ["WebView2Loader.dll", "worktree-board.exe"]) {
-    if (existsSync(join(release, name))) copyFileSync(join(release, name), join(directory, name));
+    if (existsSync(join(release, name))) copyFileSync(join(release, name),
+      join(directory, isolated && name.endsWith(".exe") ? "board-host-test.exe" : name));
   }
   cpSync(join(release, "runtime"), join(directory, "runtime"), { recursive: true });
   const profile = join(lab.env.LOCALAPPDATA, "net.worktree-board.desktop");
   mkdirSync(profile);
   writeFileSync(join(profile, "board.sqlite.json"), JSON.stringify({ repositories: [{ path: lab.main }] }));
-  execFileSync("pwsh.exe", ["-NoProfile", "-File", resolve("test/windows-host.ps1"), directory], {
+  execFileSync("pwsh.exe", ["-NoProfile", "-File", resolve("test/windows-host.ps1"), directory, lab.main], {
     cwd: lab.cwd, windowsHide: true, stdio: "inherit", timeout: 90000,
     env: { ...lab.env, WEBVIEW2_USER_DATA_FOLDER: join(lab.data, "webview"),
       PATH: lab.env.PATH.split(delimiter).filter(p => !existsSync(join(p, "node.exe"))).join(delimiter) },

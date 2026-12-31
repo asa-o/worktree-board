@@ -2,7 +2,7 @@
 
 [概要](../README.md) ｜ [操作できる画面案](windows-preview.html) ｜ [Firestore と Android の設計](windows-sync.md) ｜ [実装順と受け入れ試験](windows-plan.md)
 
-**[W0 の常駐・配布試作](windows-w0.md)を実装。** この PC の Git 一覧、トレイ常駐、復帰と終了を試せる。以下は完成時の設計。Web 版の機能を引き継ぐ Windows 常駐アプリを Tauri 2 で作る。まず Windows だけで監視・操作・複数 PC の閲覧まで成立させる。Android は Kotlin と Jetpack Compose で、共有した情報を見るための別アプリにする。現在の Web 版の起動方法や実データに変更はない。
+**[W1 の「この PC」](windows-w1.md)まで実装。** [W0 の常駐・配布試作](windows-w0.md)に、登録と設定、一覧の絞り込み、詳細と Git ツリーを追加した。以下は完成時の設計。Web 版の機能を引き継ぐ Windows 常駐アプリを Tauri 2 で作る。まず Windows だけで監視・操作・複数 PC の閲覧まで成立させる。Android は Kotlin と Jetpack Compose で、共有した情報を見るための別アプリにする。現在の Web 版の起動方法や実データに変更はない。
 
 ## 毎日の使い方
 

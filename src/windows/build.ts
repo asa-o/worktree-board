@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } fro
 import { dirname, join, resolve } from "node:path";
 import { build as bundle } from "esbuild";
 import { build } from "vite";
+import web from "../ui/vite.config.ts";
 
 if (process.platform !== "win32" || process.arch !== "x64" ||
     !/^24\.(1[2-9]|[2-9]\d)\./.test(process.versions.node)) {
@@ -17,7 +18,7 @@ const { metafile } = await bundle({
   platform: "node", target: "node24", format: "esm", bundle: true, metafile: true,
   outdir, outExtension: { ".js": ".mjs" }, legalComments: "inline",
 });
-const packages = new Set(["react", "react-dom", "scheduler", "@tauri-apps/api"].map(p => "node_modules/" + p));
+const packages = new Set(["react", "react-dom", "scheduler", "lucide-react", "@tauri-apps/api"].map(p => "node_modules/" + p));
 for (const file of Object.keys(metafile.inputs)) {
   const root = file.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1];
   if (root) packages.add(root);
@@ -31,4 +32,4 @@ writeFileSync(join(outdir, "NOTICE.txt"), notices.join("\n\n"));
 execFileSync(process.execPath, ["node_modules/@tauri-apps/cli/tauri.js", "icon", "src/remote/public/board.svg",
   "-o", "src-tauri/icons"], { windowsHide: true, stdio: "pipe" });
 await build({ root: "src/windows/view", configFile: false, publicDir: false,
-  build: { outDir: resolve("src-tauri/web"), emptyOutDir: true } });
+  build: { rolldownOptions: web.build!.rolldownOptions!, outDir: resolve("src-tauri/web"), emptyOutDir: true } });

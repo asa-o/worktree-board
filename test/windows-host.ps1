@@ -1,7 +1,9 @@
-param([Parameter(Mandatory=$true)][string]$Directory)
+param([Parameter(Mandatory=$true)][string]$Directory, [Parameter(Mandatory=$true)][string]$Sample)
 $ErrorActionPreference = "Stop"
-$exe = Join-Path $Directory 'worktree-board.exe'
-if (Get-Process -Name worktree-board -ErrorAction SilentlyContinue) { throw 'Windows 版の起動中は試験できません。' }
+$ErrorView = "NormalView"
+$name = if (Test-Path -LiteralPath (Join-Path $Directory 'board-host-test.exe')) { 'board-host-test' } else { 'worktree-board' }
+$exe = Join-Path $Directory "$name.exe"
+if (Get-Process -Name $name -ErrorAction SilentlyContinue) { throw 'Windows 版の起動中は試験できません。' }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 # tray-icon の右クリック通知を試験で起動したプロセスのウィンドウだけに送る。
 Add-Type -TypeDefinition @'
@@ -52,8 +54,21 @@ function Find-BoardWindow {
 function Test-BoardText([string]$Text) {
     $window = Find-BoardWindow
     if (!$window) { return $false }
+    if ($Text -eq 'probe') {
+        $buttons = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+        return @($window.FindAll([Windows.Automation.TreeScope]::Descendants, $buttons) | Where-Object { $_.Current.Name -match '\bprobe\b' }).Count -gt 0
+    }
     $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Text)
     return $null -ne $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+}
+function Invoke-BoardButton([string]$Text) {
+    $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Text)
+    $element = (Find-BoardWindow).FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+    $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Get-BoardPicker {
+    $handle = [BoardTray]::Find($app.Id, '#32770')
+    if ($handle -ne [IntPtr]::Zero) { return [Windows.Automation.AutomationElement]::FromHandle($handle) }
 }
 function Measure-BoardUsage([string]$Label) {
     $processes = @($app, (Find-BoardWorker))
@@ -79,6 +94,30 @@ try {
     if (!$second.WaitForExit(8000)) { throw '二重起動' }
     Wait-BoardCondition { Test-BoardText '監視中' } 'WebView2 で監視状態を確認できません'
     Wait-BoardCondition { Test-BoardText 'probe' } '一時 Git の作業場所が表示されません'
+    Invoke-BoardButton 'プロジェクトを追加'
+    Wait-BoardCondition { Test-BoardText 'フォルダを選択' } '登録画面がありません'
+    Invoke-BoardButton 'フォルダを選択'
+    Wait-BoardCondition { Get-BoardPicker } 'フォルダ選択が開きません'
+    (Get-BoardPicker).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+    Wait-BoardCondition { Test-BoardText 'フォルダを選択' } 'キャンセルできません'
+    Invoke-BoardButton 'フォルダを選択'
+    Wait-BoardCondition { Get-BoardPicker } 'フォルダ選択が再度開きません'
+    $picker = Get-BoardPicker
+    $id = [Windows.Automation.AutomationElement]::AutomationIdProperty
+    $scope = [Windows.Automation.TreeScope]::Descendants
+    $fieldId = [Windows.Automation.PropertyCondition]::new($id, '1152')
+    Wait-BoardCondition { $picker.FindFirst($scope, $fieldId) } 'フォルダ欄がありません'
+    $inputField = $picker.FindFirst($scope, $fieldId)
+    $inputField.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Sample)
+    $confirm = $picker.FindFirst($scope, [Windows.Automation.PropertyCondition]::new($id, '1'))
+    if (!$confirm) { throw 'フォルダ決定ボタンがありません' }
+    $confirm.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-BoardCondition {
+        $value = [Windows.Automation.PropertyCondition]::new([Windows.Automation.ValuePattern]::ValueProperty, $Sample)
+        (Find-BoardWindow).FindFirst($scope, $value)
+    } '選択されたパスが登録画面に反映されません'
+    Invoke-BoardButton '登録を閉じる'
+    Write-Output 'T04 フォルダの選択とキャンセル、下書きへの反映を確認'
     Measure-BoardUsage '表示中'
     (Find-BoardWindow).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
     Wait-BoardCondition { !(Find-BoardWindow) } 'トレイに戻りません'

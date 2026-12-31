@@ -26,10 +26,10 @@ import { removalStore } from "./removal.ts";
 import { historyActions } from "./history.ts";
 
 const name = z.string().trim().min(1).max(100);
-const registration = z.strictObject({
+export const registration = z.strictObject({
   path: z.string().trim().max(4096).refine(localPath), name: name.optional(), target: branch.optional(), localOnly: z.boolean().optional(),
 });
-const update = z.union([
+export const update = z.union([
   z.strictObject({ monitoring: z.literal(false) }),
   z.strictObject({ localOnly: z.boolean() }),
   z.strictObject({ name: name.optional(), target: branch.nullable(), localOnly: z.boolean().optional() }),
@@ -571,7 +571,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     return repo;
   }
 
-  async function configure(id: string | null, input: unknown) {
+  async function configure(id: string | null, input: unknown, waitForScan = true) {
     if (running || editing || reporting) throw new RequestError(409, "更新中です。終了後にもう一度お試しください。");
     editing = true;
     try {
@@ -609,7 +609,9 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       config.save(next);
       reload();
       notify();
-      if (changed) await schedule([changed]);
+      // 常駐版は設定の保存を先に応答し、走査結果を変更通知で返す。
+      if (changed && waitForScan) await schedule([changed]);
+      else if (changed) background([changed]);
     } finally {
       editing = false;
     }

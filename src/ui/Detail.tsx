@@ -10,8 +10,8 @@ import { cleanupBlocker } from "../board/cleanup.ts";
 import type { BoardRow, Detail, Project, Recheck, Snapshot } from "../board/model.ts";
 import type { Integration } from "../git/model.ts";
 import { labels, reasons } from "../git/labels.ts";
-import { api, type Save } from "./api.ts";
-import { Override } from "./Settings.tsx";
+import type { Save } from "./api.ts";
+import { Override, type ProjectActions } from "./Projects.tsx";
 import { ActivityHistory, Sessions } from "./Activity.tsx";
 import { Progress, ProgressHistory } from "./Progress.tsx";
 import {
@@ -31,7 +31,7 @@ function Evidence({ integration: git }: { integration: Integration }) {
   </>;
 }
 
-function Recompare({ id }: { id: string }) {
+function Recompare({ row, recheck }: { row: BoardRow; recheck: ProjectActions["recheck"] }) {
   const [result, setResult] = useState<Recheck>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,7 +39,7 @@ function Recompare({ id }: { id: string }) {
     setBusy(true);
     setResult(undefined);
     setError("");
-    try { setResult(await api<Recheck>("worktrees/" + id + "/recheck", {})); }
+    try { setResult(await recheck(row)); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -57,11 +57,13 @@ function Recompare({ id }: { id: string }) {
 
 const presence = { registered: "登録中", missing: "所在要確認", unavailable: "取得不可", ended: "登録終了" };
 
-function PlaceNotice({ row, save, moved }: { row: BoardRow; save: Save; moved: () => void }) {
-  const { archived, archiveAction: action, snapshot: s } = row;
+function PlaceNotice({ row, save, moved }: { row: BoardRow; save: Save | undefined; moved: (() => void) | undefined }) {
+  const { archived, snapshot: s } = row;
+  const action = save && row.archiveAction;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   async function change() {
+    if (!save || !moved) return;
     setSaving(true);
     setError("");
     try {
@@ -117,8 +119,8 @@ function note(s: Snapshot) {
   }
 }
 
-function GitStatus({ row, project, busy, save }: {
-  row: BoardRow; project: Project; busy: boolean; save: Save;
+function GitStatus({ row, project, busy, actions }: {
+  row: BoardRow; project: Project; busy: boolean; actions: ProjectActions;
 }) {
   const { snapshot: s, archived } = row;
   const c = s.changes;
@@ -152,9 +154,9 @@ function GitStatus({ row, project, busy, save }: {
           <dt>判定</dt><dd>{labels[s.base.integration.state]}</dd><Evidence integration={s.base.integration} /></dl>
       </>}
       {!archived && s.presence === "registered" && project.monitoring && s.worktreeId &&
-        <Override project={project} id={s.worktreeId} busy={busy} save={save} />}
+        <Override project={project} row={row} busy={busy} save={actions.override} />}
     </section>
-    {(archived === "ended" || archived === "manual") && s.target && s.head && project.monitoring && <Recompare id={row.id} />}
+    {(archived === "ended" || archived === "manual") && s.target && s.head && project.monitoring && <Recompare row={row} recheck={actions.recheck} />}
     <section>
       <h3>未コミット変更<span className={c && !c.tracked && !c.untracked ? "muted" : "warning"}>{changeText(s)}</span></h3>
       <Changes value={c} />
@@ -162,9 +164,9 @@ function GitStatus({ row, project, busy, save }: {
   </>;
 }
 
-export function Inspector({ detail, project, busy, save, resumed, review, moved }: {
-  detail: Detail; project: Project; busy: boolean; save: Save; resumed: (id: string) => void; review: () => void;
-  moved: () => void;
+export function Inspector({ detail, project, busy, actions, save, resumed, review, moved }: {
+  detail: Detail; project: Project; busy: boolean; actions: ProjectActions;
+  save?: Save; resumed?: (id: string) => void; review?: () => void; moved?: () => void;
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;
@@ -182,9 +184,9 @@ export function Inspector({ detail, project, busy, save, resumed, review, moved 
     {row.endedAt && <p>{row.alsoCurrent ? "記録　" : archived === "ended" ? "登録終了　" : "保管　"}{stamp(row.endedAt)}</p>}
     <PlaceNotice row={row} save={save} moved={moved} />
     {s.bare ? <p>作業ファイルを持たない Git リポジトリです。</p> : <>
-      <Progress detail={detail} save={save} resumed={resumed} />
-      {archived !== "task" && <Sessions row={row} save={save} />}
-      <GitStatus row={row} project={project} save={save} busy={busy} />
+      {save && resumed && <Progress detail={detail} save={save} resumed={resumed} />}
+      {save && archived !== "task" && <Sessions row={row} save={save} />}
+      <GitStatus row={row} project={project} actions={actions} busy={busy} />
     </>}
     {s.issues.length > 0 && <p className="warning">{s.issues.map(i => reasons[i]).join("、")}</p>}
     <section>
@@ -199,7 +201,7 @@ export function Inspector({ detail, project, busy, save, resumed, review, moved 
           <dt>最終活動</dt><dd>{at ? <>{stamp(at)}<br />{activitySource(row, at)}</> : "不明"}</dd>
         </>}
       </dl>
-      {((!archived && s.presence === "registered") || detail.historyActions) && !s.main && !s.bare && project.monitoring && <>
+      {review && ((!archived && s.presence === "registered") || detail.historyActions) && !s.main && !s.bare && project.monitoring && <>
         <button className="cleanup-open" disabled={!!blocked} onClick={review}>ワークツリーを削除</button>
         <p className="muted">{blocked ?? (archived ? "現在の作業フォルダを確認します。保管した記録は残ります。" :
           "次の画面で対象フォルダと容量を確認できます。")}</p>

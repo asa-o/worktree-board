@@ -11,7 +11,7 @@ use tokio::{
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 const LIMIT: usize = 4 * 1024 * 1024;
 const STOPPED: &str =
     "監視停止中です。保存先の使用状況と同梱ファイルを確認して再試行してください。";
@@ -178,8 +178,11 @@ impl Pipe {
                     return Ok(Ok(result.take()));
                 }
                 return Ok(Err(match reply["error"].as_str().ok_or(())? {
-                    "conflict" => "登録済みか、更新中です。一覧を確認してください。",
-                    "too_large" => "一覧のサイズが上限を超えました。",
+                    "conflict" => "登録済み、更新中、または設定や先端が変わりました。一覧を確認してください。",
+                    "missing" => "対象が見つかりません。一覧を再取得してください。",
+                    "history_changed" => "Git の履歴や先端が変わりました。一覧と履歴を再取得してください。",
+                    "invalid" => "入力が正しくありません。ローカルの絶対パス、表示名、比較先を確認してください。",
+                    "too_large" => "取得結果のサイズが上限を超えました。",
                     _ => "処理できません。Git とリポジトリの場所を確認してください。",
                 }));
             }

@@ -6,7 +6,7 @@ import { lockWriter, openBoard } from "../git/database.ts";
 import { databasePath } from "../git/storage.ts";
 import { reader } from "../git/read.ts";
 import { windowsFile } from "./paths.ts";
-import { maxRequest, maxResponse, places, request, version } from "./protocol.ts";
+import { envelope, maxRequest, maxResponse, request, version, type Place, type Places } from "./protocol.ts";
 
 async function* requests() {
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -19,7 +19,7 @@ async function* requests() {
       if (pending.length + part.length > maxRequest) throw new Error();
       pending = Buffer.concat([pending, part]);
       if (end === -1) break;
-      yield request.parse(JSON.parse(decoder.decode(pending)));
+      yield envelope.parse(JSON.parse(decoder.decode(pending)));
       pending = Buffer.alloc(0);
       start = end + 1;
     }
@@ -39,7 +39,7 @@ function send(message: object, id?: number) {
 async function run() {
   const stream = requests();
   const first = await stream.next();
-  if (first.done || first.value.op !== "hello") throw new Error();
+  if (first.done || request.parse(first.value).op !== "hello") throw new Error();
   const file = windowsFile();
   const config = settings(file + ".json");
   const path = databasePath(file, config.repositories, false);
@@ -48,7 +48,15 @@ async function run() {
   const git = reader();
   const service = boardService(db, config, git, { root: file + ".hooks" });
   const generation = randomUUID();
-  let sequence = 0;
+  let sequence = 0, revision = 0;
+  function checked(place: Place) {
+    const detail = service.detail(place.id);
+    const { snapshot } = detail.row;
+    if (snapshot.generation !== place.registration || snapshot.head !== place.head) {
+      throw new RequestError(409, "作業場所の世代か先端が変わりました。");
+    }
+    return detail;
+  }
   let last = first.value.id;
   let available = await git(process.cwd(), ["--version"]).then(() => true, () => false);
   try {
@@ -66,24 +74,71 @@ async function run() {
       if (deferred) { deferred = false; changed(); }
     });
     void service.rescan({}).catch(() => {});
-    for await (const { op, args, id } of stream) {
-      if (id <= last || op === "hello") throw new Error();
+    for await (const frame of stream) {
+      const { id } = frame;
+      if (id <= last || frame.op === "hello") throw new Error();
       last = id;
+      let ok: boolean;
+      const parsed = request.safeParse(frame);
+      if (!parsed.success) {
+        if (!send({ id, error: "invalid" })) await once(process.stdout, "drain");
+        continue;
+      }
+      const { op, args } = parsed.data;
       if (op === "shutdown") {
         send({ id, result: null });
         break;
       }
-      let ok: boolean;
       try {
-        if (op === "rescan") {
-          available = await git(process.cwd(), ["--version"]).then(() => true, () => false);
-          void service.rescan({}).catch(() => {});
+        if (("generation" in args && args.generation !== generation) ||
+            ("revision" in args && args.revision !== revision)) {
+          throw new RequestError(409, "古い設定です。");
         }
-        if (op === "add_project") await service.configure(null, args);
-        const result = op === "list_places" ? places(service.list(false), generation, sequence, available) : null;
+        let result: unknown = null;
+        switch (op) {
+          case "list_places":
+            result = { ...service.list(args.history ?? false), generation, sequence, revision, git: available,
+              node: process.versions.node, sqlite: process.versions.sqlite ?? "不明" } satisfies Places;
+            break;
+          case "rescan":
+            available = await git(process.cwd(), ["--version"]).then(() => true, () => false);
+            void service.rescan({}).catch(() => {});
+            break;
+          case "add_project":
+            await service.configure(null, args.project, false);
+            revision++;
+            break;
+          case "edit_project":
+            if ("worktreeId" in args.patch) {
+              if (args.place?.id !== args.patch.worktreeId || checked(args.place).row.snapshot.presence !== "registered") {
+                throw new RequestError(409, "作業場所を確認してください。");
+              }
+            } else if (args.place) throw new RequestError(400, "設定対象が異なります。");
+            await service.configure(args.project, args.patch, false);
+            revision++;
+            break;
+          case "read_place":
+            result = checked(args);
+            break;
+          case "recheck_place":
+            checked(args);
+            result = await service.recheck(args.id);
+            break;
+          case "list_commits": {
+            const { scope, page } = args;
+            if ("id" in scope) checked(scope);
+            const data = "project" in scope ? await service.commits(scope.project, page.offset)
+              : await service.worktreeCommits(scope.id, page.offset);
+            if ("version" in page && data.version !== page.version) throw new RequestError(409, "履歴が変わりました。");
+            result = data;
+            break;
+          }
+        }
         ok = send({ id, result }, id);
       } catch (e) {
-        ok = send({ id, error: e instanceof RequestError && e.status === 409 ? "conflict" : "failed" });
+        const error = e instanceof RequestError && e.status === 409 ? (op === "list_commits" ? "history_changed" : "conflict") :
+          e instanceof RequestError && e.status === 404 ? "missing" : "failed";
+        ok = send({ id, error });
       }
       if (!ok) await once(process.stdout, "drain");
     }

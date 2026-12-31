@@ -1,157 +1,218 @@
-import { useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { labels, reasons } from "../../git/labels.ts";
-import type { Change, Places } from "../protocol.ts";
-import icon from "../../remote/public/board.svg";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import { ArrowLeft, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, RefreshCw, Settings2, X } from "lucide-react";
+import { Brand, Labels, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
+import { pick } from "../../board-view/model.ts";
+import { reasons } from "../../git/labels.ts";
+import { Inspector, InspectorHead } from "../../ui/Detail.tsx";
+import { GitHistory, WorktreeGraph } from "../../ui/GitHistory.tsx";
+import { Controls, Empty, Metrics, Row, type Filter } from "../../ui/PlaceList.tsx";
+import { emptyRegistration, Modal, ProjectSettings, Registration } from "../../ui/Projects.tsx";
+import { clock, initial, loadFilters, select, stamp } from "../../ui/view.ts";
+import type { Places } from "../protocol.ts";
+import { operations, useMonitor, usePlace } from "./monitor.ts";
+import "../../ui/style.css";
 import "./style.css";
 
-function App() {
-  const [board, setBoard] = useState<Places>();
-  const [status, setStatus] = useState("starting");
-  const [error, setError] = useState("");
-  const [draft, setDraft] = useState("");
+function Startup({ board }: { board: Places }) {
+  const [enabled, setEnabled] = useState<boolean>();
   const [busy, setBusy] = useState(false);
-  const [startup, setStartup] = useState<boolean>();
-  const settings = useRef<HTMLDetailsElement>(null);
-  const refresh = useRef<() => void>(() => {});
+  const [error, setError] = useState("");
+  useEffect(() => { void invoke<boolean>("startup_status").then(setEnabled).catch(e => setError(String(e))); }, []);
+  async function change(enabled: boolean) {
+    setBusy(true);
+    setError("");
+    try { setEnabled(await invoke<boolean>("change_startup", { enabled })); }
+    catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+  return <section className="startup">
+    <label><input type="checkbox" checked={enabled ?? false} disabled={enabled === undefined || busy}
+      onChange={e => void change(e.target.checked)} />ログオン時にトレイで起動する</label>
+    <p>画面を閉じても監視を続けます。停止するときはトレイから「終了」を選びます。</p>
+    <p>共有はオフです。プロジェクトと走査結果はこの PC に保存されます。</p>
+    <h3>実行環境</h3>
+    <p>Git {board.git ? "利用可能" : "起動不可"}　WebView2 起動済み</p>
+    <p>Node.js {board.node}　SQLite {board.sqlite}</p>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
+function App() {
+  const [filters, setFilters] = useState(loadFilters);
+  const [graphId, graph] = useState<string | null>(null);
+  const [selected, choose] = useState<string | null>();
+  const [tree, showTree] = useState(false);
+  const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | null>(null);
+  const [draft, setDraft] = useState(emptyRegistration);
+  const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
+  const previous = useRef(filters);
+  const { board, status, error, refreshing, rescan, retry, reload } = useMonitor(filters.history,
+    () => setDialog(old => old && old !== "menu" ? old : "startup"));
+  const motion = useMotion(!!board);
+  const view = board && select(board, filters);
+  const visible = !!view?.rows.some(r => r.id === selected);
+  const first = view?.rows.find(r => r.snapshot.integration.reason !== "inspecting")?.id;
+  const row = graphId === null ? board?.rows.find(r => r.id === selected) : undefined;
+  const { detail, error: detailError } = usePlace(board, row);
+  const { actions, read } = operations(board, reload);
+  const project = row && view?.projects.get(row.projectId);
+  const inGraph = graphId !== null;
+  const current = board?.projects.filter(p => p.monitoring) ?? [];
+  const graphProject = current.find(p => p.id === graphId) ?? current[0];
+  const active = inGraph ? graphProject?.id : filters.project;
+  const filter: Filter = patch => setFilters(old => ({ ...old, ...patch }));
+  const register = () => setDialog("add");
+  const dismiss = () => setDialog(null);
+  const narrowDetail = !wide && !!selected && !inGraph;
+  const close = () => {
+    choose(null);
+    requestAnimationFrame(() => (document.getElementById(selected ?? "") ?? document.getElementById("search"))?.focus({ preventScroll: true }));
+  };
 
   useEffect(() => {
-    let active = true, reading = false, queued = false, epoch = 0;
-    let last: Places | undefined;
-    const report = (e: unknown) => setError(typeof e === "string" ? e : "監視プロセスと通信できません。");
-    // 初回・欠番・再起動を含め、W0 は毎回一覧全体を読み直す。走査中の通知をまとめる。
-    async function load() {
-      if (reading) { queued = true; return; }
-      reading = true;
-      const at = epoch;
-      try {
-        const data = await invoke<Places>("list_places");
-        if (active && at === epoch) {
-          last = data;
-          setBoard(data);
-          setStatus("ready");
-        }
-      } catch (e) {
-        if (active && at === epoch) { setBoard(undefined); setStatus("stopped"); report(e); }
-      } finally {
-        reading = false;
-        if (active && queued) { queued = false; void load(); }
-      }
-    }
-    refresh.current = load;
-    const subscriptions = [
-      listen<Change>("places-changed", ({ payload }) => {
-        if (!last || payload.generation !== last.generation || payload.sequence > last.sequence) void load();
-      }),
-      listen<string>("monitor", ({ payload }) => {
-        epoch++;
-        last = undefined;
-        setBoard(undefined);
-        setError("");
-        if (payload === "ready") void load();
-        else {
-          setStatus(payload);
-          if (payload === "stopped") setError("保存先の使用状況と同梱ファイルを確認して再試行してください。");
-        }
-      }),
-      listen("settings", () => {
-        if (settings.current) {
-          settings.current.open = true;
-          settings.current.querySelector("summary")?.focus();
-        }
-      }),
-    ];
-    void Promise.all(subscriptions).then(() => { if (active) void load(); }).catch(report);
-    void invoke<boolean>("startup_status").then(setStartup).catch(report);
-    const visible = () => { if (!document.hidden) void load(); };
-    document.addEventListener("visibilitychange", visible);
-    return () => {
-      active = false;
-      document.removeEventListener("visibilitychange", visible);
-      subscriptions.forEach(p => void p.then(off => off()).catch(() => {}));
-    };
-  }, []);
+    try { localStorage.setItem("board.filters", JSON.stringify(filters)); } catch { /* 保存できなくても操作を続ける。 */ }
+  }, [filters]);
+  useLayoutEffect(() => {
+    if (!board || inGraph) return;
+    const manual = previous.current !== filters;
+    previous.current = filters;
+    choose(pick(selected, visible, first, manual, wide));
+  }, [board, filters, first, visible, wide, selected, inGraph]);
+  useEffect(() => {
+    if (board && filters.project && !board.projects.some(p => p.id === filters.project && (filters.history || p.monitoring))) filter({ project: "" });
+  }, [board, filters.project, filters.history]);
+  useLayoutEffect(() => {
+    if (board && narrowDetail && !dialog) document.querySelector<HTMLButtonElement>(".return-list")?.focus({ preventScroll: true });
+  }, [narrowDetail, selected, dialog, board?.generation]);
 
-  async function act(action: () => Promise<void>) {
-    setError("");
-    setBusy(true);
-    try { await action(); }
-    catch (e) { setError(typeof e === "string" ? e : "操作に失敗しました。"); }
-    finally { setBusy(false); refresh.current(); }
+  function showList(history: boolean) {
+    graph(null);
+    dismiss();
+    if (history !== filters.history) {
+      choose(undefined);
+      showTree(false);
+      filter({ history, category: "すべて", project: history || current.some(p => p.id === filters.project) ? filters.project : "" });
+    } else if (!inGraph) filter({ category: "すべて" });
   }
-
-  const running = status === "ready";
-  const state = running ? board?.scanning ? "Git を走査中" : "監視中" :
-    status === "starting" ? "起動中" : status === "restarting" ? "監視停止・再起動中" : "監視停止";
-  return <>
-    <header>
-      <img src={icon} width="32" height="32" alt="" />
-      <strong>Worktree Board</strong>
-      <span className={running ? "active" : "paused"} role="status">{state}</span>
-    </header>
-    <main>
-      <div className="bar">
-        <h1>この PC</h1>
-        {running ? <button disabled={busy || board?.scanning} onClick={() => void act(() => invoke("rescan"))}>再取得</button>
-          : <button disabled={busy || status === "starting"} onClick={() => void act(() => invoke("retry_monitor"))}>再試行</button>}
-      </div>
-      <p>登録したフォルダの Git を読み取ります。閉じてもトレイで監視を続けます。</p>
+  const state = status === "ready" ? "監視中" : status === "starting" ? "起動中" :
+    status === "restarting" ? "監視停止・再起動中" : "監視停止";
+  const startup = status === "starting" || status === "ready";
+  const settings = dialog === "settings" || dialog === "startup";
+  const registration = dialog === "add" && <Registration initial={draft} actions={actions} busy={!board || board.scanning}
+    dismiss={value => { setDraft(value); dismiss(); }} />;
+  if (!board || !view) return <>
+    <main className="empty"><Monitor /><h1>この PC</h1>
+      <p role="status" aria-label={state}>{startup ? "読み込み中…" : state}</p>
       {error && <p role="alert">{error}</p>}
-      {board && !board.git && <p role="alert">Git を起動できません。インストール後にアプリを再起動してください。</p>}
-      {board?.failed && <p role="alert">走査に失敗しました。前回の結果を表示しています。</p>}
-      {board?.partial && <p role="alert">一部を取得できませんでした。</p>}
-      <form onSubmit={e => {
-        e.preventDefault();
-        if (!busy && running && draft.trim()) void act(async () => {
-          await invoke("add_project", { path: draft.trim() });
-          setDraft("");
-        });
-      }}>
-        <label htmlFor="folder">プロジェクトの追加</label>
-        <div className="entry">
-          <input id="folder" value={draft} disabled={busy} autoComplete="off" spellCheck={false}
-            maxLength={4096} onChange={e => setDraft(e.target.value)} placeholder="リポジトリの絶対パス" />
-          <button className="primary" disabled={busy || !running || !board?.git || !draft.trim()}>登録して走査</button>
-        </div>
-      </form>
-      {board && <>
-        <div className="bar">
-          <h2>ワークツリー <small>{board.rows.length} 件</small></h2>
-          {board.observedAt && <small>最終走査 {new Date(board.observedAt).toLocaleTimeString("ja-JP")}</small>}
-        </div>
-        {!board.projects.length && <p className="empty">監視するプロジェクトを追加してください。</p>}
-        {board.projects.map(p => <section key={p.id}>
-          <h3>{p.name}</h3>
-          {p.issues.length > 0 && <p role="alert">{p.issues.map(i => reasons[i]).join("、")}</p>}
-          {board.rows.filter(r => r.projectId === p.id).map(r => <article key={r.id}>
-            <div>
-              <b>{r.branch ?? (r.bare ? "bare" : "detached HEAD")}</b> {r.main && <small>メイン</small>}
-              <div>{r.subject ?? r.head?.slice(0, 8) ?? "先端未取得"}</div>
-              <small>{r.path}</small>
-            </div>
-            <div>
-              <div>{r.target && r.target + " · "}{labels[r.integration]}</div>
-              {r.changes && <small>変更 {r.changes.tracked}　未追跡 {r.changes.untracked}　競合 {r.changes.conflicts}</small>}
-              {r.presence !== "registered" && <div>場所を要確認</div>}
-              {r.issues.length > 0 && <div role="alert">{r.issues.map(i => reasons[i]).join("、")}</div>}
-            </div>
-          </article>)}
-        </section>)}
-      </>}
-      <details ref={settings}>
-        <summary>設定と診断</summary>
-        <label><input type="checkbox" checked={startup ?? false} disabled={startup === undefined || busy}
-          onChange={e => {
-            const enabled = e.target.checked;
-            void act(async () => setStartup(await invoke<boolean>("change_startup", { enabled })));
-          }} /> ログオン時にトレイで起動する</label>
-        <p>共有はオフです。監視を終了するにはトレイで「終了」を選びます。</p>
-        {board && <small>Node.js {board.node}　SQLite {board.sqlite}　WebView2 起動済み</small>}
-      </details>
-    </main>
+      {!startup && <button className="primary" onClick={retry}>再試行</button>}
+    </main>{registration}
   </>;
+
+  const projects = !inGraph && filters.history ? board.projects : current;
+  const navigation = <nav aria-label="ボード">
+    <div className="nav-title"><Brand />
+      {dialog === "menu" && <button aria-label="メニューを閉じる" onClick={dismiss}><X /></button>}
+    </div>
+    <div>
+      <button aria-pressed={!inGraph && !filters.history} onClick={() => showList(false)}><GitBranch />ワークツリー</button>
+      <button aria-pressed={inGraph} onClick={() => {
+        graph(current.find(p => p.id === filters.project)?.id ?? current[0]?.id ?? ""); dismiss();
+      }}><GitGraph />Git 履歴</button>
+      <button aria-pressed={!inGraph && filters.history} onClick={() => showList(true)}><History />作業履歴</button>
+    </div>
+    <div>
+      <h2>プロジェクト</h2>
+      {!inGraph && <button aria-pressed={!active} onClick={() => { filter({ project: "" }); dismiss(); }}>
+        <LayoutGrid />すべて<b>{view.all}</b>
+      </button>}
+      {projects.map(p => <button key={p.id} aria-pressed={active === p.id} title={p.path}
+        onClick={() => { if (inGraph) graph(p.id); else filter({ project: p.id }); dismiss(); }}>
+        <ProjectMark project={p} /><span>{p.name}{!p.monitoring && "（停止）"}</span>
+        {!inGraph && <b>{view.projectCounts.get(p.id) ?? 0}</b>}
+      </button>)}
+    </div>
+    <div className="project-actions">
+      <button onClick={register}><Plus />プロジェクトを追加</button>
+      <button onClick={() => setDialog("settings")}><Settings2 />プロジェクト設定</button>
+    </div>
+    <div className="device">
+      <button onClick={() => setDialog("startup")}><Monitor />この PC<span>共有オフ</span></button>
+    </div>
+  </nav>;
+  const issues = current.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
+  const warning = error || (!board.git ? "Git を起動できません。インストール後にアプリを再起動してください。" :
+    board.failed ? "走査に失敗しました。前回の結果を表示しています。" :
+    board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
+  const snapshot = detail?.row.snapshot;
+  const canSwitch = project?.monitoring && snapshot && !snapshot.bare && !detail?.row.archived;
+  const inTree = !!canSwitch && tree;
+  const layout = <div className="layout desktop" data-motion={motion.animate && !filters.history ? "on" : "off"} onKeyDown={e => {
+    if (e.key === "Escape" && !e.nativeEvent.isComposing && !dialog && !inGraph && selected && e.target !== document.getElementById("search")) close();
+  }}>
+    <div className="rail" inert={narrowDetail}>{navigation}</div>
+    <div className="compact-bar" inert={narrowDetail}>
+      <button aria-label="メニュー" onClick={() => setDialog("menu")}><Menu /><Brand /></button>
+      <button aria-label="プロジェクトを追加" onClick={register}><Plus /></button>
+      <button aria-label="プロジェクト設定" onClick={() => setDialog("settings")}><Settings2 /></button>
+    </div>
+    {inGraph ? <GitHistory key={board.generation + graphProject?.id} project={graphProject} wide={wide} read={read}
+      obscured={!!dialog} register={register} /> : <main>
+      <div inert={narrowDetail}>
+        <div className="head">
+          <div>
+            <div className="board-title">
+              <h1>{filters.history ? "作業履歴" : "ワークツリー"}</h1>
+              <span className="monitor" role="status" aria-label={state}>{state}</span>
+            </div>
+            <p>この PC<span className="slash"> / </span>{board.projects.find(p => p.id === filters.project)?.name ?? "全プロジェクト"}</p>
+          </div>
+          <div className="actions">
+            <small role="status" title={board.observedAt ? stamp(board.observedAt) : ""}>
+              {refreshing ? "Git を走査中…" : board.observedAt ? "最終走査 " + clock(board.observedAt) : "未走査"}
+            </small>
+            <button className="primary" onClick={rescan} disabled={refreshing || !current.length}>
+              <RefreshCw className={refreshing ? "spin" : ""} />再取得
+            </button>
+          </div>
+        </div>
+        {warning && <p className="notice warning" role="status">{warning}</p>}
+        <Metrics filters={filters} view={view} filter={filter} />
+      </div>
+      <div className={selected ? "content selected" : "content"}>
+        <div className="panel list" inert={narrowDetail}>
+          <Controls filters={filters} view={view} filter={filter} />
+          <ListInfo {...motion} history={filters.history} count={view.rows.length} total={view.counts[0]!}
+            selected={filters.scope} choose={scope => filter({ scope })} />
+          <Labels history={filters.history} />
+          <div className="rows" aria-label="作業場所の一覧">
+            {view.rows.map(item => <Row key={item.id} row={item} project={view.projects.get(item.projectId)!}
+              selected={item.id === selected} choose={choose} />)}
+          </div>
+          {!view.rows.length && <Empty board={board} filters={filters} register={register} canRemove={false}
+            reset={() => filter({ ...initial, history: filters.history })} />}
+        </div>
+        {selected && <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">
+          {!wide && <button className="return-list" onClick={close}><ArrowLeft />一覧に戻る</button>}
+          <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined} memos={null} />
+          {!visible && <p className="notice" role="status">選択した作業場所は現在の表示条件から外れています。</p>}
+          {!row ? <p>現在の一覧にこの場所はありません。作業履歴も確認してください。</p> :
+            detailError ? <p role="alert">{detailError}</p> : detail && project ? <>
+              <div hidden={inTree}>
+                <Inspector actions={actions} detail={detail} project={project} busy={board.scanning} />
+              </div>
+              {inTree && <WorktreeGraph key={JSON.stringify([snapshot.head, snapshot.branch, snapshot.presence])} snapshot={snapshot} read={read} />}
+            </> : <p role="status">詳細を読み込み中…</p>}
+        </aside>}
+      </div>
+    </main>}
+    {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
+    {settings && <ProjectSettings projects={board.projects} current={active ?? ""} busy={board.scanning} save={actions.edit}
+      register={register} close={dismiss} initialTab={dialog === "startup" ? "起動と診断" : "登録済み"}
+      tabs={{ 起動と診断: <Startup board={board} /> }} />}
+  </div>;
+  return <>{layout}{registration}</>;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

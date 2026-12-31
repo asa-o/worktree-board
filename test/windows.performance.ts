@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { createLab, type Lab } from "../src/probe/lab.ts";
-import type { Places } from "../src/windows/protocol.ts";
+import { version, type Places } from "../src/windows/protocol.ts";
 import { prepare } from "./performance.ts";
 
 async function measure(lab: Lab, cached: boolean) {
@@ -18,7 +18,7 @@ async function measure(lab: Lab, cached: boolean) {
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   let id = 0;
   async function call(op: string) {
-    child.stdin.write(JSON.stringify({ version: 1, id: ++id, op, args: {} }) + "\n");
+    child.stdin.write(JSON.stringify({ version, id: ++id, op, args: {} }) + "\n");
     for (;;) {
       const line = await lines.next();
       assert.ok(!line.done);
@@ -40,9 +40,9 @@ async function measure(lab: Lab, cached: boolean) {
       if (!listMs && board.rows.length === 104) listMs = Math.round(now - start);
       if (!board.scanning) {
         assert.equal(board.rows.length, 104);
-        assert.ok(!board.failed && !board.partial && board.rows.every(r => r.changes));
-        assert.equal(board.rows.filter(r => r.integration === "outside").length, 32);
-        assert.equal(board.rows.filter(r => r.changes?.untracked === 1).length, 20);
+        assert.ok(!board.failed && !board.partial && board.rows.every(r => r.snapshot.changes));
+        assert.equal(board.rows.filter(r => r.snapshot.integration.state === "outside").length, 32);
+        assert.equal(board.rows.filter(r => r.snapshot.changes?.untracked === 1).length, 20);
         latencies.sort((a, b) => a - b);
         console.log({ cached, listMs, scanMs: Math.round(now - start), requests: latencies.length,
           readP95Ms: Math.round(latencies[Math.ceil(latencies.length * .95) - 1] ?? 0) });

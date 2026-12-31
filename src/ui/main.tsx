@@ -1,30 +1,33 @@
-import { fromLocal, pick } from "../board-view/model.ts";
-import { Brand, Labels, ListInfo, ListRow, Metric, useMotion, wideScreen } from "../board-view/List.tsx";
+import { pick } from "../board-view/model.ts";
+import { Brand, Labels, ListInfo, useMotion, wideScreen } from "../board-view/List.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Activity, CheckCircle2, GitBranch, GitGraph, GitMerge, History, LayoutGrid, ListFilter,
-  Bell, FolderMinus, LogOut, Monitor, MonitorSmartphone, Plus, Radio, RefreshCw, Search, Settings2, TriangleAlert, X,
+  GitBranch, GitGraph, History, LayoutGrid,
+  Bell, LogOut, Monitor, MonitorSmartphone, Plus, Radio, RefreshCw, Settings2,
 } from "lucide-react";
-import type { Board, BoardRow, Project } from "../board/model.ts";
+import type { Board } from "../board/model.ts";
 import { reasons } from "../git/labels.ts";
-import { animateOnOpen, embedded, notifyHost, useBoard } from "./api.ts";
+import { api, animateOnOpen, embedded, notifyHost, useBoard } from "./api.ts";
 import { ShareControl } from "./Sharing.tsx";
-import { ActivityCell, connection, Diagnostics } from "./Activity.tsx";
-import { Inspector, InspectorHead, MainBadge, ProjectMark, Result } from "./Detail.tsx";
-import { GitHistory, WorktreeGraph } from "./GitHistory.tsx";
-import { emptyRegistration, Modal, Registration, Settings } from "./Settings.tsx";
+import { connection, Diagnostics } from "./Activity.tsx";
+import { Inspector, InspectorHead, ProjectMark } from "./Detail.tsx";
+import { GitHistory, WorktreeGraph, type ReadCommits } from "./GitHistory.tsx";
+import { projectActions, Settings } from "./Settings.tsx";
+import { emptyRegistration, Modal, Registration } from "./Projects.tsx";
 import {
-  branchName, categories, changed, changes, changeText, initial, isTargetBranch,
-  loadFilters, orders, products, select, stages, titleLabel, type Filters,
+  changes, initial,
+  loadFilters, products, select, stages, type Filters,
 } from "./view.ts";
 import "./style.css";
 import { MemoButton, Memos } from "./Memos.tsx";
 import { CandidateBar, Cleanup, type Selection } from "./Cleanup.tsx";
+import { Controls, Empty, Metrics, Row, type Filter, type View } from "./PlaceList.tsx";
 
-type Filter = (patch: Partial<Filters>) => void;
-type View = ReturnType<typeof select>;
-const icons = [LayoutGrid, TriangleAlert, Activity, GitMerge, CheckCircle2, FolderMinus];
+const readCommits: ReadCommits = (scope, offset, _, signal) =>
+  api((typeof scope === "string" ? "repositories/" + scope : "worktrees/" + scope.worktreeId) +
+    "/commits?offset=" + offset, undefined, "GET", signal);
+
 function Navigation({ board, view, filter, filters, register, settings, graphId, showGraph, sharing, editing }: {
   sharing: () => void; editing: boolean;
   board: Board; view: View; filter: Filter; filters: Filters; register: () => void; settings: () => void;
@@ -86,95 +89,6 @@ function Navigation({ board, view, filter, filters, register, settings, graphId,
       <p><Monitor />この PC</p>
     </div>
   </nav>;
-}
-
-function Metrics({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
-  return <div className={filters.history ? "metrics" : "metrics current"} role="group" aria-label="分類">
-    {categories.map((category, i) => {
-      if (category === "削除候補" && filters.history) return null;
-      return <Metric key={category} label={category} count={view.counts[i]!} index={i} Icon={icons[i]!}
-        selected={category === filters.category} choose={() => filter({ category })} />;
-    })}
-  </div>;
-}
-
-function Controls({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
-  return <div className="controls">
-    <div className="search">
-      <Search /><input type="search" id="search" aria-label="検索" placeholder="機能名、次の作業、IDを検索" value={filters.query}
-        onChange={e => filter({ query: e.target.value })} />
-    </div>
-    <select value={filters.source} aria-label="担当" onChange={e => filter({ source: e.target.value as Filters["source"] })}>
-      <option value="">全担当</option>{Object.entries(products).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
-    </select>
-    <select value={filters.stage} aria-label="作業段階" onChange={e => filter({ stage: e.target.value as Filters["stage"] })}>
-      <option value="">全段階</option>{Object.entries(stages).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
-    </select>
-    <select value={filters.change} aria-label="変更の有無" onChange={e => filter({ change: e.target.value as Filters["change"] })}>
-      {changes.map(value => <option key={value}>{value}</option>)}
-    </select>
-    <select value={filters.target} aria-label="比較先" onChange={e => filter({ target: e.target.value })}>
-      <option value="">すべての比較先</option>
-      {view.targets.map(target => <option key={target}>{target}</option>)}
-    </select>
-    <select value={filters.order} aria-label="並び順" onChange={e => filter({ order: e.target.value as Filters["order"] })}>
-      {orders.map(value => <option key={value} value={value}>{filters.history && value === "最終活動順" ? "記録順" : value}</option>)}
-    </select>
-  </div>;
-}
-
-function Row({ row, project, selected, choose }: {
-  row: BoardRow; project: Project; selected: boolean; choose: (id: string) => void;
-}) {
-  const { snapshot: s, id } = row;
-  const task = row.progress?.task;
-  const value = fromLocal(row);
-  const { main } = value;
-  const rowClass = main ? "grid row main-tree" : "grid row";
-  if (s.integration.reason === "inspecting") return <div className={rowClass} aria-busy="true">
-    <span className="feature"><small className="caption">{main && <MainBadge />}{project.name}</small>
-      <strong>{branchName(s)}</strong><code>{s.path}</code></span>
-    <span className="activity">詳細を取得中…</span>
-    <span className="comparison"><small>先端</small><code>{s.head?.slice(0, 12) ?? "なし"}</code></span>
-    <span className="change">取得中</span>
-  </div>;
-  return <ListRow value={value} id={id} selected={selected} choose={() => choose(id)} project={project.name}
-    caption={task && !s.bare ? undefined : titleLabel(row)}>
-    {s.bare ? <span className="bare">作業ファイルなし</span> : <>
-      <ActivityCell row={row} />
-      <span className="comparison">
-        <Result value={s} />
-        {isTargetBranch(s) ? <small>
-          {s.integration.state === "same" ? <>先端 <code>{s.head?.slice(0, 12)}</code></> :
-            s.integration.reason === "unborn" ? "先端なし" : "先端未確認"}
-        </small> : <small>→ <code>{s.target ?? "未設定"}</code></small>}
-      </span>
-      <span className="change">
-        <span className={changed(s) === 0 ? "" : "warning"}>{changeText(s)}</span>
-        <small>{s.changes ? "追跡 " + s.changes.tracked + " ・ 未追跡 " + s.changes.untracked : "変更数不明"}</small>
-      </span>
-    </>}
-  </ListRow>;
-}
-
-function Empty({ board, filters, reset, register }: {
-  board: Board; filters: Filters; reset: () => void; register: () => void;
-}) {
-  if (board.scanning && !board.rows.length) return <div className="empty">Git を走査しています…</div>;
-  if (!filters.history && !board.projects.some(p => p.monitoring)) return <div className="empty">
-    <GitBranch /><h2>プロジェクトを登録しましょう</h2>
-    <p>ローカルの Git リポジトリを指定すると、メインと追加のワークツリーを一覧で確認できます。</p>
-    <button className="primary" onClick={register}><Plus />プロジェクトを登録</button>
-  </div>;
-  if (!board.rows.length && filters.history) return <div className="empty"><History /><h2>履歴はまだありません</h2>
-    <p>完了・中止した作業、保管した作業や場所、登録が終了した場所、監視を停止したプロジェクトが表示されます。</p></div>;
-  return <div className="empty">
-    <ListFilter /><h2>条件に一致する作業場所はありません</h2>
-    {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
-    {filters.category === "取り込み待ち" && <p>取り込み待ちの報告があり、まだ履歴内と確認できない場所を表示します。</p>}
-    {filters.category === "削除候補" && <p>完了報告と先端が一致し、取り込み済みで変更がなく、稼働の停止を確認できた追加ワークツリーが対象です。候補外でも詳細から個別に確認できます。</p>}
-    <button className="secondary" onClick={reset}><X />絞り込みを解除</button>
-  </div>;
 }
 
 function App() {
@@ -259,13 +173,13 @@ function App() {
       {!inList &&
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
       <div hidden={inTree}>
-        <Inspector key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+        <Inspector actions={projectActions(save)} key={selected} detail={detail} project={project} busy={board.scanning} save={save}
           moved={close}
           review={() => review({ mode: "single", ids: [detail.row.snapshot.worktreeId!],
             ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
           resumed={id => { choose(id); showTree(false); filter({ history: false, category: "すべて" }); }} />
       </div>
-      {inTree && <WorktreeGraph key={JSON.stringify([selected, snapshot.branch, snapshot.head, snapshot.presence])} snapshot={snapshot} />}
+      {inTree && <WorktreeGraph read={readCommits} key={JSON.stringify([selected, snapshot.branch, snapshot.head, snapshot.presence])} snapshot={snapshot} />}
     </> : <p>詳細を読み込み中…</p>}
   </>;
   const issues = projects.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
@@ -282,7 +196,7 @@ function App() {
       sharing={() => setDialog("sharing")} editing={!!dialog}
       graphId={graph ? graphProject?.id ?? "" : null} showGraph={showGraph} />
     {graph ? <GitHistory key={graphProject?.id} project={graphProject} wide={wide} obscured={!!dialog} register={register}
-      openMemos={() => openMemos(graphProject?.id ?? "")} /> : <main>
+      read={readCommits} memos={compact => <MemoButton compact={compact} open={() => openMemos(graphProject?.id ?? "")} />} /> : <main>
       <div className="head">
         <div>
           <h1>{filters.history ? "作業履歴" : "ワークツリー"}
@@ -333,7 +247,7 @@ function App() {
           <Modal drawer close={close} label="作業場所の詳細"><div className="inspector">{inspector}</div></Modal>)}
       </div>
     </main>}
-    {dialog === "register" && <Registration initial={draft} busy={board.scanning} save={save}
+    {dialog === "register" && <Registration initial={draft} busy={board.scanning} actions={projectActions(save)}
       dismiss={value => { setDraft(value); dismiss(); }} />}
     {(dialog === "settings" || dialog === "sharing") && <Settings sharing={dialog === "sharing"} projects={board.projects} current={graph ? graphProject?.id ?? "" : filters.project} register={register}
       retention={board.retention} inactivityDays={board.inactivityDays} busy={board.scanning}

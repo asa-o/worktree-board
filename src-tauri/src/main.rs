@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod folder;
 mod job;
 mod supervisor;
 
@@ -12,18 +13,21 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 
-#[tauri::command]
-async fn list_places(monitor: State<'_, Monitor>) -> Result<Value, &'static str> {
-    monitor.call("list_places", json!({})).await
+// WebView からは列挙した用途だけを受け付ける。引数の構造は常駐側の共通スキーマで検査する。
+macro_rules! board_command {
+    ($op:ident) => {
+        #[tauri::command]
+        async fn $op(monitor: State<'_, Monitor>, input: Value) -> Result<Value, &'static str> {
+            monitor.call(stringify!($op), input).await
+        }
+    };
 }
-
-#[tauri::command]
-async fn add_project(monitor: State<'_, Monitor>, path: String) -> Result<Value, &'static str> {
-    if path.is_empty() || path.len() > 16384 || path.contains('\0') {
-        return Err("パスを確認してください。");
-    }
-    monitor.call("add_project", json!({ "path": path })).await
-}
+board_command!(list_places);
+board_command!(add_project);
+board_command!(edit_project);
+board_command!(read_place);
+board_command!(list_commits);
+board_command!(recheck_place);
 
 #[tauri::command]
 async fn rescan(monitor: State<'_, Monitor>) -> Result<Value, &'static str> {
@@ -71,6 +75,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_places,
             add_project,
+            edit_project,
+            read_place,
+            list_commits,
+            recheck_place,
+            folder::pick_folder,
             rescan,
             retry_monitor,
             startup_status,

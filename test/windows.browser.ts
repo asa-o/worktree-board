@@ -1,14 +1,27 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { resolve } from "node:path";
-import { chromium } from "playwright-core";
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test, type TestContext } from "node:test";
+import { chromium, type Page } from "playwright-core";
+import { keyword, samples } from "./board-fixture.ts";
+import { graphSample } from "./graph-fixture.ts";
 
-test("T01 同梱画面をオフラインで開き、欠番・世代変更・狭幅での入力保持を確認する", async t => {
-  const browser = await chromium.launch({ channel: process.env.BOARD_BROWSER ?? "chrome" });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ locale: "ja-JP", offline: true });
-  page.setDefaultTimeout(5000);
+async function sample(t: TestContext, zoom = 1) {
+  const service = samples(t);
+  const profile = mkdtempDisposableSync(join(tmpdir(), "wtb-windows-"));
+  mkdirSync(join(profile.path, "Default"));
+  writeFileSync(join(profile.path, "Default", "Preferences"), JSON.stringify({
+    partition: { default_zoom_level: { x: Math.log(zoom) / Math.log(1.2) } },
+  }));
+  const browser = await chromium.launchPersistentContext(profile.path, {
+    channel: process.env.BOARD_BROWSER ?? "chrome", offline: true, locale: "ja-JP",
+    timezoneId: "Asia/Tokyo", viewport: { width: 1440, height: 960 }, reducedMotion: "reduce",
+  });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
   const errors: string[] = [];
+  t.after(async () => { await browser.close(); profile.remove(); assert.deepEqual(errors, []); });
   page.on("pageerror", e => errors.push(e.message));
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
@@ -18,29 +31,40 @@ test("T01 同梱画面をオフラインで開き、欠番・世代変更・狭�
     errors.push("外部通信");
     return route.abort();
   });
+  let generation = "a", sequence = 1, picks = 0;
+  const calls: { op: string; input: object }[] = [];
+  await page.exposeFunction("sampleCommand", (op: string, input: {
+    history?: boolean; id: string; scope?: { head: string }; generation: string;
+  }) => {
+    calls.push({ op, input });
+    if (op === "startup_status") return false;
+    if (op === "list_places") return { ...service.list(!!input.history), generation, sequence, git: true, revision: 0,
+      node: "24", sqlite: "3" };
+    if (op === "pick_folder") return picks++ ? "D:/架空/新しい 旅" : null;
+    if (op === "rescan") return;
+    assert.equal(input.generation, generation);
+    if (op === "read_place") return service.detail(input.id);
+    if (op === "list_commits") {
+      const page = graphSample();
+      if (input.scope?.head) page.commits[0]!.id = input.scope.head;
+      return page;
+    }
+    if (op === "add_project" || op === "edit_project") return;
+    if (op === "recheck_place") return { target: "main", observedAt: "2026-12-31T01:00:00Z", integration: { state: "same", reason: "same" } };
+    errors.push(op);
+  });
   await page.addInitScript(() => {
     const callbacks: ((data: unknown) => void)[] = [];
     const handlers = new Map<string, number>();
-    let count = 0;
     Object.assign(window, {
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
       __TAURI_INTERNALS__: {
         transformCallback: (callback: (data: unknown) => void) => callbacks.push(callback) - 1,
-        async invoke(op: string, args: { event: string; handler: number }) {
+        async invoke(op: string, args: { event: string; handler: number; input?: object }) {
           if (op === "plugin:event|listen") { handlers.set(args.event, args.handler); return args.handler; }
-          if (op === "startup_status") return false;
-          if (op !== "list_places" || handlers.size !== 3) throw new Error("呼び出し順");
-          count++;
-          const row = { projectId: "1", presence: "registered", issues: [], target: "main",
-            changes: { tracked: 0, untracked: 0, conflicts: 0 } };
-          return { generation: count < 3 ? "a" : "b", sequence: count === 2 ? 4 : 1, git: true,
-            node: "24", sqlite: "3", observedAt: "2026-12-30T09:41:25",
-            projects: [{ id: "1", name: "旅の手帳", issues: [] }],
-            rows: [
-              { ...row, id: "2", path: "D:/sample/travel", branch: "main", main: true, integration: "same",
-                subject: count === 1 ? "目的地ごとに写真をまとめる" : "走査" + count + " " + "日本語".repeat(30) },
-              { ...row, id: "3", path: "D:/sample/travel-route", branch: "feature/route", integration: "outside",
-                subject: "旅程を出発時刻で並べ替える", changes: { ...row.changes, tracked: 3, untracked: 1 } },
-            ] };
+          if (op === "plugin:event|unlisten") return;
+          if (op === "list_places" && handlers.size !== 3) throw new Error("購読前に一覧取得");
+          return (window as unknown as { sampleCommand: (op: string, input: object) => Promise<unknown> }).sampleCommand(op, args?.input ?? {});
         },
       },
     });
@@ -51,30 +75,160 @@ test("T01 同梱画面をオフラインで開き、欠番・世代変更・狭�
   });
   const emit = (event: string, payload: unknown) => page.evaluate(detail =>
     window.dispatchEvent(new CustomEvent("sample", { detail })), { event, payload });
+  async function change(next: string, n: number) {
+    generation = next;
+    sequence = n;
+    await emit("places-changed", { generation, sequence, ids: [] });
+  }
   await page.goto("https://tauri.localhost/");
-  await page.getByText("目的地ごとに写真をまとめる").waitFor();
-  if (process.env.BOARD_WINDOWS_IMAGES === "1") {
-    for (const width of [1050, 390]) {
-      await page.setViewportSize({ width, height: width === 1050 ? 720 : 844 });
-      await page.screenshot({ path: width === 1050 ? "docs/windows-w0.png" : "docs/windows-w0-narrow.png", fullPage: true });
-    }
+  await page.getByRole("searchbox").waitFor();
+  assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
+  return { page, calls, service, emit, change };
+}
+
+async function fits(page: Page) {
+  await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth &&
+    [...document.querySelectorAll(".panel.list, aside, dialog[open]")].every(e => e.scrollWidth <= e.clientWidth + 1));
+}
+
+test("T04 一覧の条件、背景通知、欠番、世代交代、IME、動きの軽減とキーボード操作", async t => {
+  const { page, service, change, calls } = await sample(t);
+  const rows = page.locator("button.row");
+  const search = page.getByRole("searchbox");
+  await page.locator("aside h2").waitFor();
+  assert.equal(await rows.count(), 104);
+  assert.equal(await page.locator(".desktop").getAttribute("data-motion"), "off");
+  assert.match(await page.locator("aside").innerText(), /競合/);
+  await page.getByLabel("状態の動き").selectOption("on");
+  assert.equal(await page.locator(".desktop").getAttribute("data-motion"), "on");
+  await page.getByLabel("状態の動き").selectOption("auto");
+  if (process.env.BOARD_WINDOWS_IMAGES === "1") await page.screenshot({ path: "docs/windows-w1.png" });
+  await search.fill(keyword);
+  await page.locator("aside h2").filter({ hasText: keyword }).waitFor();
+  assert.equal(await rows.count(), 1);
+  const row = service.list(false).rows.find(r => r.snapshot.subject?.includes(keyword))!;
+  row.snapshot.subject = "別の件名に更新";
+  await change("a", 5);
+  await page.locator("aside h2").filter({ hasText: row.snapshot.subject }).waitFor();
+  assert.match(await page.locator("aside").innerText(), /表示条件から外れ/);
+  await search.fill("該当なし");
+  await page.locator("aside").waitFor({ state: "hidden" });
+  const session = await page.context().newCDPSession(page);
+  await search.fill("");
+  await session.send("Input.imeSetComposition", { text: "りょてい", selectionStart: 4, selectionEnd: 4 });
+  await session.send("Input.insertText", { text: "旅程表に移動時間" });
+  await page.locator("aside h2").filter({ hasText: "旅程表" }).waitFor();
+  await change("b", 1);
+  await page.getByRole("button", { name: "Git ツリー" }).click();
+  await page.locator(".commit-line").first().click();
+  await page.getByText("第2親").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".commit-line").first().waitFor();
+  assert.ok(calls.some(c => c.op === "list_commits" && "scope" in c.input));
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  await search.fill("");
+  assert.equal(await page.locator("aside").count(), 0);
+  await rows.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.locator("aside .inspector-head button:focus").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".row:focus").waitFor();
+  assert.ok(await rows.nth(1).evaluate(e => e.matches(":focus")));
+  await page.getByRole("button", { name: "メインのみ" }).click();
+  await page.reload();
+  await page.getByRole("searchbox").waitFor();
+  assert.equal(await rows.count(), 4);
+  assert.equal(await page.getByRole("button", { name: "ワークツリーを削除" }).count(), 0);
+});
+
+test("T04 画面幅をまたいで選択・比較先の入力・一覧の位置とフォーカスを保つ", async t => {
+  const { page } = await sample(t);
+  const rows = page.locator("button.row");
+  await page.locator("aside h2").waitFor();
+  await page.locator("aside summary").click();
+  const target = page.getByLabel("この作業場所の比較先");
+  await target.fill("作業中");
+  for (const width of [1440, 1201, 1024, 851, 850, 720, 390, 320, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await fits(page);
+    assert.equal(await target.inputValue(), "作業中");
+    assert.equal(await page.locator(".rail").isVisible(), width > 850);
   }
-  const input = page.getByLabel("プロジェクトの追加");
-  await input.fill("D:/試験用");
-  await emit("places-changed", { generation: "a", sequence: 4, ids: [] });
-  await page.getByText("走査2").waitFor();
-  await emit("places-changed", { generation: "b", sequence: 1, ids: [] });
-  await page.getByText("走査3").waitFor();
-  for (const width of [1440, 1024, 390, 320]) {
-    await page.setViewportSize({ width, height: 840 });
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-    assert.equal(await input.inputValue(), "D:/試験用");
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await fits(page);
+    if (width === 390 && process.env.BOARD_WINDOWS_IMAGES === "1") await page.screenshot({ path: "docs/windows-w1-narrow.png" });
+    await rows.nth(12).scrollIntoViewIfNeeded();
+    const scroll = await page.evaluate(() => scrollY);
+    await rows.nth(12).click();
+    await page.locator("aside h2").waitFor();
+    await fits(page);
+    if (width === 390) await page.getByRole("button", { name: "一覧に戻る" }).click();
+    else await page.keyboard.press("Escape");
+    await page.locator(".row:focus").waitFor();
+    assert.ok(await rows.nth(12).evaluate(e => e.matches(":focus")));
+    assert.equal(await page.evaluate(() => scrollY), scroll);
+    await page.evaluate(() => scrollTo(0, 0));
   }
+  await page.getByRole("button", { name: "メニュー" }).click();
+  await page.getByRole("button", { name: "Git 履歴", exact: true }).click();
+  await page.locator(".commit-line").first().click();
+  await page.getByText("第2親").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".commit-line:focus").waitFor();
+});
+
+test("T01・T04 登録前の入力・キャンセル・監視停止と復帰、設定の保存と解除", async t => {
+  const { page, emit, calls } = await sample(t);
+  const add = page.getByRole("button", { name: "プロジェクトを追加", exact: true });
+  await add.click();
+  const folder = page.locator("input[name=path]");
+  await folder.fill("D:/手入力");
+  const pick = page.getByRole("button", { name: "フォルダを選択" });
+  await pick.click();
+  await pick.waitFor();
+  assert.equal(await folder.inputValue(), "D:/手入力");
+  await pick.click();
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>("input[name=path]")?.value === "D:/架空/新しい 旅");
+  await page.locator("dialog input[name=name]").fill("旅の予定");
+  await page.keyboard.press("Escape");
+  await add.click();
   await emit("monitor", "stopped");
-  await page.getByText("監視停止", { exact: true }).waitFor();
-  assert.equal(await page.locator("article").count(), 0);
+  await page.locator("main").getByText("監視停止", { exact: true }).waitFor();
+  assert.equal(await page.locator(".row").count(), 0);
   await emit("monitor", "ready");
-  await page.getByText("走査4").waitFor();
-  assert.equal(await input.inputValue(), "D:/試験用");
-  assert.deepEqual(errors, []);
+  await page.locator(".row").first().waitFor();
+  assert.equal(await folder.inputValue(), "D:/架空/新しい 旅");
+  await page.getByRole("button", { name: "登録して走査" }).click();
+  await page.locator("dialog").waitFor({ state: "hidden" });
+  assert.deepEqual(calls.find(c => c.op === "add_project")?.input,
+    { generation: "a", revision: 0, project: { path: "D:/架空/新しい 旅", name: "旅の予定" } });
+  const settings = page.getByRole("button", { name: "プロジェクト設定" });
+  await settings.click();
+  await page.locator("dialog input[name=target]").fill("develop");
+  await page.locator("dialog").getByRole("button", { name: "保存して再取得" }).click();
+  await settings.click();
+  await page.getByText("登録を解除…").click();
+  await page.getByText("登録を解除する").click();
+  await page.locator("dialog").waitFor({ state: "hidden" });
+  assert.equal(calls.filter(c => c.op === "edit_project").length, 2);
+  await page.getByRole("button", { name: "作業履歴" }).click();
+  await page.getByText("現在の比較先と再照合").click();
+  await page.getByRole("heading", { name: /再照合 ・/ }).waitFor();
+  assert.ok(calls.some(c => c.op === "recheck_place"));
+});
+
+test("T04 200% で長い件名と Git ツリーを読み、幅変更後も詳細を保持する", async t => {
+  const { page } = await sample(t, 2);
+  await page.getByRole("searchbox").fill(keyword);
+  await page.locator("button.row").first().click();
+  await page.locator("aside h2").filter({ hasText: keyword }).waitFor();
+  await page.getByRole("button", { name: "Git ツリー" }).click();
+  for (const width of [1440, 2600, 780, 640]) {
+    await page.setViewportSize({ width, height: 980 });
+    await fits(page);
+    await page.locator(".commit-line").first().waitFor();
+  }
 });
