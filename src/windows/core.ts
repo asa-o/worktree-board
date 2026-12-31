@@ -163,7 +163,7 @@ async function run() {
             revision++;
             break;
           case "preview_integration":
-            result = agents.preview(args.product, args.kind, args.backup);
+            result = "connect" in args ? agents.connect(args.connect) : agents.preview(args.product, args.kind, args.backup);
             break;
           case "apply_integration":
             result = agents.apply(args.token);

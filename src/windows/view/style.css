@@ -51,11 +51,33 @@
   .desktop .monitor { font-size: 11px; padding-inline: 7px; }
 }
 .agent-settings { display: grid; gap: 12px; font-size: 13px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
-.agent-settings .commands { align-items: end; }
+.agent-settings .commands { align-items: end; margin-top: 0; }
 .agent-settings label { min-width: 0; }
 .agent-settings select { max-width: 100%; }
 .agent-settings pre { white-space: pre-wrap; }
 .agent-settings summary { color: var(--teal); cursor: pointer; }
+.connect-heading, .connect-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.connect-heading { justify-content: space-between; }
+.settings .connect-heading select { width: auto; height: 32px; }
+.agent-links { border: 1px solid var(--line); border-radius: 10px; }
+.agent-links details + details { border-top: 1px solid var(--line); }
+.agent-links summary { padding: 10px 12px; color: var(--text); }
+.agent-links summary::marker { color: var(--muted); }
+.agent-links b { display: inline-block; width: 8em; color: var(--ink); }
+.agent-links span { float: right; display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 12px; }
+.agent-links svg { width: 14px; height: 14px; }
+.agent-links .add { background: var(--sky); color: var(--blue); }
+.agent-links .switch, .agent-links .review { background: #fff3db; color: var(--warning); }
+.agent-links .ready { background: var(--mint); color: var(--teal); }
+.agent-links code, .connect-result code { display: block; padding: 0 12px 10px; }
+.connect-result { padding: 10px; background: var(--soft); border-radius: 8px; }
+.connect-actions button { white-space: normal; }
+.individual { border-top: 1px solid var(--line); padding-top: 14px; }
+@media (max-width: 440px) {
+  .agent-links summary { padding: 10px 6px; font-size: 12px; }
+  .agent-links b { width: auto; }
+  .agent-links span { padding: 1px 5px; }
+}
 .desktop .setting-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .pc-sharing, .share-request, .share-summary { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); font-size: 13px; overflow-wrap: anywhere; }
 .pc-sharing h3, .share-state, .share-tools, .share-progress { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

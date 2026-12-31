@@ -9,7 +9,7 @@ import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation } from "./enrollment.ts";
 
-export const version = 9;
+export const version = 10;
 export const maxRequest = 32 * 1024;
 export const maxResponse = 4 * 1024 * 1024;
 const base = { version: z.literal(version), id: z.int().positive() };
@@ -48,10 +48,12 @@ export const request = z.discriminatedUnion("op", [
   z.strictObject({ ...base, op: z.literal("read_place"), args: z.strictObject({ generation, ...location }) }),
   z.strictObject({ ...base, op: z.literal("recheck_place"), args: z.strictObject({ generation, ...location }) }),
   z.strictObject({ ...base, op: z.literal("list_commits"), args: z.strictObject({ generation, scope, page }) }),
-  z.strictObject({ ...base, op: z.literal("preview_integration"), args: z.strictObject({
-    generation, product: source, kind: z.enum(["hooks", "mcp"]),
-    backup: z.string().regex(/^[a-z.-]+\.wtb-[0-9a-f]{32}-[0-9a-f-]{36}\.bak$/).optional(),
-  }) }),
+  z.strictObject({ ...base, op: z.literal("preview_integration"), args: z.union([
+    z.strictObject({ generation, connect: z.enum(["all", "codex", "claude"]) }),
+    z.strictObject({ generation, product: source, kind: z.enum(["hooks", "mcp", "userMcp"]),
+      backup: z.string().regex(/^[a-z.-]+\.wtb-[0-9a-f]{32}-[0-9a-f-]{36}\.bak$/).optional(),
+    }).refine(a => a.kind !== "userMcp" || a.product === "claude"),
+  ]) }),
   z.strictObject({ ...base, op: z.literal("apply_integration"), args: z.strictObject({ generation, token: z.uuid() }) }),
   z.strictObject({ ...base, op: z.literal("correct_report"), args: z.strictObject({
     generation, taskId, report: boardReport.refine(r => !r.turnRef && !r.defer && !r.create),

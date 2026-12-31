@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,6 +8,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { parse } from "smol-toml";
 import type { Source } from "../src/contracts.ts";
+import { integration } from "../src/activity/install.ts";
+import { applyConnection } from "../src/windows/integration.ts";
 import { placeOf } from "../src/windows/view/location.ts";
 import { gitLab } from "./git-lab.ts";
 import { start } from "./windows-client.ts";
@@ -100,6 +102,127 @@ test("T05 一時設定の4通りの差分と控え、再確認、別の登録の
     await host.call("shutdown");
     assert.equal((await host.exit)[0], 0);
   } finally { host.child.kill(); }
+});
+
+test("T05 新しい PC で設定フォルダを作り、4項目の追加・二重登録の防止と解除を確認する", async t => {
+  const { lab, launch, exe } = setup(t);
+  const co = lab.env.CODEX_HOME = join(lab.data, "新規 Codex");
+  const cl = lab.env.CLAUDE_CONFIG_DIR = join(lab.data, "新規 Claude");
+  const host = launch();
+  try {
+    const { generation } = await host.call("hello");
+    const preview = () => host.call("preview_integration", { generation, connect: "all" });
+    await host.call("preview_integration", { generation, connect: "all", file: "other" }, "invalid");
+    await host.call("preview_integration", { generation, product: "codex", kind: "userMcp" }, "invalid");
+    const { token, entries } = await preview();
+    const files = [join(co, "hooks.json"), join(co, "config.toml"), join(cl, "settings.json"), join(cl, ".claude.json")];
+    assert.deepEqual(entries.map((e: any) => e.file), files);
+    assert.ok(entries.every((e: any) => e.state === "add"));
+    assert.ok(!existsSync(co) && !existsSync(cl));
+    const result = await host.call("apply_integration", { generation, token });
+    assert.equal(result.state, "saved");
+    assert.equal(result.backups.length, 4);
+    await host.call("apply_integration", { generation, token }, "integration");
+    const current = await preview();
+    assert.ok(!current.token && current.entries.every((e: any) => e.state === "ready"));
+    assert.ok(!existsSync(join(cl, "worktree-board-mcp.json")));
+    const server = JSON.parse(readFileSync(files[3]!, "utf8")).mcpServers.board;
+    assert.deepEqual(server, { type: "stdio", command: exe,
+      args: ["--disable-warning=ExperimentalWarning", join(dirname(exe), "helper.mjs"), "mcp", "claude"] });
+    for (const [i, { product, kind, file }] of entries.entries()) {
+      const undo = await host.call("preview_integration", { generation, product, kind, backup: result.backups[i] });
+      await host.call("apply_integration", { generation, token: undo.token });
+      assert.doesNotMatch(readFileSync(file, "utf8"), /helper\.mjs/);
+    }
+    await host.call("shutdown");
+    assert.equal((await host.exit)[0], 0);
+  } finally { host.child.kill(); }
+});
+
+test("T05 旧版のフック、MCP、専用ファイルをまとめて移し、別の設定と控えを維持する", async t => {
+  const { lab, launch } = setup(t);
+  const co = lab.env.CODEX_HOME, cl = lab.env.CLAUDE_CONFIG_DIR;
+  const cases = [
+    ["codex", "hooks", join(co, "hooks.json")], ["codex", "mcp", join(co, "config.toml")],
+    ["claude", "hooks", join(cl, "settings.json")], ["claude", "mcp", join(cl, ".claude.json")],
+    ["claude", "mcp", join(cl, "worktree-board-mcp.json")],
+  ] as const;
+  const old = cases.map(([product, kind, file]) => {
+    const base = kind === "hooks" ? { hooks: { Stop: [{ hooks: [{ command: "sample-private" }] }] } } :
+      { mcpServers: { other: { command: "sample-private" } }, projects: { sample: {} } };
+    writeFileSync(file, file.endsWith(".toml") ? '# sample-private\r\n[mcp_servers.other]\r\ncommand = "other"\r\n' :
+      "\uFEFF" + JSON.stringify(base) + "\r\n");
+    const plan = integration(product, kind, file, join(lab.data, "旧版.sqlite"));
+    plan.apply(plan.preview.code!);
+    return readFileSync(file, "utf8");
+  });
+  const host = launch();
+  try {
+    const { generation } = await host.call("hello");
+    const preview = (connect = "all") => host.call("preview_integration", { generation, connect });
+    const { token, entries } = await preview();
+    assert.equal(entries.length, 5);
+    assert.ok(entries.every((e: any) => e.state === "switch"), JSON.stringify(entries.map((e: any) => e.state)));
+    assert.doesNotMatch(JSON.stringify(entries), /sample-private|旧版\.sqlite/);
+    const last = cases[4][2];
+    writeFileSync(last, old[4] + " ");
+    await host.call("apply_integration", { generation, token }, "integration");
+    assert.equal(readFileSync(cases[0][2], "utf8"), old[0]);
+    writeFileSync(last, old[4]!);
+    const result = await host.call("apply_integration", { generation, token: (await preview()).token });
+    assert.equal(result.state, "saved");
+    assert.equal((await preview()).token, undefined);
+    for (const [i, { product, kind, file }] of entries.entries()) {
+      const text = readFileSync(file, "utf8");
+      assert.match(text, /sample-private/);
+      assert.match(text, /helper\.mjs/);
+      assert.doesNotMatch(text, /旧版\.sqlite|hook\.ts|cli\.ts/);
+      assert.equal(readFileSync(join(dirname(file), result.backups[i]), "utf8"), old[i]);
+      if (kind === "hooks") {
+        const groups = JSON.parse(text.slice(1)).hooks.Stop;
+        assert.equal(groups.length, 2);
+      }
+      const undo = await host.call("preview_integration", { generation, product, kind, backup: result.backups[i] });
+      await host.call("apply_integration", { generation, token: undo.token });
+      assert.doesNotMatch(readFileSync(file, "utf8"), /helper\.mjs|hook\.ts|cli\.ts/);
+    }
+    const file = cases[0][2];
+    for (const changed of [old[0]!.replace('"timeout": 3', '"timeout": 8'), '{"hooks":{},"hooks":{}}', '{"hooks":']) {
+      writeFileSync(file, changed);
+      const blocked = await preview();
+      assert.equal(blocked.entries[0].state, "review");
+      assert.ok(!blocked.token);
+    }
+    const claudeOnly = await preview("claude");
+    assert.ok(claudeOnly.token && claudeOnly.entries.length === 2);
+    writeFileSync(cases[3][2], '{"mcpServers":{"board":{"command":"other"}}}');
+    assert.equal((await preview("claude")).token, undefined);
+    await host.call("shutdown");
+    assert.equal((await host.exit)[0], 0);
+  } finally { host.child.kill(); }
+});
+
+test("T05 途中の保存失敗で原状復帰し、別プロセスが更新した設定だけは上書きしない", t => {
+  const lab = gitLab(t);
+  const file = join(lab.env.CODEX_HOME, "hooks.json");
+  const other = join(lab.env.CLAUDE_CONFIG_DIR, "settings.json");
+  const helper = join(lab.data, "helper.mjs"), db = join(lab.data, "sample.sqlite");
+  const seed = '{"hooks":{},"other":"sample"}';
+  writeFileSync(file, seed);
+  for (const concurrent of [false, true]) {
+    const first = integration("codex", "hooks", file, db, undefined, helper, true);
+    const second = integration("claude", "hooks", other, db, undefined, helper, true);
+    const third = integration("claude", "mcp", join(lab.env.CLAUDE_CONFIG_DIR, ".claude.json"), db, undefined, helper, true);
+    const result = applyConnection([first, second, { ...third, apply() {
+      if (concurrent) writeFileSync(file, '{"other":"edited"}');
+      throw new Error();
+    } }]);
+    assert.equal(result.state, concurrent ? "incomplete" : "restored");
+    assert.deepEqual(result.failed, concurrent ? [file] : []);
+    assert.equal(readFileSync(file, "utf8"), concurrent ? '{"other":"edited"}' : seed);
+    assert.equal(existsSync(other), false);
+    assert.equal(readFileSync(join(dirname(file), result.backups[0]!), "utf8"), seed);
+  }
 });
 
 test("T05・T06 画面なしで停止中の親子と報告を回収し、別のツリーで引き継ぎ、訂正と判断を保存する", { timeout: 60000 }, async t => {

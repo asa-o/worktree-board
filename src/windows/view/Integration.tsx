@@ -1,17 +1,53 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ArrowRightLeft, CheckCircle2, CircleAlert, CirclePlus, Plug, RefreshCw } from "lucide-react";
 import type { Source } from "../../contracts.ts";
 import { products } from "../../ui/view.ts";
-import type { Preview } from "../integration.ts";
+import type { Connection, ConnectionResult, Preview } from "../integration.ts";
 import { command } from "./monitor.ts";
 
+const states = {
+  ready: ["設定済み", CheckCircle2], add: ["未設定", CirclePlus],
+  switch: ["旧版", ArrowRightLeft], review: ["要確認", CircleAlert],
+} as const;
+
 export function Integration({ generation }: { generation: string }) {
+  const [scope, setScope] = useState<Source | "all">("all");
+  const [connection, setConnection] = useState<Connection>();
+  const [refresh, update] = useState(0);
+  const [result, setResult] = useState<ConnectionResult>();
+  const [problem, setProblem] = useState("");
   const [product, choose] = useState<Source>("codex");
-  const [kind, select] = useState<"hooks" | "mcp">("hooks");
+  const [kind, select] = useState<"hooks" | "mcp" | "userMcp">("hooks");
   const [plan, show] = useState<Preview>();
   const [backup, setBackup] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
   const [message, notify] = useState("");
+  useEffect(() => {
+    let active = true;
+    command<Connection>("preview_integration", { generation, connect: scope })
+      .then(v => { if (active) setConnection(v); })
+      .catch(e => { if (active) setProblem((e as Error).message); });
+    return () => { active = false; };
+  }, [generation, scope, refresh]);
+  const rows = connection?.entries ?? [];
+  const switching = rows.some(row => row.state === "switch");
+  const review = rows.some(row => row.state === "review");
+  function reload() {
+    setConnection(undefined);
+    update(n => n + 1);
+  }
+  async function connect() {
+    if (!connection?.token) return;
+    reset();
+    setBusy(true);
+    setProblem("");
+    setResult(undefined);
+    try {
+      setResult(await command<ConnectionResult>("apply_integration", { generation, token: connection.token }));
+    } catch (e) { setProblem((e as Error).message); }
+    finally { setBusy(false); reload(); }
+  }
   function reset() {
     show(undefined);
     fail("");
@@ -30,21 +66,63 @@ export function Integration({ generation }: { generation: string }) {
   async function apply() {
     if (!plan?.token) return;
     setBusy(true);
+    setResult(undefined);
+    setProblem("");
     reset();
     try {
       const saved = await command<string>("apply_integration", { generation, token: plan.token });
       notify(plan.file + " を変更しました。同じフォルダに変更前の控えを保存しました。 " + saved);
     } catch (e) { fail((e as Error).message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); reload(); }
   }
   return <section className="agent-settings">
-    <p>フックで稼働を受け取り、MCP で進捗を記録します。製品ごとに両方の設定を確認してください。</p>
+    <div className="connect-heading">
+      <h3>この PC の連携</h3>
+      <select aria-label="接続する製品" value={scope} disabled={busy} onChange={e => {
+        setScope(e.target.value as typeof scope);
+        setProblem(""); setResult(undefined); setConnection(undefined);
+      }}>
+        <option value="all">両方の製品</option><option value="codex">Codex のみ</option><option value="claude">Claude Code のみ</option>
+      </select>
+    </div>
+    <p>フックで稼働を受け取り、MCP で進捗を記録します。{scope !== "codex" && "Claude はデスクトップの「Code」と CLI で同じ設定を使えます。"}</p>
+    {connection ? <div className="agent-links">{rows.map(row => {
+      const [state, Icon] = states[row.state];
+      const name = row.kind === "hooks" ? "フック" : row.kind === "mcp" && row.product === "claude" ? "MCP（専用ファイル）" : "MCP";
+      return <details key={row.file}>
+        <summary><b>{row.product === "claude" ? "Claude Code" : "Codex"}</b> {name}
+          <span className={row.state}><Icon />{state}</span></summary>
+        <code>{row.file}</code>
+      </details>;
+    })}</div> : !problem && <p role="status">設定を確認中…</p>}
+    {rows.some(r => r.disabled) && <p className="warning">フックの無効化設定は維持します。製品側で有効にしてください。</p>}
+    {review ? <p className="warning">要確認の設定があります。項目を開いて対象ファイルを確認してください。競合を解消するか、もう一方の製品だけを選択できます。</p> :
+      connection?.token && <p>対象の製品を閉じてから実行してください。変更前の控えを各ファイルの隣に保存します。
+        {switching && "旧版の連携先を Windows 版に変更します。旧版の記録は残ります。"}</p>}
+    <div className="connect-actions">
+      {connection?.token && <button className="primary" disabled={busy} onClick={connect}><Plug />
+        {switching ? (scope === "all" ? "すべて Windows 版に切り替える" : "Windows 版に切り替える") :
+          scope === "all" ? "すべて接続する" : "接続する"}</button>}
+      <button className="secondary" disabled={busy} onClick={() => { setProblem(""); setResult(undefined); reload(); }}><RefreshCw />再確認</button>
+    </div>
+    {problem && <p role="alert" className="warning">{problem}</p>}
+    {result && <div className="connect-result">
+      {result.state === "saved" ? <p role="status">連携設定を保存しました。</p> : <p className="warning" role="alert">
+        {result.state === "restored" ? "保存できませんでした。変更した設定は元に戻しました。" :
+          "一部を元に戻せませんでした。控えと次のファイルを確認してください。 " + result.failed.join("、")}</p>}
+      {!!result.backups.length && <details><summary>変更前の控え（{result.backups.length}件）</summary>
+        {result.backups.map(name => <code key={name}>{name}</code>)}</details>}
+    </div>}
+    <p>設定後は製品を開き直し、フックの信頼状態を確認してください。新しい会話を始めると「連携診断」で最終通知と最終報告を確認できます。</p>
+    <h3 className="individual">個別に追加・解除</h3>
     <div className="commands">
-      <label>製品<select value={product} disabled={busy} onChange={e => { choose(e.target.value as Source); reset(); }}>
+      <label>製品<select value={product} disabled={busy} onChange={e => { choose(e.target.value as Source); select("hooks"); reset(); }}>
         <option value="codex">Codex</option><option value="claude">Claude Code</option>
       </select></label>
       <label>連携の種類<select value={kind} disabled={busy} onChange={e => { select(e.target.value as typeof kind); reset(); }}>
-        <option value="hooks">フック</option><option value="mcp">MCP</option>
+        <option value="hooks">フック</option>
+        {product === "claude" && <option value="userMcp">MCP（ユーザー設定）</option>}
+        <option value="mcp">{product === "claude" ? "MCP（専用ファイル）" : "MCP"}</option>
       </select></label>
       <button className="secondary" disabled={busy} onClick={() => void preview()}>設定を確認</button>
     </div>
@@ -76,6 +154,5 @@ export function Integration({ generation }: { generation: string }) {
     </>}
     {message && <p role="status">{message}</p>}
     {error && <p role="alert" className="warning">{error}</p>}
-    <p className="muted">反映後は製品側で有効化・信頼状態を確認し、新しい会話で「連携診断」を確認してください。</p>
   </section>;
 }

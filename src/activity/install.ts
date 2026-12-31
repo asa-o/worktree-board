@@ -1,36 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { applyEdits, modify, parseTree, type Node } from "jsonc-parser";
+import { jsonSettings as json, editSetting as edit } from "./settings-json.ts";
 import { parse as parseToml } from "smol-toml";
 import type { Source } from "../contracts.ts";
 import { databasePath, localPath } from "../git/storage.ts";
 import { additions, handler, progressServer } from "./setup.ts";
+import { legacySettings } from "./legacy.ts";
 
 function hash(...parts: unknown[]) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
-}
-
-function json(text: string) {
-  const value = JSON.parse(text);
-  if (!value || Array.isArray(value) || typeof value !== "object") throw new Error();
-  // 同名のキーが複数ある設定では、編集する場所を一意に選べない。
-  function check(node: Node) {
-    if (node.type === "object") {
-      const keys = node.children!.map(k => k.children![0]!.value);
-      if (new Set(keys).size !== keys.length) throw new Error();
-    }
-    node.children?.forEach(check);
-  }
-  check(parseTree(text)!);
-  return value;
-}
-
-function edit(text: string, path: (string | number)[], value: unknown) {
-  return applyEdits(text, modify(text, path, value, { formattingOptions: {
-    insertSpaces: true, tabSize: 2, eol: text.includes("\r\n") ? "\r\n" : "\n",
-  } }));
 }
 
 function hookPatch(product: Source, root: string, text: string, original?: string, helper?: string) {
@@ -109,7 +89,8 @@ function serverPatch(product: Source, db: string, text: string, original?: strin
 }
 
 // 既存の本文は表示しない。控えは明示的な適用時だけ設定の隣に作る。
-export function integration(product: Source, kind: "hooks" | "mcp", file: string, db: string, remove?: string, helper?: string) {
+export function integration(product: Source, kind: "hooks" | "mcp", file: string, db: string, remove?: string,
+  helper?: string, connect = false) {
   const toml = product === "codex" && kind === "mcp";
   if (!localPath(file) || extname(file).toLowerCase() !== (toml ? ".toml" : ".json") ||
       db === ":memory:" || resolve(file) === resolve(db)) throw new Error();
@@ -132,29 +113,46 @@ export function integration(product: Source, kind: "hooks" | "mcp", file: string
         !/^[a-f0-9]{32}-[a-f0-9-]{36}\.bak$/.test(remove.slice(file.length + 5))) throw new Error();
     const saved = read(remove);
     if (saved === null || !remove.startsWith(file + ".wtb-" + signature(saved) + "-")) throw new Error();
-    original = strip(saved);
+    // 一括切替後の解除では、旧版のコマンドを再び有効にしない。
+    original = helper ? legacySettings(product, kind, strip(saved), helper, target) : strip(saved);
   }
-  const patch = change(strip(initial), original);
+  const base = strip(initial);
+  const clean = connect && helper ? legacySettings(product, kind, base, helper, target) : base;
+  const patch = change(clean, original);
   const unchanged = original !== undefined && change(original).text === strip(initial);
   const next = (initial.startsWith("\uFEFF") ? "\uFEFF" : "") + (unchanged ? original : patch.text);
   const code = hash(file, prior, next, remove);
+  const options = { flag: "wx", flush: true, mode: 0o600 };
+  function replace(expected: string | null, value: string) {
+    const temp = join(dirname(file), ".wtb-" + randomUUID() + ".tmp");
+    writeFileSync(temp, value, options);
+    try {
+      if (read(file) !== expected || read(temp) !== value) throw new Error();
+      renameSync(temp, file);
+    } finally {
+      if (existsSync(temp)) unlinkSync(temp);
+    }
+  }
   return {
+    fingerprint: code, switching: clean !== base,
+    current: () => read(file) === prior,
+    installed: () => read(file) === next,
     preview: { file, remove: !!remove, changed: patch.changed, review: patch.review, disabled: patch.disabled,
       definition: patch.definition, code: patch.changed.length ? code : null },
     apply(confirm: string) {
       if (!patch.changed.length || confirm !== code || read(file) !== prior) throw new Error();
       const backup = file + ".wtb-" + (remove ? "undo" : signature(initial)) + "-" + randomUUID() + ".bak";
-      const temp = join(dirname(file), ".wtb-" + randomUUID() + ".tmp");
-      const options = { flag: "wx", flush: true, mode: 0o600 };
+      if (connect) mkdirSync(dirname(file), { recursive: true });
       writeFileSync(backup, initial, options);
-      try {
-        writeFileSync(temp, next, options);
-        if (read(file) !== prior || read(temp) !== next) throw new Error();
-        renameSync(temp, file);
-      } finally {
-        if (existsSync(temp)) unlinkSync(temp);
-      }
+      if (read(backup) !== initial) throw new Error();
+      replace(prior, next);
       return basename(backup);
+    },
+    rollback() {
+      if (prior === null) {
+        if (read(file) !== next) throw new Error();
+        unlinkSync(file);
+      } else replace(next, prior);
     },
   };
 }

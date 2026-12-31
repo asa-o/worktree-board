@@ -11,7 +11,7 @@ use tokio::{
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const VERSION: u64 = 9;
+const VERSION: u64 = 10;
 
 // 最大100か所を一つずつ再検査する間は通常の読み取りの制限時間で子を終了しない。
 fn limit(op: &str) -> Duration {

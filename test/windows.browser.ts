@@ -39,6 +39,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   let generation = "a", sequence = 1, picks = 0;
   const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
+  const agents = { state: "add", result: "saved" };
   const sharing: Status = { ready: true, registered: false, enabled: false, state: "共有オフ", busy: false, deviceName: "SAMPLE-DESK",
     authorized: false, first: true, message: "", pending: [], draft: null, choices: null, reports: [], links: [] };
   const data = JSON.parse(readFileSync("docs/windows-reader-v3.json", "utf8"));
@@ -142,6 +143,17 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
       }),
     };
     if (op === "confirm_cleanup") return null;
+    if (op === "preview_integration" && "connect" in input) {
+      const entries = ["codex", "claude"].filter(p => input.connect === "all" || input.connect === p)
+        .flatMap(product => ["hooks", product === "claude" ? "userMcp" : "mcp"].map(kind => ({
+          product, kind, state: agents.state, file: "D:/架空/設定/" + product + "/" + kind + ".json",
+        })));
+      return { entries, token: ["add", "switch"].includes(agents.state) ? "group" : undefined };
+    }
+    if (op === "apply_integration" && "token" in input && input.token === "group") {
+      if (agents.result === "saved") agents.state = "ready";
+      return { state: agents.result, backups: ["架空の控え.bak"], failed: [] };
+    }
     if (op === "preview_integration") return { token: "test", file: "D:/架空/設定/hooks.json",
       changed: ["UserPromptSubmit", "Stop"], review: [], remove: "backup" in input,
       backups: ["hooks.json.wtb-" + "a".repeat(32) + "-" + "b".repeat(36) + ".bak"],
@@ -188,7 +200,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   await page.goto("https://tauri.localhost/");
   await page.getByRole("searchbox").waitFor();
   assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
-  return { page, calls, service, emit, change, shared, sharing, opened: opened.promise };
+  return { page, calls, service, emit, change, shared, sharing, agents, opened: opened.promise };
 }
 
 async function fits(page: Page) {
@@ -340,6 +352,50 @@ test("T04 200% で長い件名と Git ツリーを読み、幅変更後も詳細
   }
 });
 
+test("T05 一括接続の初回と旧版、競合と復元、製品別の設定を確認する", async t => {
+  const { page, calls, agents } = await sample(t, 1, "questions");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("プロジェクト設定").click();
+  await button("連携").click();
+  await button("すべて接続する").waitFor();
+  assert.equal(await page.getByText("未設定", { exact: true }).count(), 4);
+  assert.ok(!calls.some(c => c.op === "apply_integration"));
+  if (process.env.BOARD_CONNECT_IMAGES === "1") await page.screenshot({ path: "docs/windows-connect.png" });
+  await button("すべて接続する").click();
+  await page.getByText("連携設定を保存しました。").waitFor();
+  await page.locator(".agent-links .ready").nth(3).waitFor();
+  assert.equal(calls.filter(c => c.op === "apply_integration").length, 1);
+  assert.deepEqual(calls.find(c => c.op === "apply_integration")?.input, { generation: "a", token: "group" });
+  agents.state = "switch";
+  await button("再確認").click();
+  await button("すべて Windows 版に切り替える").waitFor();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 });
+    await fits(page);
+    await page.locator(".agent-links .switch").nth(3).waitFor();
+    if (width === 390 && process.env.BOARD_CONNECT_IMAGES === "1") {
+      await page.screenshot({ path: "docs/windows-connect-narrow.png" });
+    }
+  }
+  agents.result = "restored";
+  await button("すべて Windows 版に切り替える").click();
+  await page.getByText(/元に戻しました/).waitFor();
+  agents.state = "review";
+  await button("再確認").click();
+  await page.getByText(/要確認の設定/).waitFor();
+  assert.equal(await button("すべて Windows 版に切り替える").count(), 0);
+  agents.state = "add";
+  await page.getByLabel("接続する製品").selectOption("claude");
+  await button("接続する").waitFor();
+  assert.equal(await page.locator(".agent-links details").count(), 2);
+  await page.getByRole("combobox", { name: "製品", exact: true }).selectOption("claude");
+  await page.getByLabel("連携の種類").selectOption("userMcp");
+  await button("設定を確認").click();
+  await page.getByText(/架空\/設定\/hooks/).waitFor();
+  assert.ok(calls.some(c => "kind" in c.input && c.input.kind === "userMcp"));
+  await fits(page);
+});
+
 test("T05 設定の差分と解除、診断、操作待ち、進捗の訂正を広幅と狭幅で確認する", async t => {
   const { page, calls } = await sample(t, 1, "questions");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -369,7 +425,7 @@ test("T05 設定の差分と解除、診断、操作待ち、進捗の訂正を�
   await button("プロジェクト設定").click();
   await button("連携").click();
   await button("設定を確認").click();
-  await page.locator(".agent-settings summary").click();
+  await page.locator(".agent-settings summary").filter({ hasText: "定義を表示" }).click();
   await fits(page);
   assert.ok(!calls.some(c => c.op === "apply_integration"));
   await button("確認した項目を追加").click();

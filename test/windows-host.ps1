@@ -88,8 +88,10 @@ function Dismiss-BoardConfirmation([string]$Expected) {
     Wait-BoardCondition { Get-BoardPicker } 'Windows の確認が開きません'
     $box = Get-BoardPicker
     if ($box.Current.Name -ne 'Worktree Board の確認') { throw '試験対象の確認画面がありません' }
-    $children = $box.FindAll($scope, [Windows.Automation.Condition]::TrueCondition)
-    if (!($children | Where-Object { $_.Current.Name.Contains($Expected) })) { throw "確認内容が異なります $Expected" }
+    Wait-BoardCondition {
+        $box.FindAll($scope, [Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $_.Current.Name.Contains($Expected) }
+    } "確認内容が異なります $Expected"
     $no = $box.FindFirst($scope, [Windows.Automation.PropertyCondition]::new($id, '7'))
     $no.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Wait-BoardCondition { !(Get-BoardPicker) } '確認を取り消せません'
@@ -212,6 +214,18 @@ try {
     Invoke-BoardButton '設定を確認'
     Wait-BoardCondition { Test-BoardText '確認した項目を追加' } '配布版のフックを確認できません'
     if (Test-Path -LiteralPath (Join-Path $env:CODEX_HOME 'hooks.json')) { throw '確認だけで設定が作成されました' }
+    if ($name -eq 'board-host-test') {
+        $lab = Split-Path -Parent $Sample
+        if (!(Test-Path -LiteralPath (Join-Path $lab '.board-probe')) -or
+            $env:CODEX_HOME -ne (Join-Path $lab 'home\.codex') -or
+            $env:CLAUDE_CONFIG_DIR -ne (Join-Path $lab 'home\.claude')) { throw '試験用の設定先を確認できません' }
+        Invoke-BoardButton 'すべて接続する'
+        Wait-BoardCondition { Test-BoardText '連携設定を保存しました。' } '一括接続を完了できません'
+        foreach ($file in @('home\.codex\hooks.json','home\.codex\config.toml','home\.claude\settings.json','home\.claude\.claude.json')) {
+            if ((Get-Content -Raw -LiteralPath (Join-Path $lab $file)) -notmatch 'helper\.mjs') { throw '一括接続の設定に不足があります' }
+        }
+        Write-Output 'T05 一括接続で両製品のフックと MCP を一時設定に登録'
+    }
     Invoke-BoardButton '設定を閉じる'
     Write-Output 'T05 連携診断と一時設定の差分表示を確認'
     foreach ($delay in @(4, 8)) {
