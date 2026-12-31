@@ -11,7 +11,7 @@
     "build": "vite build src/ui",
     "build:windows": "node src/windows/build.ts",
     "package:windows": "tauri build --bundles nsis",
-    "test:windows": "npm run build:windows && node --test test/windows.runtime.ts test/windows.integration.ts test/windows.browser.ts test/windows-oauth.test.ts",
+    "test:windows": "npm run build:windows && node --test test/windows.runtime.ts test/windows.integration.ts test/windows.local.ts test/windows.browser.ts test/windows-oauth.test.ts",
     "test:windows:host": "node test/windows.host.ts",
     "probe:windows:performance": "npm run build:windows && node test/windows.performance.ts",
     "probe:windows": "npm run build:windows && node src/windows/probe/emulate.ts",

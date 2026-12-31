@@ -2,18 +2,23 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { ArrowLeft, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
-import { Brand, Labels, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
+import { Brand, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
 import { pick } from "../../board-view/model.ts";
 import { reasons } from "../../git/labels.ts";
 import { connection, Diagnostics } from "../../ui/Activity.tsx";
 import { Inspector, InspectorHead } from "../../ui/Detail.tsx";
 import { GitHistory, WorktreeGraph } from "../../ui/GitHistory.tsx";
-import { Controls, Empty, Metrics, Row, type Filter } from "../../ui/PlaceList.tsx";
+import { Controls, Empty, Metrics, PlaceRows, type Filter } from "../../ui/PlaceList.tsx";
 import { emptyRegistration, Modal, ProjectSettings, Registration } from "../../ui/Projects.tsx";
 import { clock, initial, loadFilters, select, stamp } from "../../ui/view.ts";
-import type { Places } from "../protocol.ts";
+import { Cleanup, type Selection } from "../../ui/Cleanup.tsx";
+import { MemoButton, Memos } from "../../ui/Memos.tsx";
+import { Storage } from "../../ui/Storage.tsx";
+import { Backups } from "./Backups.tsx";
+import { placeOf } from "./location.ts";
+import type { Place, Places } from "../protocol.ts";
 import { Integration } from "./Integration.tsx";
-import { operations, useMonitor, usePlace } from "./monitor.ts";
+import { command, memoActions, operations, useMonitor, usePlace } from "./monitor.ts";
 import "../../ui/style.css";
 import "./style.css";
 
@@ -47,24 +52,37 @@ function App() {
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
   const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | "diagnosis" | null>(null);
+  const [memo, openMemo] = useState<{ scope: string; board: Places }>();
+  const [dirty, setDirty] = useState(false);
+  const [checked, check] = useState<string[]>([]);
+  const [cleanup, review] = useState<(Selection & { generation: string; places: Place[] })>();
   const [draft, setDraft] = useState(emptyRegistration);
   const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
   const previous = useRef(filters);
   const { board, status, error, refreshing, rescan, retry, reload } = useMonitor(filters.history,
-    () => setDialog(old => old && old !== "menu" ? old : "startup"));
+    () => { if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
+  const obscured = !!(dialog || memo || cleanup);
+  const [registering, setRegistering] = useState(false);
+  const unsaved = dirty || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
+  useLayoutEffect(() => { void invoke("set_unsaved", { dirty: unsaved }); }, [unsaved]);
   const motion = useMotion(!!board);
   const view = board && select(board, filters);
+  const candidates = !filters.history && graphId === null && filters.category === "削除候補";
+  const picked = candidates && view ? checked.filter(id => view.rows.some(r => r.id === id)) : [];
+  useLayoutEffect(() => {
+    if (checked.length !== picked.length) check(picked);
+  }, [checked, picked]);
   const visible = !!view?.rows.some(r => r.id === selected);
   const first = view?.rows.find(r => r.snapshot.integration.reason !== "inspecting")?.id;
   const row = graphId === null ? board?.rows.find(r => r.id === selected) : undefined;
   const { detail, error: detailError } = usePlace(board, row);
-  const { actions, read, progress } = operations(board, reload);
+  const { actions, read, progress, archive, storage } = operations(board, reload, detail?.row);
   const project = row && view?.projects.get(row.projectId);
   const inGraph = graphId !== null;
   const current = board?.projects.filter(p => p.monitoring) ?? [];
   const graphProject = current.find(p => p.id === graphId) ?? current[0];
   const active = inGraph ? graphProject?.id : filters.project;
-  const filter: Filter = patch => setFilters(old => ({ ...old, ...patch }));
+  const filter: Filter = patch => { check([]); setFilters(old => ({ ...old, ...patch })); };
   const register = () => setDialog("add");
   const dismiss = () => setDialog(null);
   const narrowDetail = !wide && !!selected && !inGraph;
@@ -93,8 +111,8 @@ function App() {
     if (board && filters.project && !board.projects.some(p => p.id === filters.project && (filters.history || p.monitoring))) filter({ project: "" });
   }, [board, filters.project, filters.history]);
   useLayoutEffect(() => {
-    if (board && narrowDetail && !dialog) document.querySelector<HTMLButtonElement>(".return-list")?.focus({ preventScroll: true });
-  }, [narrowDetail, selected, dialog, board?.generation]);
+    if (board && narrowDetail && !obscured) document.querySelector<HTMLButtonElement>(".return-list")?.focus({ preventScroll: true });
+  }, [narrowDetail, selected, obscured, board?.generation]);
 
   function showList(history: boolean) {
     graph(null);
@@ -109,14 +127,17 @@ function App() {
     status === "restarting" ? "監視停止・再起動中" : "監視停止";
   const startup = status === "starting" || status === "ready";
   const settings = dialog === "settings" || dialog === "startup";
-  const registration = dialog === "add" && <Registration initial={draft} actions={actions} busy={!board || board.scanning}
+  const registration = dialog === "add" && <Registration initial={draft} actions={actions} onDirty={setRegistering} busy={!board || board.scanning}
     dismiss={value => { setDraft(value); dismiss(); }} />;
+  // 監視の再起動中も同じダイアログを維持し、未保存の本文と編集中の版を失わない。
+  const memos = memo && <Memos initial={memo.scope} projects={(board ?? memo.board).projects}
+    actions={memoActions((board ?? memo.board).generation)} onDirty={setDirty} close={() => openMemo(undefined)} />;
   if (!board || !view) return <>
     <main className="empty"><Monitor /><h1>この PC</h1>
       <p role="status" aria-label={state}>{startup ? "読み込み中…" : state}</p>
       {error && <p role="alert">{error}</p>}
       {!startup && <button className="primary" onClick={retry}>再試行</button>}
-    </main>{registration}
+    </main>{registration}{memos}
   </>;
 
   const projects = !inGraph && filters.history ? board.projects : current;
@@ -155,13 +176,14 @@ function App() {
   </nav>;
   const issues = current.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
   const warning = error || (!board.git ? "Git を起動できません。インストール後にアプリを再起動してください。" :
+    board.maintenanceFailed ? "期限を過ぎた記録を整理できません。保存先と空き容量を確認してください。" :
     board.failed ? "走査に失敗しました。前回の結果を表示しています。" :
     board.partial ? "一部取得不可　" + (issues.join("、") || "取得できなかった項目は詳細に表示しています。") : "");
   const snapshot = detail?.row.snapshot;
   const canSwitch = project?.monitoring && snapshot && !snapshot.bare && !detail?.row.archived;
   const inTree = !!canSwitch && tree;
   const layout = <div className="layout desktop" data-motion={motion.animate && !filters.history ? "on" : "off"} onKeyDown={e => {
-    if (e.key === "Escape" && !e.nativeEvent.isComposing && !dialog && !inGraph && selected && e.target !== document.getElementById("search")) close();
+    if (e.key === "Escape" && !e.nativeEvent.isComposing && !obscured && !inGraph && selected && e.target !== document.getElementById("search")) close();
   }}>
     <div className="rail" inert={narrowDetail}>{navigation}</div>
     <div className="compact-bar" inert={narrowDetail}>
@@ -170,7 +192,8 @@ function App() {
       <button aria-label="プロジェクト設定" onClick={() => setDialog("settings")}><Settings2 /></button>
     </div>
     {inGraph ? <GitHistory key={board.generation + graphProject?.id} project={graphProject} wide={wide} read={read}
-      obscured={!!dialog} register={register} /> : <main>
+      obscured={obscured} register={register}
+      memos={compact => <MemoButton compact={compact} open={() => openMemo({ scope: graphProject?.id ?? "", board })} />} /> : <main>
       <div inert={narrowDetail}>
         <div className="head">
           <div>
@@ -184,6 +207,7 @@ function App() {
             <small role="status" title={board.observedAt ? stamp(board.observedAt) : ""}>
               {refreshing ? "Git を走査中…" : board.observedAt ? "最終走査 " + clock(board.observedAt) : "未走査"}
             </small>
+            <MemoButton open={() => openMemo({ scope: filters.project, board })} />
             <button className="primary" onClick={rescan} disabled={refreshing || !current.length}>
               <RefreshCw className={refreshing ? "spin" : ""} />再取得
             </button>
@@ -200,22 +224,25 @@ function App() {
           <Controls filters={filters} view={view} filter={filter} />
           <ListInfo {...motion} history={filters.history} count={view.rows.length} total={view.counts[0]!}
             selected={filters.scope} choose={scope => filter({ scope })} />
-          <Labels history={filters.history} />
-          <div className="rows" aria-label="作業場所の一覧">
-            {view.rows.map(item => <Row key={item.id} row={item} project={view.projects.get(item.projectId)!}
-              selected={item.id === selected} choose={choose} />)}
-          </div>
-          {!view.rows.length && <Empty board={board} filters={filters} register={register} canRemove={false}
+          <PlaceRows view={view} history={filters.history} candidates={candidates} selected={selected} choose={choose}
+            picked={picked} check={check} review={() => review({ mode: "candidates", ids: picked, generation: board.generation,
+              places: view.rows.filter(r => picked.includes(r.id)).map(placeOf) })} />
+          {!view.rows.length && <Empty board={board} filters={filters} register={register}
             reset={() => filter({ ...initial, history: filters.history })} />}
         </div>
         {selected && <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">
           {!wide && <button className="return-list" onClick={close}><ArrowLeft />一覧に戻る</button>}
-          <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined} memos={null} />
+          <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined} memos={project &&
+            <MemoButton compact open={() => openMemo({ scope: project.id, board })} />} />
           {!visible && <p className="notice" role="status">選択した作業場所は現在の表示条件から外れています。</p>}
           {!row ? <p>現在の一覧にこの場所はありません。作業履歴も確認してください。</p> :
             detailError ? <p role="alert">{detailError}</p> : detail && project ? <>
               <div hidden={inTree}>
                 <Inspector actions={actions} progress={progress} detail={detail} project={project} busy={board.scanning}
+                  save={archive} moved={close}
+                  review={() => review({ mode: "single", ids: [detail.row.snapshot.worktreeId!], generation: board.generation,
+                    places: [{ ...placeOf(detail.row), id: detail.row.snapshot.worktreeId! }],
+                    ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
                   resumed={id => { choose(id); showTree(false); filter({ history: false, category: "すべて" }); }} />
               </div>
               {inTree && <WorktreeGraph key={JSON.stringify([snapshot.head, snapshot.branch, snapshot.presence])} snapshot={snapshot} read={read} />}
@@ -227,9 +254,22 @@ function App() {
     {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}
     {settings && <ProjectSettings projects={board.projects} current={active ?? ""} busy={board.scanning} save={actions.edit}
       register={register} close={dismiss} initialTab={dialog === "startup" ? "起動と診断" : "登録済み"}
-      tabs={{ 連携: <Integration key={board.generation} generation={board.generation} />, 起動と診断: <Startup board={board} /> }} />}
+      tabs={{ 保存データ: <>
+        <Storage projects={board.projects} busy={board.scanning} retention={board.retention} inactivityDays={board.inactivityDays}
+          actions={storage} erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }} />
+        <Backups generation={board.generation} revision={board.revision} />
+      </>, 連携: <Integration key={board.generation} generation={board.generation} />, 起動と診断: <Startup board={board} /> }} />}
+    {cleanup && <Cleanup selection={cleanup} close={() => review(undefined)} actions={{
+      preview: () => command("preview_cleanup", { generation: cleanup.generation, mode: cleanup.mode,
+        historyKey: cleanup.historyKey, places: cleanup.places }),
+      confirm: approval => command("confirm_cleanup", { generation: cleanup.generation, approval }),
+    }} finished={result => {
+      check([]);
+      if (!result || result.results.some(r => r.id === detail?.row.snapshot.worktreeId && r.removed)) choose(undefined);
+      reload();
+    }} />}
   </div>;
-  return <>{layout}{registration}</>;
+  return <>{layout}{registration}{memos}</>;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

@@ -5,10 +5,12 @@ import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { keyword, samples } from "./board-fixture.ts";
+import type { Place } from "../src/windows/protocol.ts";
 import { graphSample } from "./graph-fixture.ts";
 
-async function sample(t: TestContext, zoom = 1, activity: false | "questions" | "occupied" = false) {
-  const service = samples(t, activity);
+async function sample(t: TestContext, zoom = 1, activity: false | "questions" | "occupied" | "completed" = false) {
+  const service = activity === "completed" ? samples(t, true, undefined, true) : samples(t, activity);
+  const backups: { id: string; at: string }[] = [];
   const profile = mkdtempDisposableSync(join(tmpdir(), "wtb-windows-"));
   mkdirSync(join(profile.path, "Default"));
   writeFileSync(join(profile.path, "Default", "Preferences"), JSON.stringify({
@@ -32,17 +34,39 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     return route.abort();
   });
   let generation = "a", sequence = 1, picks = 0;
+  const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
   await page.exposeFunction("sampleCommand", (op: string, input: {
     history?: boolean; id: string; scope?: { head: string }; generation: string;
+    project: string | null; change: object; places: Place[]; offset: number;
   }) => {
     calls.push({ op, input });
+    if (op === "open_memo_link") { opened.resolve(input); return; }
+    if (op === "set_unsaved") return;
     if (op === "startup_status") return false;
     if (op === "list_places") return { ...service.list(!!input.history), generation, sequence, git: true, revision: 0,
       node: "24", sqlite: "3" };
     if (op === "pick_folder") return picks++ ? "D:/架空/新しい 旅" : null;
     if (op === "rescan") return;
     assert.equal(input.generation, generation);
+    if (op === "list_memos") return service.memos.list(input.project, 100, input.offset);
+    if (op === "change_memo") return service.memos.change(input.project, input.change, 100);
+    if (op === "list_backups") return backups;
+    if (op === "create_backup") {
+      backups.push({ id: "sample", at: "2026-12-31T01:00:00Z" });
+      return { dir: "D:/架空/控え", id: "sample" };
+    }
+    if (op === "restore_backup") return { dir: "D:/架空/復旧先" };
+    if (op === "set_inactivity" || op === "set_retention" || op === "archive_task") return;
+    if (op === "preview_cleanup") return {
+      confirmation: "sample", items: input.places.map(p => {
+        const row = service.detail(p.id).row;
+        return { ...p, path: row.snapshot.path, project: "試験用", branch: row.snapshot.branch, stage: "done",
+          candidate: true, integrated: true, ignored: 1, bytes: 5023, examples: ["試験用.tmp"],
+          blocked: null, sessions: [], canDeleteBranch: true };
+      }),
+    };
+    if (op === "confirm_cleanup") return null;
     if (op === "preview_integration") return { token: "test", file: "D:/架空/設定/hooks.json",
       changed: ["UserPromptSubmit", "Stop"], review: [], remove: "backup" in input,
       backups: ["hooks.json.wtb-" + "a".repeat(32) + "-" + "b".repeat(36) + ".bak"],
@@ -70,7 +94,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
           if (op === "plugin:event|listen") { handlers.set(args.event, args.handler); return args.handler; }
           if (op === "plugin:event|unlisten") return;
           if (op === "list_places" && handlers.size !== 3) throw new Error("購読前に一覧取得");
-          return (window as unknown as { sampleCommand: (op: string, input: object) => Promise<unknown> }).sampleCommand(op, args?.input ?? {});
+          return (window as unknown as { sampleCommand: (op: string, input: object) => Promise<unknown> }).sampleCommand(op, args?.input ?? args ?? {});
         },
       },
     });
@@ -89,7 +113,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   await page.goto("https://tauri.localhost/");
   await page.getByRole("searchbox").waitFor();
   assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
-  return { page, calls, service, emit, change };
+  return { page, calls, service, emit, change, opened: opened.promise };
 }
 
 async function fits(page: Page) {
@@ -295,4 +319,102 @@ test("T06 重複候補の最新を表示し、関連付ける報告の版を送�
   const decision = calls.find(c => c.op === "change_link")?.input;
   assert.ok(decision && "taskId" in decision && decision.taskId === "new");
   assert.match(JSON.stringify(decision), /"action":"attach"/);
+});
+
+test("T07 全体とプロジェクトのメモ、変換中の入力・監視停止・競合・未保存の保護、保存設定と復旧", { timeout: 30000 }, async t => {
+  const { page, calls, service, emit, opened } = await sample(t, 1, "questions");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("メモ").click();
+  const draft = page.getByLabel("新しいメモ");
+  await page.getByText("まだメモはありません").waitFor();
+  await draft.fill("旅の準備");
+  await draft.dispatchEvent("keydown", { key: "Enter", ctrlKey: true, isComposing: true });
+  assert.equal(calls.filter(c => c.op === "change_memo").length, 0);
+  await emit("monitor", "stopped");
+  await page.locator("main").getByText("監視停止", { exact: true }).waitFor();
+  assert.equal(await draft.inputValue(), "旅の準備");
+  await emit("monitor", "ready");
+  await page.locator(".row").first().waitFor();
+  await draft.press("Control+Enter");
+  await page.locator(".memo-item").waitFor();
+  await button("ピン留め").click();
+  await button("ピン留めを解除").waitFor();
+  await draft.fill("**出発前に確認**\n- 乗り換え時間は15分以上\n- 予約の変更期限をカレンダーに追加");
+  await button("追加").click();
+  await page.locator(".memo-item").nth(1).waitFor();
+  await draft.fill("宿のチェックイン時刻を旅程表にも表示する。");
+  await fits(page);
+  if (process.env.BOARD_W3_IMAGES === "1") await page.screenshot({ path: "docs/windows-w3.png" });
+  await page.keyboard.press("Escape");
+  await button("入力を続ける").click();
+  assert.ok(calls.some(c => c.op === "set_unsaved" && "dirty" in c.input && c.input.dirty));
+  await draft.clear();
+  await page.locator(".memo-item").first().getByText("編集").click();
+  const edit = page.getByLabel("メモを編集");
+  await edit.fill("手元の編集");
+  const { id, revision } = service.memos.list(null)[0]!;
+  service.memos.change(null, { action: "edit", id, revision, body: "別の版" });
+  await edit.press("Control+Enter");
+  await page.locator(".memos [role=alert]").waitFor();
+  await page.locator(".memo-edit pre").filter({ hasText: "別の版" }).waitFor();
+  assert.equal(await edit.inputValue(), "手元の編集");
+  assert.equal(service.memos.list(null)[0]!.body, "別の版");
+  await page.keyboard.press("Escape");
+  await button("破棄して閉じる").click();
+  await button("履歴へ移す").click();
+  await page.getByText("記録しました。").waitFor();
+  assert.ok(calls.some(c => c.op === "archive_task" && "place" in c.input && "decision" in c.input));
+  await button("このプロジェクトのメモ").click();
+  await page.getByText("まだメモはありません").waitFor();
+  await draft.fill("[案内](https://example.invalid/) [開けない](file:///test) <script>test</script>");
+  await draft.press("Control+Enter");
+  await page.getByRole("link", { name: "案内" }).click();
+  assert.deepEqual(await opened, { href: "https://example.invalid/" });
+  assert.equal(await page.locator(".memo-markdown a, .memo-markdown script").count(), 1);
+  await button("その他の操作").click();
+  await button("移動").click();
+  await button("移動する").click();
+  await page.getByText(/全体メモに移動/).waitFor();
+  await button("メモを閉じる").click();
+  await button("プロジェクト設定").click();
+  await button("保存データ").click();
+  await page.getByLabel("長期停滞の判定（日）").fill("12");
+  await button("判定日数を保存").click();
+  await page.getByText("長期停滞の判定日数を保存しました。").waitFor();
+  await button("保持期間を保存").click();
+  await page.getByText("保持期間を保存しました。").waitFor();
+  await button("控えを作成").click();
+  await button("別名で復旧").click();
+  await page.getByText(/別名で復旧しました/).waitFor();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await fits(page);
+  }
+});
+
+test("T08 削除候補の選択と解除、無視ファイルと枝の選択、Windows 確認での取り消し", async t => {
+  const { page, calls } = await sample(t, 1, "completed");
+  await page.locator(".metrics").getByText("削除候補").click();
+  const picks = page.locator(".candidate-row input");
+  await picks.first().check();
+  await page.getByRole("searchbox").fill("該当なし");
+  await page.getByRole("searchbox").clear();
+  assert.ok(!await picks.first().isChecked());
+  await picks.first().check();
+  await page.getByText("削除内容を確認").click();
+  const confirm = page.getByText("1件を削除する");
+  await confirm.waitFor();
+  assert.ok(await confirm.isDisabled());
+  await page.getByLabel(/ローカルブランチ .* も削除/).check();
+  await page.getByLabel(/Git で無視/).check();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await fits(page);
+    if (width === 390 && process.env.BOARD_W3_IMAGES === "1") await page.screenshot({ path: "docs/windows-w3-narrow.png" });
+  }
+  await confirm.click();
+  await page.locator(".cleanup").waitFor({ state: "hidden" });
+  const [request] = calls.filter(c => c.op === "confirm_cleanup");
+  assert.match(JSON.stringify(request!.input), /"includeIgnored":true/);
+  assert.ok(await picks.first().isChecked());
 });

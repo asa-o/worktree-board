@@ -76,6 +76,58 @@ function Get-BoardPicker {
     $handle = [BoardTray]::Find($app.Id, '#32770')
     if ($handle -ne [IntPtr]::Zero) { return [Windows.Automation.AutomationElement]::FromHandle($handle) }
 }
+function Invoke-BoardQuit {
+    if (![BoardTray]::Open($app.Id)) { throw 'トレイのメニューを開けません' }
+    Wait-BoardCondition { [BoardTray]::Find($app.Id, '#32768') -ne [IntPtr]::Zero } 'メニューがありません'
+    $menu = [Windows.Automation.AutomationElement]::FromHandle([BoardTray]::Find($app.Id, '#32768'))
+    $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, '終了')
+    $quit = $menu.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+    $quit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Dismiss-BoardConfirmation([string]$Expected) {
+    Wait-BoardCondition { Get-BoardPicker } 'Windows の確認が開きません'
+    $box = Get-BoardPicker
+    if ($box.Current.Name -ne 'Worktree Board の確認') { throw '試験対象の確認画面がありません' }
+    $children = $box.FindAll($scope, [Windows.Automation.Condition]::TrueCondition)
+    if (!($children | Where-Object { $_.Current.Name.Contains($Expected) })) { throw "確認内容が異なります $Expected" }
+    $no = $box.FindFirst($scope, [Windows.Automation.PropertyCondition]::new($id, '7'))
+    $no.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-BoardCondition { !(Get-BoardPicker) } '確認を取り消せません'
+}
+function Open-BoardRemoval {
+    Wait-BoardCondition { Test-BoardText 'ワークツリーを削除' } '個別削除の入口がありません'
+    Invoke-BoardButton 'ワークツリーを削除'
+    Wait-BoardCondition { Test-BoardText '1件を削除する' } '削除内容が表示されません'
+    $checks = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox)
+    $ack = (Find-BoardWindow).FindAll($scope, $checks) | Where-Object { $_.Current.Name -match '候補外の作業' } | Select-Object -First 1
+    $ack.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Wait-BoardCondition {
+        $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, '1件を削除する')
+        (Find-BoardWindow).FindFirst($scope, $match).Current.IsEnabled
+    } '候補外の作業の確認が反映されません'
+    Invoke-BoardButton '1件を削除する'
+}
+function Confirm-BoardSampleRemoval {
+    # 今回作った試験領域の追加ツリー 1 件に限定。通常版では肯定しない。
+    $lab = (Resolve-Path -LiteralPath $PWD).ProviderPath
+    $linked = Join-Path $lab '追加 作業'
+    if ($name -ne 'board-host-test' -or (Split-Path -Leaf $lab) -notmatch '^wtb-[\w-]{6}$' -or
+        $Directory -ne (Join-Path $lab 'data\Worktree Board') -or $Sample -ne (Join-Path $lab '通常 作業') -or
+        !(Test-Path -LiteralPath (Join-Path $lab '.board-probe') -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $linked '.git') -PathType Leaf) -or (Get-Item -LiteralPath $linked).LinkType) {
+        throw '一時 Git を確認できません'
+    }
+    Wait-BoardCondition { Get-BoardPicker } '再確認が開きません'
+    $box = Get-BoardPicker
+    if ($box.Current.Name -ne 'Worktree Board の確認') { throw '試験対象の確認画面がありません' }
+    $text = $box.FindAll($scope, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+    $lines = $text -split '\r?\n'
+    if ($lines -notcontains '作業フォルダ 1 件を削除しますか？' -or $lines -notcontains $linked -or
+        $lines -notcontains '同時に削除するローカルブランチ 0 件') { throw '一時 Git の対象と件数が一致しません' }
+    $yes = $box.FindFirst($scope, [Windows.Automation.PropertyCondition]::new($id, '6'))
+    $yes.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-BoardCondition { Test-BoardText '作業フォルダを削除しました。' } '一時 Git の削除結果を確認できません'
+}
 function Measure-BoardUsage([string]$Label) {
     $processes = @($app, (Find-BoardWorker))
     $before = ($processes | Measure-Object CPU -Sum).Sum
@@ -124,6 +176,10 @@ try {
     } '選択されたパスが登録画面に反映されません'
     Invoke-BoardButton '登録を閉じる'
     Write-Output 'T04 フォルダの選択とキャンセル、下書きへの反映を確認'
+    Invoke-BoardQuit
+    Dismiss-BoardConfirmation '未保存の入力'
+    Wait-BoardCondition { Test-BoardText '監視中' } '終了を取り消せません'
+    Write-Output 'T07 下書きが残る状態で終了を取り消し'
     Measure-BoardUsage '表示中'
     (Find-BoardWindow).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
     Wait-BoardCondition { !(Find-BoardWindow) } 'トレイに戻りません'
@@ -178,14 +234,24 @@ try {
     if (!$app.WaitForExit(5000)) { throw '親が残留' }
     $app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
     Wait-BoardCondition { (Test-BoardText '監視中') -and (Test-BoardText 'probe') } '親の再起動失敗'
+    # 再起動後に選び直して「いいえ」を確認。隔離ビルドではその後にもう一度確認する。
+    $buttons = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $probe = (Find-BoardWindow).FindAll($scope, $buttons) | Where-Object { $_.Current.Name -match '\bprobe\b' } | Select-Object -First 1
+    Invoke-BoardButton $probe.Current.Name
+    Open-BoardRemoval
+    Dismiss-BoardConfirmation '作業フォルダ 1 件'
+    Wait-BoardCondition { !(Test-BoardText '1件を削除する') } '削除の確認画面が残っています'
+    $tree = Join-Path (Split-Path -Parent $Sample) '追加 作業'
+    if (!(Test-Path -LiteralPath (Join-Path $tree 'sample.txt'))) { throw '取り消した対象のファイルがありません' }
+    Write-Output 'T08 Windows で対象と件数を確認し、削除を取り消し'
+    if ($name -eq 'board-host-test') {
+        Open-BoardRemoval
+        Confirm-BoardSampleRemoval
+        Write-Output 'T08 再確認を経て一時 Git の追加ツリー 1 件だけを削除'
+    }
     $last = Find-BoardWorker
     $null = $last.Handle
-    if (![BoardTray]::Open($app.Id)) { throw 'トレイのメニューを開けません' }
-    Wait-BoardCondition { [BoardTray]::Find($app.Id, '#32768') -ne [IntPtr]::Zero } 'メニューがありません'
-    $menu = [Windows.Automation.AutomationElement]::FromHandle([BoardTray]::Find($app.Id, '#32768'))
-    $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, '終了')
-    $quit = $menu.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
-    $quit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Invoke-BoardQuit
     if (!$app.WaitForExit(8000)) { throw '終了を選んでも本体が残留' }
     if (!$last.WaitForExit(3000)) { throw '通常終了後に監視が残留' }
     if ($app.ExitCode -ne 0 -or $last.ExitCode -ne 0) { throw "終了コード 本体 $($app.ExitCode) 監視 $($last.ExitCode)" }

@@ -11,7 +11,16 @@ use tokio::{
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
+
+// 最大100か所を一つずつ再検査する間は通常の読み取りの制限時間で子を終了しない。
+fn limit(op: &str) -> Duration {
+    Duration::from_secs(match op {
+        "preview_cleanup" | "confirm_cleanup" => 900,
+        "create_backup" | "restore_backup" => 300,
+        _ => 35,
+    })
+}
 const LIMIT: usize = 4 * 1024 * 1024;
 const STOPPED: &str =
     "監視停止中です。保存先の使用状況と同梱ファイルを確認して再試行してください。";
@@ -97,10 +106,9 @@ impl Monitor {
                 .try_send(Call { op, args, answer })
                 .map_err(|_| "処理中です。しばらくお待ちください。")?;
         }
-        timeout(Duration::from_secs(40), reply)
-            .await
-            .map_err(|_| "結果を確認できません。再取得してください。")?
-            .map_err(|_| STOPPED)?
+        // キュー待ちは実行時間に含めない。先行する一括確認中に一覧取得だけが
+        // 時間切れになると、確認中の画面や実行結果を失う。各処理の上限は serve で管理。
+        reply.await.map_err(|_| STOPPED)?
     }
 
     pub fn retry(&self) {
@@ -178,6 +186,11 @@ impl Pipe {
                     return Ok(Ok(result.take()));
                 }
                 return Ok(Err(match reply["error"].as_str().ok_or(())? {
+                    "backup" => "控え、整合性、保存先の空き容量と権限を確認してください。",
+                    "conflict" if op == "change_memo" => "メモが変更または移動されました。入力を控えてから開き直してください。",
+                    "invalid" if op == "change_memo" => "空白、4,000文字を超える入力、認証情報の形式は保存できません。",
+                    "conflict" if op == "erase_records" => "削除する記録が変わりました。件数を確認し直してください。",
+                    "conflict" if op == "confirm_cleanup" => "確認が無効になりました。削除内容を確認し直してください。",
                     "integration" => "連携設定を確認できません。設定先、控え、変更の有無を確認し、差分を再取得してください。",
                     "conflict" if matches!(op, "correct_report" | "change_link" | "change_question") => {
                         "報告の版、作業先端または依頼の状態が変わりました。詳細と判断待ちを確認してください。"
@@ -242,7 +255,7 @@ async fn serve(
             call = queue.recv() => {
                 let Some(call) = call else { break };
                 if call.answer.is_closed() { continue; }
-                let reply = timeout(Duration::from_secs(35), pipe.exchange(app, call.op, call.args)).await.map_err(|_| ())??;
+                let reply = timeout(limit(call.op), pipe.exchange(app, call.op, call.args)).await.map_err(|_| ())??;
                 let _ = call.answer.send(reply);
             }
         }

@@ -20,7 +20,22 @@ const { metafile } = await bundle({
   platform: "node", target: "node24", format: "esm", bundle: true, metafile: true,
   outdir, outExtension: { ".js": ".mjs" }, legalComments: "inline",
 });
-const packages = new Set(["react", "react-dom", "scheduler", "lucide-react", "@tauri-apps/api"].map(p => "node_modules/" + p));
+const packages = new Set<string>();
+// Markdown など画面だけが使う依存関係も配布時のライセンス一覧に含める。
+await build({ root: "src/windows/view", configFile: false, publicDir: false,
+  plugins: [{
+    name: "board-notices",
+    generateBundle(_, files) {
+      for (const chunk of Object.values(files)) {
+        if (chunk.type !== "chunk") continue;
+        for (const id of chunk.moduleIds) {
+          const root = id.replaceAll("\\", "/").match(/\/(node_modules\/(?:@[^/]+\/)?[^/]+)/)?.[1];
+          if (root) packages.add(root);
+        }
+      }
+    },
+  }],
+  build: { rolldownOptions: web.build!.rolldownOptions!, outDir: resolve("src-tauri/web"), emptyOutDir: true } });
 for (const file of Object.keys(metafile.inputs)) {
   const root = file.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1];
   if (root) packages.add(root);
@@ -33,5 +48,3 @@ const notices = [...packages].sort().map(root => {
 writeFileSync(join(outdir, "NOTICE.txt"), notices.join("\n\n"));
 execFileSync(process.execPath, ["node_modules/@tauri-apps/cli/tauri.js", "icon", "src/remote/public/board.svg",
   "-o", "src-tauri/icons"], { windowsHide: true, stdio: "pipe" });
-await build({ root: "src/windows/view", configFile: false, publicDir: false,
-  build: { rolldownOptions: web.build!.rolldownOptions!, outDir: resolve("src-tauri/web"), emptyOutDir: true } });

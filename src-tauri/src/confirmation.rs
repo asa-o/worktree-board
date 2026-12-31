@@ -1,0 +1,229 @@
+use crate::supervisor::Monitor;
+use serde_json::Value;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
+use tauri::{AppHandle, Manager, State, Url, WebviewWindow};
+use windows::{
+    core::{w, HSTRING},
+    Win32::{
+        Foundation::HWND,
+        UI::{
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::{
+                MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, SW_SHOWNORMAL,
+            },
+        },
+    },
+};
+
+const CHANGED: &str = "確認内容が変わりました。削除する対象を選び直してください。";
+
+#[derive(Default)]
+pub struct Review {
+    pending: Mutex<Option<(Value, Value)>>,
+    dirty: AtomicBool,
+}
+
+impl Review {
+    pub fn unsaved(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
+    }
+}
+
+#[tauri::command]
+pub fn set_unsaved(review: State<'_, Review>, dirty: bool) {
+    review.dirty.store(dirty, Ordering::Release);
+}
+
+fn confirm(owner: isize, text: &str) -> bool {
+    unsafe {
+        MessageBoxW(
+            Some(HWND(owner as _)),
+            &HSTRING::from(text),
+            w!("Worktree Board の確認"),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+        ) == IDYES
+    }
+}
+
+pub fn discard(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|window| window.hwnd().ok())
+        .is_some_and(|owner| confirm(owner.0 as isize, "未保存の入力を破棄して終了しますか？"))
+}
+
+fn link(href: &str) -> Option<Url> {
+    if href.len() > 8192 || href.chars().any(char::is_control) {
+        return None;
+    }
+    let url = Url::parse(href).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+#[tauri::command]
+pub fn open_memo_link(href: String) -> Result<(), &'static str> {
+    let url = link(&href).ok_or("このリンクは開けません。")?;
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(url.as_str()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err("既定のブラウザを起動できません。");
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn preview_cleanup(
+    monitor: State<'_, Monitor>,
+    review: State<'_, Review>,
+    input: Value,
+) -> Result<Value, &'static str> {
+    review.pending.lock().map_err(|_| CHANGED)?.take();
+    let generation = input["generation"].clone();
+    let data = monitor.call("preview_cleanup", input).await?;
+    if data["confirmation"].is_string() {
+        review
+            .pending
+            .lock()
+            .map_err(|_| CHANGED)?
+            .replace((generation, data.clone()));
+    }
+    Ok(data)
+}
+
+// 表示するパス・件数と許可項目は、常駐側が再検査した直近の結果から求める。
+fn prompt(plan: &Value, approval: &Value) -> Option<String> {
+    if plan["confirmation"].as_str()? != approval["confirmation"].as_str()? {
+        return None;
+    }
+    let targets: Vec<_> = plan["items"]
+        .as_array()?
+        .iter()
+        .filter(|item| item["blocked"].is_null())
+        .collect();
+    let branches = approval["branches"].as_array()?;
+    if !(1..=100).contains(&targets.len())
+        || branches.len() > targets.len()
+        || branches.iter().any(|id| {
+            !targets
+                .iter()
+                .any(|item| &item["id"] == id && item["canDeleteBranch"] == true)
+        })
+    {
+        return None;
+    }
+    let mut ignored = 0;
+    let mut manual = 0;
+    let mut paths = String::new();
+    for (index, item) in targets.iter().enumerate() {
+        ignored += item["ignored"].as_u64()?;
+        manual += usize::from(!item["candidate"].as_bool()?);
+        if index < 4 {
+            let path = item["path"].as_str()?;
+            if path.chars().any(char::is_control) {
+                return None;
+            }
+            paths.push_str(path);
+            paths.push('\n');
+        }
+    }
+    if (ignored > 0 && approval["includeIgnored"] != true)
+        || (manual > 0 && approval["allowNonCandidate"] != true)
+    {
+        return None;
+    }
+    if targets.len() > 4 {
+        paths.push_str(&format!("ほか {} 件\n", targets.len() - 4));
+    }
+    Some(format!(
+        "作業フォルダ {} 件を削除しますか？\n\n{paths}\n候補外 {manual} 件、無視ファイル {ignored} 件を含みます。\n同時に削除するローカルブランチ {} 件\nごみ箱には入りません。元に戻せません。",
+        targets.len(), branches.len()
+    ))
+}
+
+#[tauri::command]
+pub async fn confirm_cleanup(
+    window: WebviewWindow,
+    monitor: State<'_, Monitor>,
+    review: State<'_, Review>,
+    input: Value,
+) -> Result<Value, &'static str> {
+    // キャンセル・同時押下でも同じ確認を二度使わせない。
+    let (generation, plan) = review
+        .pending
+        .lock()
+        .map_err(|_| CHANGED)?
+        .take()
+        .ok_or(CHANGED)?;
+    if generation != input["generation"] {
+        return Err(CHANGED);
+    }
+    let text = prompt(&plan, &input["approval"]).ok_or(CHANGED)?;
+    let owner = window.hwnd().map_err(|_| CHANGED)?.0 as isize;
+    let yes = tauri::async_runtime::spawn_blocking(move || confirm(owner, &text))
+        .await
+        .map_err(|_| CHANGED)?;
+    if !yes {
+        return Ok(Value::Null);
+    }
+    monitor.call("confirm_cleanup", input).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn links() {
+        assert!(link("https://example.invalid/メモ").is_some());
+        for invalid in [
+            "file:///example",
+            "javascript:alert(1)",
+            "https://u:p@example.invalid",
+            "http://x\n",
+        ] {
+            assert!(link(invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn approved_targets_only() {
+        let plan = json!({"confirmation":"a","items":[
+            {"id":"1","path":"sample","ignored":1,"candidate":false,"canDeleteBranch":false,"blocked":null},
+            {"id":"2","path":"locked","blocked":"ロック中"}
+        ]});
+        let mut approval = json!({"confirmation":"a","branches":[],"includeIgnored":true,"allowNonCandidate":true});
+        let message = prompt(&plan, &approval).unwrap();
+        assert!(
+            message.contains("sample")
+                && !message.contains("locked")
+                && message.contains("1 件を削除")
+        );
+        for (key, value) in [
+            ("confirmation", json!("b")),
+            ("branches", json!(["1"])),
+            ("branches", json!(["2"])),
+            ("includeIgnored", json!(false)),
+            ("allowNonCandidate", json!(false)),
+        ] {
+            let old = approval[key].take();
+            approval[key] = value;
+            assert!(prompt(&plan, &approval).is_none());
+            approval[key] = old;
+        }
+    }
+}

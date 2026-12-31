@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CheckCircle2, FolderMinus, LoaderCircle, Trash2, TriangleAlert, X } from "lucide-react";
 import type { CleanupPreview, CleanupResult } from "../board/cleanup.ts";
-import { Modal } from "./Settings.tsx";
-import { api } from "./api.ts";
+import { Modal } from "./Projects.tsx";
 import { products, stages, states } from "./view.ts";
 import "./cleanup.css";
 
@@ -35,7 +34,14 @@ function size(bytes: number) {
   return (bytes / 1024 ** i).toLocaleString("ja-JP", { maximumFractionDigits: 1 }) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][i];
 }
 
-export function Cleanup({ selection, close, finished }: {
+export interface CleanupActions {
+  preview: (selection: Selection, signal: AbortSignal) => Promise<CleanupPreview>;
+  confirm: (approval: { confirmation: string; branches: string[]; includeIgnored: boolean; allowNonCandidate: boolean }) =>
+    Promise<CleanupResult | null>;
+}
+
+export function Cleanup({ selection, close, finished, actions }: {
+  actions: CleanupActions;
   selection: Selection; close: () => void; finished: (result?: CleanupResult) => void;
 }) {
   const [preview, show] = useState<CleanupPreview>();
@@ -45,11 +51,12 @@ export function Cleanup({ selection, close, finished }: {
   const [includeIgnored, allowIgnored] = useState(false);
   const [allowNonCandidate, allowManual] = useState(false);
   const [busy, lock] = useState(false);
+  const inspect = useEffectEvent(actions.preview);
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const controller = new AbortController();
-    api<CleanupPreview>("cleanup/preview", selection, "POST", controller.signal)
-      .then(show).catch(e => { if (!controller.signal.aborted) warn(e.message); });
+    inspect(selection, controller.signal)
+      .then(data => { if (!controller.signal.aborted) show(data); }).catch(e => { if (!controller.signal.aborted) warn(e.message); });
     return () => controller.abort();
   }, [selection]);
   const items = preview?.items ?? [];
@@ -62,12 +69,13 @@ export function Cleanup({ selection, close, finished }: {
   const dismiss = () => { if (!busy) close(); };
 
   async function remove() {
-    if (!allowed || busy) return;
+    if (!allowed || !preview?.confirmation || busy) return;
     lock(true);
     try {
-      const outcome = await api<CleanupResult>("cleanup/remove", {
-        confirmation: preview!.confirmation, branches, includeIgnored, allowNonCandidate,
+      const outcome = await actions.confirm({
+        confirmation: preview.confirmation, branches, includeIgnored, allowNonCandidate,
       });
+      if (!outcome) { close(); return; }
       done(outcome);
       finished(outcome);
     } catch (e) {

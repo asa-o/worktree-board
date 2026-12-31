@@ -10,7 +10,7 @@ import { cleanupBlocker } from "../board/cleanup.ts";
 import type { BoardRow, Detail, Project, Recheck, Snapshot } from "../board/model.ts";
 import type { Integration } from "../git/model.ts";
 import { labels, reasons } from "../git/labels.ts";
-import type { Save } from "./api.ts";
+type ArchivePlace = (row: BoardRow, action: "archive" | "restore") => Promise<void>;
 import { Override, type ProjectActions } from "./Projects.tsx";
 import { ActivityHistory, Sessions } from "./Activity.tsx";
 import { Progress, ProgressHistory, type ProgressActions } from "./Progress.tsx";
@@ -57,17 +57,17 @@ function Recompare({ row, recheck }: { row: BoardRow; recheck: ProjectActions["r
 
 const presence = { registered: "登録中", missing: "所在要確認", unavailable: "取得不可", ended: "登録終了" };
 
-function PlaceNotice({ row, save, moved }: { row: BoardRow; save: Save | undefined; moved: (() => void) | undefined }) {
+function PlaceNotice({ row, save, moved }: { row: BoardRow; save: ArchivePlace | undefined; moved: (() => void) | undefined }) {
   const { archived, snapshot: s } = row;
   const action = save && row.archiveAction;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   async function change() {
-    if (!save || !moved) return;
+    if (!save || !moved || !action) return;
     setSaving(true);
     setError("");
     try {
-      await save("worktrees/" + row.id + "/archive", { action });
+      await save(row, action);
       moved();
     } catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }
@@ -166,7 +166,7 @@ function GitStatus({ row, project, busy, actions }: {
 
 export function Inspector({ detail, project, busy, actions, progress, save, resumed, review, moved }: {
   detail: Detail; project: Project; busy: boolean; actions: ProjectActions;
-  progress: ProgressActions; save?: Save; resumed: (id: string) => void; review?: () => void; moved?: () => void;
+  progress: ProgressActions; save?: ArchivePlace; resumed: (id: string) => void; review?: () => void; moved?: () => void;
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;

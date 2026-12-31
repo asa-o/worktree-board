@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod confirmation;
 mod folder;
 mod job;
 mod supervisor;
@@ -33,6 +34,17 @@ board_command!(correct_report);
 board_command!(change_link);
 board_command!(change_question);
 board_command!(recheck_place);
+board_command!(list_memos);
+board_command!(change_memo);
+board_command!(archive_task);
+board_command!(archive_place);
+board_command!(set_inactivity);
+board_command!(set_retention);
+board_command!(preview_erasure);
+board_command!(erase_records);
+board_command!(list_backups);
+board_command!(create_backup);
+board_command!(restore_backup);
 
 #[tauri::command]
 async fn rescan(monitor: State<'_, Monitor>) -> Result<Value, &'static str> {
@@ -89,6 +101,21 @@ fn main() {
             change_link,
             change_question,
             recheck_place,
+            list_memos,
+            change_memo,
+            archive_task,
+            archive_place,
+            set_inactivity,
+            set_retention,
+            preview_erasure,
+            erase_records,
+            list_backups,
+            create_backup,
+            restore_backup,
+            confirmation::preview_cleanup,
+            confirmation::confirm_cleanup,
+            confirmation::open_memo_link,
+            confirmation::set_unsaved,
             folder::pick_folder,
             rescan,
             retry_monitor,
@@ -96,6 +123,7 @@ fn main() {
             change_startup
         ])
         .setup(|app| {
+            app.manage(confirmation::Review::default());
             app.manage(Monitor::start(app.handle().clone()));
             tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .on_navigation(|url| {
@@ -137,7 +165,15 @@ fn main() {
                         show_board(app);
                         let _ = app.emit_to("main", "settings", ());
                     }
-                    "quit" => app.state::<Monitor>().shutdown(),
+                    "quit" => {
+                        if app.state::<confirmation::Review>().unsaved() {
+                            show_board(app);
+                            if !confirmation::discard(app) {
+                                return;
+                            }
+                        }
+                        app.state::<Monitor>().shutdown();
+                    }
                     _ => (),
                 })
                 .build(app)?;

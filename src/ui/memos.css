@@ -109,3 +109,4 @@
   .memos[open] { display: block; }
   .memo-list { overflow: visible; }
 }
+.memo-edit pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }

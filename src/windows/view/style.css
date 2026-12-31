@@ -56,3 +56,10 @@
 .agent-settings select { max-width: 100%; }
 .agent-settings pre { white-space: pre-wrap; }
 .agent-settings summary { color: var(--teal); cursor: pointer; }
+.desktop .setting-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.backup { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }
+.backup select { max-width: 100%; }
+@media (max-width: 480px) {
+  .desktop .setting-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desktop .settings .inactivity { grid-template-columns: 1fr; }
+}

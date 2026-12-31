@@ -1,5 +1,5 @@
 import { pick } from "../board-view/model.ts";
-import { Brand, Labels, ListInfo, useMotion, wideScreen } from "../board-view/List.tsx";
+import { Brand, ListInfo, useMotion, wideScreen } from "../board-view/List.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -21,8 +21,8 @@ import {
 } from "./view.ts";
 import "./style.css";
 import { MemoButton, Memos } from "./Memos.tsx";
-import { CandidateBar, Cleanup, type Selection } from "./Cleanup.tsx";
-import { Controls, Empty, Metrics, Row, type Filter, type View } from "./PlaceList.tsx";
+import { Cleanup, type Selection } from "./Cleanup.tsx";
+import { Controls, Empty, Metrics, PlaceRows, type Filter, type View } from "./PlaceList.tsx";
 
 const readCommits: ReadCommits = (scope, offset, _, signal) =>
   api((typeof scope === "string" ? "repositories/" + scope : "worktrees/" + scope.worktreeId) +
@@ -173,7 +173,8 @@ function App() {
       {!inList &&
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
       <div hidden={inTree}>
-        <Inspector actions={projectActions(save)} key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+        <Inspector actions={projectActions(save)} key={selected} detail={detail} project={project} busy={board.scanning}
+          save={(row, action) => save("worktrees/" + row.id + "/archive", { action })}
           progress={{
             archive: true,
             correct: (id, input) => save("tasks/" + id + "/reports", input),
@@ -226,25 +227,8 @@ function App() {
           <Controls filters={filters} view={view} filter={filter} />
           <ListInfo {...motion} history={filters.history} count={view.rows.length} total={view.counts[0]!}
             selected={filters.scope} choose={scope => filter({ scope })} />
-          {visible.length > 0 && <CandidateBar ids={visible} checked={picked} change={check}
-            review={() => review({ mode: "candidates", ids: picked })} />}
-          <Labels candidates={candidates} history={filters.history} />
-          <div className="rows" aria-label="作業場所の一覧">
-            {view.rows.map(row => {
-              const project = view.projects.get(row.projectId)!;
-              const line = <Row key={row.id} row={row} project={project} selected={row.id === selected} choose={choose} />;
-              if (!candidates) return line;
-              const marked = picked.includes(row.id);
-              return <div key={row.id} className="candidate-row">
-                <label className="cleanup-check">
-                  <input type="checkbox" aria-label={project.name + " の " + (row.snapshot.branch ?? row.snapshot.path) + " を選択"}
-                    checked={marked} disabled={!marked && picked.length >= 100}
-                    onChange={() => check(marked ? picked.filter(id => id !== row.id) : [...picked, row.id])} />
-                </label>
-                {line}
-              </div>;
-            })}
-          </div>
+          <PlaceRows view={view} history={filters.history} candidates={candidates} selected={selected} choose={choose}
+            picked={picked} check={check} review={() => review({ mode: "candidates", ids: picked })} />
           {!view.rows.length && <Empty board={board} filters={filters} register={register}
             reset={() => filter({ ...initial, history: filters.history })} />}
         </div>
@@ -260,8 +244,14 @@ function App() {
       erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }}
       close={dismiss} save={save} />}
     {diagnosis && <Diagnostics board={board} close={() => showDiagnosis(false)} />}
-    {memoScope !== null && <Memos initial={memoScope} projects={board.projects} close={() => openMemos(null)} />}
-    {cleanup && <Cleanup selection={cleanup} close={() => review(null)} finished={result => {
+    {memoScope !== null && <Memos initial={memoScope} projects={board.projects} close={() => openMemos(null)} actions={{
+      list: (id, signal) => api(id ? "memos/" + id : "memos", undefined, "GET", signal),
+      change: (id, input) => api(id ? "memos/" + id : "memos", input),
+    }} />}
+    {cleanup && <Cleanup selection={cleanup} actions={{
+      preview: (input, signal) => api("cleanup/preview", input, "POST", signal),
+      confirm: input => api("cleanup/remove", input),
+    }} close={() => review(null)} finished={result => {
       check([]);
       if (!result || result.results.some(r => r.id === detail?.row.snapshot.worktreeId && r.removed)) choose(undefined);
       refresh();

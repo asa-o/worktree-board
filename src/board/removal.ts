@@ -14,7 +14,7 @@ import { RequestError } from "./settings.ts";
 const ids = z.array(worktreeId).max(100).refine(list => new Set(list).size === list.length);
 const selection = z.strictObject({ ids, mode: z.enum(["single", "candidates"]), historyKey: historyKey.optional() })
   .refine(input => input.mode === "single" ? input.ids.length === 1 : input.ids.length > 0 && !input.historyKey);
-const approval = z.strictObject({
+export const cleanupApproval = z.strictObject({
   confirmation: z.uuid(), branches: ids, includeIgnored: z.boolean(), allowNonCandidate: z.boolean(),
 });
 
@@ -111,7 +111,7 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
   }
 
   async function execute(input: unknown, refresh: (repos: Repository[], removed: Set<string>) => Promise<void>): Promise<CleanupResult> {
-    const { confirmation, branches, includeIgnored, allowNonCandidate } = approval.parse(input);
+    const { confirmation, branches, includeIgnored, allowNonCandidate } = cleanupApproval.parse(input);
     const plan = plans.get(confirmation);
     if (!plan || plan.expires <= now()) throw new RequestError(409, "削除の確認が無効です。もう一度確認してください。");
     if (branches.some(id => !plan.targets.some(t => t.item.id === id && t.item.canDeleteBranch)) ||

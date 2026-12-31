@@ -1,10 +1,9 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowRightLeft, Copy, Ellipsis, NotebookPen, Pin, Plus, Search, Trash2, X } from "lucide-react";
 import Markdown from "react-markdown";
 import breaks from "remark-breaks";
 import type { Memo, Project } from "../board/model.ts";
-import { api } from "./api.ts";
-import { Modal } from "./Settings.tsx";
+import { Modal } from "./Projects.tsx";
 import { stamp } from "./view.ts";
 import "./memos.css";
 
@@ -16,7 +15,14 @@ export function MemoButton({ open, compact = false }: { open: () => void; compac
 const formatted = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "short" });
 const normalize = (value: string) => value.normalize("NFKC").toLowerCase();
 
-const MemoBody = memo(function MemoBody({ body }: { body: string }) {
+export interface MemoActions {
+  list: (project: string | null, signal: AbortSignal) => Promise<Memo[]>;
+  change: (project: string | null, change: object) => Promise<Memo[]>;
+  open?: (href: string) => Promise<void>;
+}
+
+const MemoBody = memo(function MemoBody({ body, open }: { body: string; open: MemoActions["open"] }) {
+  const [error, warn] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [expanded, expand] = useState(false);
@@ -28,14 +34,22 @@ const MemoBody = memo(function MemoBody({ body }: { body: string }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [body]);
+  // フォーカスで全文表示に切り替えても、クリック中のリンクを作り直さない。
+  const rendered = useMemo(() => (
+    <Markdown remarkPlugins={[breaks]} components={{
+      img: ({ alt }) => <span>［画像　{alt}］</span>,
+      a: ({ href, children }) => href && /^https?:\/\//i.test(href)
+        ? <a href={href} rel="noreferrer" target="_blank" onClick={open && (event => {
+          event.preventDefault();
+          void open(href).catch(() => warn("リンクを開けませんでした。"));
+        })}>{children}</a> : <span>{children}</span>,
+    }}>{body}</Markdown>
+  ), [body, open]);
   return <>
     <div className="memo-markdown" ref={ref} data-folded={long && !expanded} onFocus={() => expand(true)}>
-      <Markdown remarkPlugins={[breaks]} components={{
-        img: ({ alt }) => <span>［画像　{alt}］</span>,
-        a: ({ href, children }) => href && /^https?:\/\//i.test(href)
-          ? <a href={href} rel="noreferrer" target="_blank">{children}</a> : <span>{children}</span>,
-      }}>{body}</Markdown>
+      {rendered}
     </div>
+    {error && <p role="alert">{error}</p>}
     {long && <button className="memo-text" aria-expanded={expanded} onClick={() => expand(!expanded)}>
       {expanded ? "折りたたむ" : "全文を表示"}</button>}
   </>;
@@ -61,7 +75,8 @@ function shortcut(event: KeyboardEvent<HTMLTextAreaElement>, save: () => void) {
   }
 }
 
-export function Memos({ initial, projects, close }: {
+export function Memos({ initial, projects, close, actions, onDirty }: {
+  actions: MemoActions; onDirty?: (value: boolean) => void;
   initial: string; projects: Project[]; close: () => void;
 }) {
   const [scope, setScope] = useState(initial);
@@ -74,12 +89,13 @@ export function Memos({ initial, projects, close }: {
   const [busy, setBusy] = useState(false);
   const [message, report] = useState("");
   const [error, warn] = useState("");
+  const [currentEdit, showCurrent] = useState<Memo | null>();
   const [moved, setMoved] = useState<Destination>();
   const [discard, confirmDiscard] = useState(false);
   const [retry, reload] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const path = "memos" + (scope ? "/" + scope : "");
+  const read = useEffectEvent(actions.list);
   const options = [{ id: "", name: "全体メモ" }, ...projects.filter(p => !p.id.startsWith("repo_pending_")).map(p => ({
     id: p.id, name: p.name + (p.monitoring ? "" : "（停止）"),
   }))];
@@ -97,6 +113,8 @@ export function Memos({ initial, projects, close }: {
   }, [items, query]);
 
   useLayoutEffect(() => { input.current?.focus(); }, []);
+  useLayoutEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
+  useLayoutEffect(() => () => onDirty?.(false), [onDirty]);
   useEffect(() => {
     if (!dirty) return;
     const preventLoss = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -107,13 +125,14 @@ export function Memos({ initial, projects, close }: {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    api<Memo[]>(path, undefined, "GET", signal).then(data => {
+    read(scope || null, signal).then(data => {
       if (!signal.aborted) setItems(data);
     }).catch(e => { if (!signal.aborted) warn(e.message); });
     return () => controller.abort();
-  }, [path, retry]);
+  }, [scope, retry]);
 
   function resetAction() {
+    showCurrent(undefined);
     select(undefined);
     setMoved(undefined);
     report("");
@@ -140,11 +159,19 @@ export function Memos({ initial, projects, close }: {
     setMoved(undefined);
     try {
       const target = item ? { id: item.id, revision: item.revision } : {};
-      setItems(await api<Memo[]>(path, { ...command, ...target }));
+      setItems(await actions.change(scope || null, { ...command, ...target }));
       select(undefined);
+      showCurrent(undefined);
       return true;
     } catch (e) {
       warn((e as Error).message);
+      if (item && editing) {
+        const latest = await actions.list(scope || null, new AbortController().signal).catch(() => undefined);
+        if (latest) {
+          const found = latest.find(m => m.id === item.id);
+          if (found?.revision !== item.revision) showCurrent(found ?? null);
+        }
+      }
       return false;
     } finally { setBusy(false); }
   }
@@ -157,7 +184,7 @@ export function Memos({ initial, projects, close }: {
     input.current?.focus();
   }
   async function update(item: Memo) {
-    if (edit.trim() && await save({ action: "edit", body: edit }, item)) report("保存しました");
+    if (currentEdit === undefined && edit.trim() && await save({ action: "edit", body: edit }, item)) report("保存しました");
   }
   async function copy(item: Memo) {
     resetAction();
@@ -222,14 +249,22 @@ export function Memos({ initial, projects, close }: {
             <button className="warning" onClick={() => select({ id, mode: "delete" })}><Trash2 />削除</button>
           </div>}
           {mode === "edit" ? <div className="memo-edit">
+            {currentEdit !== undefined && <div className="notice">
+              {currentEdit ? <>現在の版 {currentEdit.revision}<pre>{currentEdit.body}</pre></> : "元のメモは移動または削除されました。"}
+              <button type="button" className="memo-text" disabled={busy || !!draft} onClick={() => {
+                write(edit);
+                resetAction();
+                input.current?.focus();
+              }}>新しいメモの入力欄に移す</button>
+            </div>}
             <textarea autoFocus rows={5} aria-label="メモを編集" readOnly={busy} value={edit}
               onChange={e => revise(e.target.value)} onKeyDown={e => shortcut(e, () => update(item))} />
             <div className="memo-row">
               {edit.length > 3800 && <small className={edit.length > 4000 ? "warning" : ""}>{edit.length} / 4,000</small>}
               <button disabled={busy} onClick={resetAction}>キャンセル</button>
-              <button className="primary" disabled={busy || !edit.trim()} onClick={() => update(item)}>保存</button>
+              <button className="primary" disabled={busy || currentEdit !== undefined || !edit.trim()} onClick={() => update(item)}>保存</button>
             </div>
-          </div> : <MemoBody body={body} />}
+          </div> : <MemoBody body={body} open={actions.open} />}
           {mode === "move" && <div className="memo-tools">
             <Scope label="移動先" options={others} value={destination} change={move} disabled={busy} />
             <button disabled={busy} onClick={resetAction}>キャンセル</button>

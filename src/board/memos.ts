@@ -9,7 +9,7 @@ const scope = repositoryId.nullable();
 const body = z.string().max(4000).refine(value =>
   value.isWellFormed() && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value) && safeSubject(value) !== null);
 const target = { id: z.uuid(), revision: z.int().positive() };
-const command = z.discriminatedUnion("action", [
+export const memoCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("add"), body }),
   z.strictObject({ action: z.literal("edit"), ...target, body }),
   z.strictObject({ action: z.literal("pin"), ...target, pinned: z.boolean() }),
@@ -26,17 +26,17 @@ export function memoStore(db: DatabaseSync, now: () => number) {
     return id;
   }
 
-  function list(source: string | null): Memo[] {
+  function list(source: string | null, limit = -1, offset = 0): Memo[] {
     return db.prepare(`SELECT id, body, pinned, updated_at, revision FROM memos WHERE repo_id IS ?
-      ORDER BY pinned DESC, updated_at DESC, rowid DESC`).all(project(source)).map(row => ({
+      ORDER BY pinned DESC, updated_at DESC, rowid DESC LIMIT ? OFFSET ?`).all(project(source), limit, offset).map(row => ({
         id: String(row.id), body: String(row.body), pinned: Boolean(row.pinned),
         updatedAt: String(row.updated_at), revision: Number(row.revision),
       }));
   }
 
-  function change(source: string | null, input: unknown) {
+  function change(source: string | null, input: unknown, limit = -1) {
     const id = project(source);
-    const data = command.parse(input);
+    const data = memoCommand.parse(input);
     const at = new Date(now()).toISOString();
     if (data.action === "add") {
       db.prepare("INSERT INTO memos(id, repo_id, body, updated_at) VALUES(?,?,?,?)").run(randomUUID(), id, data.body, at);
@@ -52,7 +52,7 @@ export function memoStore(db: DatabaseSync, now: () => number) {
         db.prepare("DELETE FROM memos" + where).run(...key);
       if (!result.changes) throw new RequestError(409, "メモが変更または削除されています。メモを開き直してください。");
     }
-    return list(id);
+    return list(id, limit);
   }
 
   return { list, change };

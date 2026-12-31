@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import type { BoardRow, Detail } from "../../board/model.ts";
+import type { BoardRow, Detail, Memo } from "../../board/model.ts";
+import type { MemoActions } from "../../ui/Memos.tsx";
+import type { StorageActions } from "../../ui/Storage.tsx";
 import type { ReadCommits } from "../../ui/GitHistory.tsx";
 import type { ProgressActions } from "../../ui/Progress.tsx";
 import type { ProjectActions } from "../../ui/Projects.tsx";
@@ -17,9 +19,9 @@ export async function command<T>(op: string, input: object): Promise<T> {
   catch (e) { throw new Error(message(e)); }
 }
 
-export function operations(board: Places | undefined, reload: () => void) {
+export function operations(board: Places | undefined, reload: () => void, row: BoardRow | undefined) {
   const generation = board?.generation;
-  async function configure(op: "add_project" | "edit_project", args: object) {
+  async function configure(op: "add_project" | "edit_project" | "set_retention" | "set_inactivity" | "erase_records", args: object) {
     if (!board) throw new Error("監視の復帰を待ってください。");
     try { await command(op, { generation, revision: board.revision, ...args }); }
     finally { reload(); }
@@ -41,17 +43,49 @@ export function operations(board: Places | undefined, reload: () => void) {
     scope: typeof scope === "string" ? { project: scope }
       : { id: scope.worktreeId, head: scope.head, registration: scope.generation },
   });
-  async function update(op: "correct_report" | "change_link" | "change_question", input: object) {
+  async function update(op: "correct_report" | "change_link" | "change_question" | "archive_task" | "archive_place", input: object) {
     try { await command(op, { generation, ...input }); }
     finally { reload(); }
   }
   const progress: ProgressActions = {
-    archive: false,
+    archive: true,
     correct: (taskId, report) => update("correct_report", { taskId, report }),
-    link: (taskId, decision) => update("change_link", { taskId, decision }),
+    link: (taskId, decision) => "action" in decision && (decision.action === "archive" || decision.action === "undoArchive")
+      ? update("archive_task", { taskId, decision, place: row && placeOf(row) })
+      : update("change_link", { taskId, decision }),
     question: (worktreeId, change) => update("change_question", { worktreeId, ...change }),
   };
-  return { actions, read, progress };
+  const archive = (place: BoardRow, action: "archive" | "restore") =>
+    update("archive_place", { place: placeOf(place), action });
+  const storage: StorageActions = {
+    retain: retention => configure("set_retention", { retention }),
+    threshold: days => configure("set_inactivity", { days }),
+    preview: project => command("preview_erasure", { generation, project }),
+    erase: (project, confirmation) => configure("erase_records", { project, confirmation }),
+  };
+  return { actions, read, progress, archive, storage };
+}
+
+const openMemoLink = (href: string) => invoke<void>("open_memo_link", { href });
+
+export function memoActions(generation: string): MemoActions {
+  // 本文が長い場合も、保存後の一覧だけが通信上限を超えて失敗表示にならないようにする。
+  async function load(project: string | null, signal?: AbortSignal, change?: object) {
+    const result: Memo[] = [];
+    for (;;) {
+      signal?.throwIfAborted();
+      const page = change && !result.length
+        ? await command<Memo[]>("change_memo", { generation, project, change })
+        : await command<Memo[]>("list_memos", { generation, project, offset: result.length });
+      result.push(...page);
+      if (page.length < 100) return result;
+    }
+  }
+  return {
+    list: load,
+    change: (project, change) => load(project, undefined, change),
+    open: openMemoLink,
+  };
 }
 
 export function useMonitor(history: boolean, settings: () => void) {

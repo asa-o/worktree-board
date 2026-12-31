@@ -6,6 +6,7 @@ import { lockWriter, openBoard } from "../git/database.ts";
 import { databasePath } from "../git/storage.ts";
 import { reader } from "../git/read.ts";
 import { agentSettings } from "./integration.ts";
+import { backups } from "./backups.ts";
 import { windowsFile } from "./paths.ts";
 import { envelope, maxRequest, maxResponse, request, version, type Place, type Places } from "./protocol.ts";
 
@@ -48,6 +49,7 @@ async function run() {
   using db = openBoard(path);
   const git = reader();
   const service = boardService(db, config, git, { root: file + ".hooks" });
+  const copies = backups(path, config);
   const agents = agentSettings(file);
   const generation = randomUUID();
   let sequence = 0, revision = 0;
@@ -134,6 +136,59 @@ async function run() {
           case "change_question":
             service.changeQuestion(args.worktreeId, { questionId: args.questionId, handled: args.handled });
             break;
+          case "list_memos":
+            result = service.memos.list(args.project, 100, args.offset);
+            break;
+          case "change_memo":
+            result = service.memos.change(args.project, args.change, 100);
+            break;
+          case "archive_task": {
+            const { row, undoArchive } = checked(args.place);
+            if (row.snapshot.worktreeId !== args.decision.worktreeId ||
+                (args.decision.action === "archive" ? row.archived || row.progress?.task?.taskId !== args.taskId
+                  : args.decision.action !== "undoArchive" || undoArchive?.taskId !== args.taskId ||
+                    undoArchive.key !== args.decision.historyKey)) {
+              throw new RequestError(409, "保管する作業が変わりました。");
+            }
+            await service.changeLink(args.taskId, args.decision, args.place);
+            break;
+          }
+          case "archive_place":
+            checked(args.place);
+            service.changeArchive(args.place.id, { action: args.action });
+            break;
+          case "set_retention":
+            service.keep(args.retention);
+            revision++;
+            break;
+          case "set_inactivity":
+            service.setInactivity({ days: args.days });
+            revision++;
+            break;
+          case "preview_erasure":
+            result = service.removal(args.project);
+            break;
+          case "erase_records":
+            service.removal(args.project, { confirmation: args.confirmation });
+            revision++;
+            break;
+          case "list_backups":
+            result = copies.list();
+            break;
+          case "create_backup":
+            result = copies.create();
+            break;
+          case "restore_backup":
+            result = copies.restore(args.backup);
+            break;
+          case "preview_cleanup": {
+            const ids = args.places.map(place => checked(place).row.id);
+            result = await service.cleanup("preview", { ids, mode: args.mode, historyKey: args.historyKey });
+            break;
+          }
+          case "confirm_cleanup":
+            result = await service.cleanup("remove", args.approval);
+            break;
           case "read_place":
             result = checked(args);
             break;
@@ -155,7 +210,8 @@ async function run() {
       } catch (e) {
         const error = e instanceof RequestError && e.status === 409 ? (op === "list_commits" ? "history_changed" : "conflict") :
           e instanceof RequestError && e.status === 404 ? "missing" :
-          op === "preview_integration" || op === "apply_integration" ? "integration" : "failed";
+          op === "preview_integration" || op === "apply_integration" ? "integration" :
+          op.endsWith("_backup") || op === "list_backups" ? "backup" : "failed";
         ok = send({ id, error });
       }
       if (!ok) await once(process.stdout, "drain");

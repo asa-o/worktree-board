@@ -1,5 +1,6 @@
 import { fromLocal } from "../board-view/model.ts";
-import { ListRow, Metric } from "../board-view/List.tsx";
+import { CandidateBar } from "./Cleanup.tsx";
+import { Labels, ListRow, Metric } from "../board-view/List.tsx";
 import { Activity, CheckCircle2, FolderMinus, GitBranch, GitMerge, History, LayoutGrid, ListFilter, Plus, Search, TriangleAlert, X } from "lucide-react";
 import type { Board, BoardRow, Project } from "../board/model.ts";
 import { ActivityCell } from "./Activity.tsx";
@@ -78,8 +79,34 @@ export function Row({ row, project, selected, choose }: {
   </ListRow>;
 }
 
-export function Empty({ board, filters, reset, register, canRemove = true }: {
-  canRemove?: boolean;
+export function PlaceRows({ view, history, candidates, selected, choose, picked, check, review }: {
+  view: View; history: boolean; candidates: boolean; selected: string | null | undefined; choose: (id: string) => void;
+  picked: string[]; check: (ids: string[]) => void; review: () => void;
+}) {
+  return <>
+    {candidates && view.rows.length > 0 && <CandidateBar ids={view.rows.map(row => row.id)} checked={picked} change={check}
+      review={review} />}
+    <Labels candidates={candidates} history={history} />
+    <div className="rows" aria-label="作業場所の一覧">
+      {view.rows.map(row => {
+        const project = view.projects.get(row.projectId)!;
+        const line = <Row key={row.id} row={row} project={project} selected={row.id === selected} choose={choose} />;
+        if (!candidates) return line;
+        const marked = picked.includes(row.id);
+        return <div key={row.id} className="candidate-row">
+          <label className="cleanup-check">
+            <input type="checkbox" aria-label={project.name + " の " + (row.snapshot.branch ?? row.snapshot.path) + " を選択"}
+              checked={marked} disabled={!marked && picked.length >= 100}
+              onChange={() => check(marked ? picked.filter(id => id !== row.id) : [...picked, row.id])} />
+          </label>
+          {line}
+        </div>;
+      })}
+    </div>
+  </>;
+}
+
+export function Empty({ board, filters, reset, register }: {
   board: Board; filters: Filters; reset: () => void; register: () => void;
 }) {
   if (board.scanning && !board.rows.length) return <div className="empty">Git を走査しています…</div>;
@@ -94,7 +121,7 @@ export function Empty({ board, filters, reset, register, canRemove = true }: {
     <ListFilter /><h2>条件に一致する作業場所はありません</h2>
     {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
     {filters.category === "取り込み待ち" && <p>取り込み待ちの報告があり、まだ履歴内と確認できない場所を表示します。</p>}
-    {filters.category === "削除候補" && <p>完了報告と先端が一致し、取り込み済みで変更がなく、稼働の停止を確認できた追加ワークツリーが対象です。{canRemove && "候補外でも詳細から個別に確認できます。"}</p>}
+    {filters.category === "削除候補" && <p>完了報告と先端が一致し、取り込み済みで変更がなく、稼働の停止を確認できた追加ワークツリーが対象です。候補外でも詳細から個別に確認できます。</p>}
     <button className="secondary" onClick={reset}><X />絞り込みを解除</button>
   </div>;
 }

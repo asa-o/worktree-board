@@ -63,11 +63,13 @@ export function Override({ project, row, save, busy }: { project: Project; row: 
 export const emptyRegistration = { path: "", name: "", target: "", localOnly: false };
 type Draft = typeof emptyRegistration;
 
-export function Registration({ busy, initial, dismiss, actions }: {
+export function Registration({ busy, initial, dismiss, actions, onDirty }: {
+  onDirty?: (value: boolean) => void;
   busy: boolean; actions: ProjectActions;
   initial: Draft; dismiss: (draft: Draft) => void;
 }) {
   const [draft, setDraft] = useState(initial);
+  useLayoutEffect(() => { onDirty?.(Object.values(draft).some(Boolean)); }, [draft, onDirty]);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
   const [picker, setPicker] = useState<AbortController>();

@@ -217,7 +217,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     return result;
   }
 
-  async function changeLink(id: string, input: unknown) {
+  async function changeLink(id: string, input: unknown, expected?: { head: string | null; registration: number | null }) {
     if (cleaning) throw new RequestError(409, "削除対象を確認中です。");
     const command = association.parse(input);
     const place = command.worktreeId;
@@ -230,7 +230,8 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       const current = findRow(place);
       const s = current.snapshot;
       const project = state.projects.find(p => p.id === current.projectId && p.monitoring);
-      if (!project || current.archived || s.presence !== "registered" || !s.head || s.path !== row.snapshot.path) {
+      if ((expected && (expected.head !== s.head || expected.registration !== s.generation)) ||
+          !project || current.archived || s.presence !== "registered" || !s.head || s.path !== row.snapshot.path) {
         throw new RequestError(409, "登録中のワークツリーを確認できません。再取得してください。");
       }
       const digest = await archiveDigest(git, s.path, s.changes).catch(() => null);

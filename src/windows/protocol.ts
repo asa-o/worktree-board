@@ -1,11 +1,13 @@
 import { z } from "zod";
 import type { Board } from "../board/model.ts";
 import { registration, update } from "../board/service.ts";
-import { association } from "../progress/store.ts";
+import { memoCommand } from "../board/memos.ts";
+import { cleanupApproval } from "../board/removal.ts";
+import { association, historyKey } from "../progress/store.ts";
 import { boardReport, repositoryId, source, taskId, worktreeId } from "../contracts.ts";
-import { oid } from "../git/model.ts";
+import { inactivityDays, retention, oid } from "../git/model.ts";
 
-export const version = 3;
+export const version = 4;
 export const maxRequest = 32 * 1024;
 export const maxResponse = 4 * 1024 * 1024;
 const base = { version: z.literal(version), id: z.int().positive() };
@@ -48,6 +50,34 @@ export const request = z.discriminatedUnion("op", [
   z.strictObject({ ...base, op: z.literal("change_question"), args: z.strictObject({
     generation, worktreeId, questionId: z.string().regex(/^[0-9a-f]{64}$/), handled: z.boolean(),
   }) }),
+  z.strictObject({ ...base, op: z.literal("list_memos"), args: z.strictObject({
+    generation, project: repositoryId.nullable(), offset: z.int().nonnegative().multipleOf(100).optional(),
+  }) }),
+  z.strictObject({ ...base, op: z.literal("change_memo"), args: z.strictObject({
+    generation, project: repositoryId.nullable(), change: memoCommand,
+  }) }),
+  z.strictObject({ ...base, op: z.literal("archive_task"), args: z.strictObject({
+    generation, taskId, place: z.strictObject(location),
+    decision: association.refine(v => v.action === "archive" || v.action === "undoArchive"),
+  }) }),
+  z.strictObject({ ...base, op: z.literal("archive_place"), args: z.strictObject({
+    generation, place: z.strictObject(location), action: z.enum(["archive", "restore"]),
+  }) }),
+  z.strictObject({ ...base, op: z.literal("set_retention"), args: z.strictObject({ generation, revision, retention }) }),
+  z.strictObject({ ...base, op: z.literal("set_inactivity"), args: z.strictObject({ generation, revision, days: inactivityDays }) }),
+  z.strictObject({ ...base, op: z.literal("preview_erasure"), args: z.strictObject({ generation, project: repositoryId }) }),
+  z.strictObject({ ...base, op: z.literal("erase_records"), args: z.strictObject({
+    generation, revision, project: repositoryId, confirmation: z.string().regex(/^[0-9a-f]{64}$/),
+  }) }),
+  z.strictObject({ ...base, op: z.literal("list_backups"), args: z.strictObject({ generation }) }),
+  z.strictObject({ ...base, op: z.literal("create_backup"), args: z.strictObject({ generation, revision }) }),
+  z.strictObject({ ...base, op: z.literal("restore_backup"), args: z.strictObject({ generation, backup: z.uuid() }) }),
+  z.strictObject({ ...base, op: z.literal("preview_cleanup"), args: z.strictObject({
+    generation, mode: z.enum(["single", "candidates"]), historyKey: historyKey.optional(),
+    places: z.array(z.strictObject({ ...location, id: worktreeId })).min(1).max(100),
+  }).refine(v => (v.mode === "single" ? v.places.length === 1 : !v.historyKey) &&
+    new Set(v.places.map(p => p.id)).size === v.places.length) }),
+  z.strictObject({ ...base, op: z.literal("confirm_cleanup"), args: z.strictObject({ generation, approval: cleanupApproval }) }),
   z.strictObject({ ...base, op: z.literal("shutdown"), args: empty }),
 ]);
 
