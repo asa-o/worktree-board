@@ -105,7 +105,7 @@ for (const separate of [false, true]) test(`T09〜T12 ${separate ? "別" : "同�
     service.changes.on("change", (ids?: string[]) => c.change(ids));
     const label = () => [name, c.status().message, c.status().state, c.status().reports[0]?.state].join(" ");
     return {
-      choices, state: () => c.status(), command: (op: Operation) => c.command(op), prompts: () => prompts,
+      choices, state: () => c.status(), device: () => c.device(), command: (op: Operation) => c.command(op), prompts: () => prompts,
       async run(op: Operation) {
         await until(() => !c.status().busy, label);
         await c.command(op);
@@ -220,6 +220,8 @@ for (const separate of [false, true]) test(`T09〜T12 ${separate ? "別" : "同�
     assert.ok(b.state().registered && !b.state().enabled);
     assert.equal(b.state().deviceName, "RENAMED-PC");
     assert.equal(b.state().choices?.name, "ノート");
+    assert.deepEqual(b.device(), { pc: notebook.pc, generation: notebook.generation, name: "ノート",
+      projects: [{ slot: notebook.slot, project: b.choices.projects[0]!.project }] });
     await b.run({ action: "resume" });
     await b.sent();
     const previous = submissions;

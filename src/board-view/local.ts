@@ -16,13 +16,13 @@ export function comparisonState(row: Snapshot) {
   return isTargetBranch(row) && row.integration.state === "same" ? "reference" : row.integration.state;
 }
 
-const comparisonLabels = { ...labels, reference: "基準ブランチ", bare: "bare 管理元" };
+export const comparisonLabels = { ...labels, reference: "基準ブランチ", bare: "bare 管理元" };
 
 export function comparisonLabel(row: Snapshot) {
   return comparisonLabels[comparisonState(row)];
 }
 
-function integrated(state: ReturnType<typeof comparisonState>) {
+export function integrated(state: ReturnType<typeof comparisonState>) {
   return ["included", "mapped", "same"].includes(state);
 }
 

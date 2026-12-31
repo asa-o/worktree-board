@@ -12,6 +12,15 @@
 .desktop nav .project-actions { display: grid; }
 .desktop nav .project-actions button { justify-content: flex-start; }
 .desktop .mark { flex: none; }
+.desktop .caption, .desktop .head p, .desktop .inspector-head { overflow-wrap: anywhere; }
+.desktop .controls:has(.pc-filter) { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.desktop .controls:has(.pc-filter) .search { grid-column: 1 / 5; width: 100%; }
+.desktop .controls:has(.pc-filter) select { min-width: 0; width: 100%; max-width: none; text-overflow: ellipsis; }
+.desktop .pc-filter { color: var(--teal); font-weight: 600; background-color: var(--mint); }
+@media (max-width: 640px) {
+  .desktop .controls:has(.pc-filter) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desktop .controls:has(.pc-filter) .search { grid-column: 1 / -1; }
+}
 .desktop .nav-title { display: flex; align-items: center; justify-content: space-between; }
 .nav-title button { width: auto; }
 .device { margin-top: auto; border-top: 1px solid #355057; padding-top: 10px; }
@@ -83,7 +92,7 @@
   .desktop .settings .inactivity { grid-template-columns: 1fr; }
 }
 
-.shared .reader-label { color: var(--teal); background: var(--mint); font-size: 12px; padding: 4px 10px; border-radius: 16px; letter-spacing: 0; }
+.desktop .reader-label { color: var(--teal); background: var(--mint); font-size: 12px; padding: 4px 10px; border-radius: 16px; letter-spacing: 0; }
 .shared .machines small { display: block; color: #b5ced1; }
 .shared-from { color: var(--teal); font-weight: 600; }
 .shared .head .actions { flex-wrap: wrap; }

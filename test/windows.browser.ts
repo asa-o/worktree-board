@@ -11,7 +11,7 @@ import { detail, directory, event, graph, publication, sharedNotice } from "../s
 import type { SharedBoard } from "../src/windows/reader.ts";
 import type { Operation, Status } from "../src/windows/enrollment.ts";
 
-async function sample(t: TestContext, zoom = 1, activity: false | "questions" | "occupied" | "completed" = false) {
+async function sample(t: TestContext, zoom = 1, activity: false | "questions" | "occupied" | "completed" = false, registered = false) {
   const service = activity === "completed" ? samples(t, true, undefined, true) : samples(t, activity);
   const backups: { id: string; at: string }[] = [];
   const profile = mkdtempDisposableSync(join(tmpdir(), "wtb-windows-"));
@@ -71,6 +71,10 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     shared.slots.push({ ...base, pc, slot, name, view, online: true, source: "共有", problem: "",
       lastSeen: i === 2 ? "2026-12-30T23:54:00.000Z" : data.pulse.receivedAt });
   }
+  const own = shared.slots[0]!;
+  const device = registered ? { pc: own.pc, name: own.name, generation: own.generation,
+    projects: [{ slot: own.slot, project: service.list(false).projects.find(p => p.name === "旅の手帳")!.id }] } : undefined;
+  if (device) own.source = "共有停止中";
   await page.exposeFunction("sampleCommand", (op: string, input: {
     history?: boolean; id: string; scope?: { head: string }; generation: string;
     project: string | null; change: object; places: Place[]; offset: number;
@@ -79,7 +83,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     if (op === "open_memo_link") { opened.resolve(input); return; }
     if (op === "set_unsaved") return;
     if (op === "startup_status") return false;
-    if (op === "list_places") return { ...service.list(!!input.history), generation, sequence, git: true, revision: 0,
+    if (op === "list_places") return { ...service.list(!!input.history), generation, sequence, git: true, revision: 0, device,
       node: "24", sqlite: "3" };
     if (op === "pick_folder") return picks++ ? "D:/架空/新しい 旅" : null;
     if (op === "rescan") return;
@@ -494,10 +498,94 @@ test("T08 削除候補の選択と解除、無視ファイルと枝の選択、W
   assert.ok(await picks.first().isChecked());
 });
 
+test("通常の一覧に手元と他の PC を一度ずつ表示し、PC・検索・分類・プロジェクトを組み合わせる", async t => {
+  const { page, shared, calls } = await sample(t, 1, false, true);
+  const rows = page.locator(".rows button.row");
+  const pc = page.getByRole("combobox", { name: "PC", exact: true });
+  const remote = rows.filter({ hasText: "旅程の印刷プレビュー" });
+  await remote.waitFor();
+  assert.equal(await pc.inputValue(), "");
+  assert.deepEqual(await pc.locator("option").allTextContents(), ["すべての PC", "デスク（この PC）", "ノート", "作業室"]);
+  assert.equal(await rows.count(), 106);
+  assert.equal(await rows.filter({ hasText: "デスク（この PC）" }).count(), 104);
+  assert.equal(await rows.filter({ hasText: "旅程の並べ替え" }).count(), 0);
+  assert.match(await rows.last().innerText(), /通信途絶（前回値）/);
+  await remote.click();
+  await page.getByText("共有開始時", { exact: true }).waitFor();
+  assert.match(await page.locator("aside").innerText(), /閲覧専用/);
+  assert.equal(await page.locator("aside").getByRole("button", { name: /削除|訂正|メモ|履歴へ移す/ }).count(), 0);
+  await fits(page);
+  if (process.env.BOARD_PC_IMAGES === "1") await page.screenshot({ path: "docs/windows-pcs.png" });
+  const project = page.locator(".rail button").filter({ hasText: "旅の手帳" });
+  await project.click();
+  assert.equal(await rows.count(), 28);
+  await pc.selectOption({ label: "ノート" });
+  assert.equal(await rows.count(), 1);
+  assert.match(await rows.first().innerText(), /ノート/);
+  await page.getByRole("searchbox").fill("旅程");
+  await page.getByLabel("担当", { exact: true }).selectOption("codex");
+  assert.equal(await rows.count(), 0);
+  await page.getByLabel("担当", { exact: true }).selectOption("claude");
+  await remote.waitFor();
+  await page.getByLabel("作業段階").selectOption("awaiting_review");
+  assert.equal(await rows.count(), 1);
+  await page.getByRole("searchbox").fill("該当なし");
+  await page.getByText("絞り込みを解除").click();
+  assert.equal(await rows.count(), 106);
+  await pc.selectOption({ label: "デスク（この PC）" });
+  assert.equal(await rows.count(), 104);
+  await page.locator("aside").getByText("比較先を変更", { exact: true }).waitFor();
+  await pc.selectOption(shared.slots[2]!.pc);
+  assert.equal(await rows.count(), 1);
+  assert.match(await page.locator(".head").innerText(), /閲覧専用[\s\S]*最終受信/);
+  assert.match(await page.locator(".metrics").innerText(), /要確認\s*0\s*稼働中\s*0/);
+  await page.getByRole("button", { name: "再取得", exact: true }).click();
+  assert.ok(!calls.some(c => c.op === "rescan" || c.op === "manage_sharing"));
+  await page.reload();
+  await remote.waitFor();
+  assert.equal(await pc.inputValue(), "");
+  assert.equal(await rows.count(), 106);
+});
+
+test("通常の一覧で狭幅のPC切り替え、同名端末、前回値、失効後の手元への復帰を確認する", async t => {
+  const { page, shared, emit } = await sample(t, 1, false, true);
+  const rows = page.locator(".rows button.row");
+  const pc = page.getByRole("combobox", { name: "PC", exact: true });
+  await rows.nth(105).waitFor();
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  for (const width of [1201, 1024, 851, 720, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await fits(page);
+    if (width === 390 && process.env.BOARD_PC_IMAGES === "1") await page.screenshot({ path: "docs/windows-pcs-narrow.png" });
+    await pc.selectOption({ label: "ノート" });
+    assert.equal(await rows.count(), 1);
+    await rows.first().click();
+    await page.locator("aside h2").filter({ hasText: "旅程の印刷プレビュー" }).waitFor();
+    await fits(page);
+    await page.keyboard.press("Escape");
+    await page.locator(".row:focus").waitFor();
+    await pc.selectOption("");
+  }
+  const second = shared.slots[1]!;
+  const third = shared.slots[2]!;
+  third.name = second.name;
+  await emit("places-changed", { generation: "a", sequence: 22, ids: ["shared"] });
+  await pc.selectOption({ label: second.name + " · " + second.pc.slice(0, 8) });
+  assert.equal(await rows.count(), 1);
+  await rows.first().click();
+  shared.state = "権限失効";
+  shared.slots = [];
+  await emit("places-changed", { generation: "a", sequence: 23, ids: ["shared"] });
+  await page.getByText(/他の PC を表示できません/).waitFor();
+  assert.equal(await pc.inputValue(), "");
+  assert.equal(await rows.count(), 104);
+  assert.doesNotMatch(await page.locator("body").innerText(), /ノート|印刷プレビュー|乗り換え案内/);
+});
+
 test("T12・T13 全 PC の選択、前回値、時系列、2台の履歴、狭幅と失効時の消去", async t => {
   const { page, shared, emit, calls } = await sample(t);
   await page.getByRole("searchbox").fill(keyword);
-  await page.locator(".rail button").filter({ hasText: "全 PC" }).click();
+  await page.locator(".rail button").filter({ hasText: "共有一覧" }).click();
   await page.getByText("共有開始時", { exact: true }).waitFor();
   const rows = page.locator(".shared button.row");
   assert.equal(await rows.count(), 3);
@@ -529,10 +617,10 @@ test("T12・T13 全 PC の選択、前回値、時系列、2台の履歴、狭�
     await page.keyboard.press("Escape");
     await page.locator(".row:focus").waitFor();
   }
-  await page.getByRole("button", { name: "この PC", exact: true }).click();
+  await page.getByRole("button", { name: "通常表示", exact: true }).click();
   assert.equal(await page.getByRole("searchbox").inputValue(), keyword);
   await page.locator(".return-list").click();
-  await page.locator(".compact-bar").getByText("全 PC").click();
+  await page.locator(".compact-bar").getByText("共有一覧").click();
   await rows.first().click();
   shared.state = "権限失効";
   shared.slots = [];
@@ -544,7 +632,7 @@ test("T12・T13 全 PC の選択、前回値、時系列、2台の履歴、狭�
 
 test("T14 通知元と未読で絞り、発生時と現在を区別して該当する PC の行を開く", async t => {
   const { page, shared, emit, calls } = await sample(t);
-  await page.locator(".rail button").filter({ hasText: "全 PC" }).click();
+  await page.locator(".rail button").filter({ hasText: "共有一覧" }).click();
   const show = async () => {
     await page.getByRole("button", { name: "通知", exact: true }).click();
     await page.locator(".reader-notices article").nth(1).waitFor();

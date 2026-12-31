@@ -12,7 +12,13 @@
 
 [狭い画面の例](docs/board-narrow.png) ｜ [Firebase の導入と更新](docs/firebase-operations.md) ｜ [設定の配置と公開範囲](docs/firebase-environment.md)
 
-## Windows 版の「この PC」
+## Windows 版のワークツリー
+
+**0.1.5 から、起動時に全 PC の作業をまとめて表示します。** 手元の未共有の作業も残ります。検索欄の横の「すべての PC」で PC 名を選ぶと、その1台に絞れます。手元は「（この PC）」が目印です。狭い画面では検索欄の下にあります。
+
+![Windows 版の通常表示。手元の作業とノートの共有行が並び、ノートの報告を閲覧](docs/windows-pcs.png)
+
+[狭い画面の例](docs/windows-pcs-narrow.png) ｜ [表示範囲と絞り込み](docs/windows-w5.md)
 
 [登録と Git 履歴](docs/windows-w1.md) ｜ [稼働と進捗の設定](docs/windows-w2.md) ｜ [メモ・保管・削除と復旧](docs/windows-w3.md) ｜ [狭い画面の一覧](docs/windows-w1-narrow.png) ｜ [W0 のビルド手順](docs/windows-w0.md)
 
@@ -40,19 +46,19 @@ Windows x64 向けの常駐アプリで、手元の Git を確認できます。
 
 ![Windows 版の共有設定。PC の表示名の横に「Windows の名前を使う」があり、下に共有するプロジェクトが並ぶ](docs/windows-sharing.png)
 
-「全 PC」で、共有された作業を PC・プロジェクト・分類・検索で絞り込めます。通信が途絶えた PC の記録は「前回値」に残し、現在の稼働件数から外します。「Git 履歴」では同じプロジェクトの2台を比較できます。
+通常の一覧で PC・プロジェクト・分類・検索を組み合わせられます。他の PC の行は閲覧専用です。通信が途絶えた PC は「前回値」として扱い、現在の稼働件数から外します。共有した内容だけを見るときは「共有一覧」（旧「全 PC」）を開きます。「Git 履歴」では同じプロジェクトの2台を比較できます。
 
-Windows 専用の接続先と閲覧許可が必要です。共有オフでも「全 PC」を閲覧できます。既存 Web 版の共有データは表示しません。[共有の状況](docs/windows-w4.md) ｜ [閲覧の設定と検証範囲](docs/windows-w5.md) ｜ [狭い画面](docs/windows-w5-narrow.png)
+Windows 専用の接続先と閲覧許可が必要です。自分の送信がオフでも他の PC の共有内容を閲覧できます。既存 Web 版の共有データは表示しません。[共有の状況](docs/windows-w4.md) ｜ [閲覧の設定と検証範囲](docs/windows-w5.md) ｜ [狭い画面](docs/windows-w5-narrow.png)
 
-![Windows 版の全 PC で、架空の3台の稼働と受信状態、レビュー待ちの作業を表示](docs/windows-w5.png)
+![Windows 版の共有一覧で、架空の3台の稼働と受信状態、レビュー待ちの作業を表示](docs/windows-w5.png)
 
-「全 PC」から「通知」を開くと、通知元と未読で履歴を絞り込めます。発生時の報告と直近の共有内容を見比べて、「一覧で開く」で同じ PC の作業場所に移動できます。OS 通知と既読の変更は開発中です。[通知の試験と対応状況](docs/windows-w6.md) ｜ [狭い画面](docs/windows-w6-narrow.png)
+「共有一覧」から「通知」を開くと、通知元と未読で履歴を絞り込めます。発生時の報告と直近の共有内容を見比べて、「一覧で開く」で同じ PC の作業場所に移動できます。OS 通知と既読の変更は開発中です。[通知の試験と対応状況](docs/windows-w6.md) ｜ [狭い画面](docs/windows-w6-narrow.png)
 
 ![Windows 版で架空の検証失敗とレビュー待ちの履歴を直近の共有内容と比較](docs/windows-w6.png)
 
 ### 完成時の画面案
 
-「この PC」と「全 PC」を一つのウィンドウで切り替える設計です。Android は Kotlin で共有内容を閲覧する予定です。
+以下は当初の画面案です。現在の Windows 版は通常の一覧で PC を絞り込めます。Android は Kotlin で共有内容を閲覧する予定です。
 
 [Windows の機能と構成](docs/windows-app.md) ｜ [Firestore と Android](docs/windows-sync.md) ｜ [実装順と受け入れ試験](docs/windows-plan.md)
 

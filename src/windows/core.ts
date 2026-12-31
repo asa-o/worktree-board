@@ -142,7 +142,7 @@ async function run() {
             const sharingState = sharing.status();
             result = { ...service.list(args.history ?? false), generation, sequence, revision, git: available,
               node: process.versions.node, sqlite: process.versions.sqlite ?? "不明", sharing: sharingState.state,
-              setup: sharingState.ready && !sharingState.registered } satisfies Places;
+              device: sharing.device(), setup: sharingState.ready && !sharingState.registered } satisfies Places;
             break;
           }
           case "rescan":

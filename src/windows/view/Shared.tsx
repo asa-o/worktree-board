@@ -9,15 +9,17 @@ import { clock, stamp } from "../../board-view/time.ts";
 import { fieldLabels } from "../../cloud-contract/labels.ts";
 import type { Extra } from "../../cloud-contract/progress.ts";
 import { reasons } from "../../git/labels.ts";
-import type { History, SharedBoard, SharedSlot } from "../reader.ts";
+import type { History, SharedBoard } from "../reader.ts";
 import type { Portion, ReaderAction } from "../viewer.ts";
+import { deviceName, entries, matchesShared, normalize, type Entry } from "./sharedRows.ts";
 import { freshness } from "../freshness.ts";
 import { command } from "./monitor.ts";
 import { Comparison, SharedGraph } from "./SharedGraph.tsx";
 import { SharedNotices } from "./SharedNotices.tsx";
 
-function useReader(generation: string, active: boolean, change: number) {
-  const [board, setBoard] = useState<SharedBoard>();
+export function useReader(generation: string, active: boolean, change: number) {
+  const [data, setBoard] = useState<{ generation: string; value: SharedBoard }>();
+  const board = data?.generation === generation ? data.value : undefined;
   const [error, warn] = useState(false);
   const [now, time] = useState(0);
   const [front, show] = useState(!document.hidden);
@@ -51,11 +53,11 @@ function useReader(generation: string, active: boolean, change: number) {
         data.slots.push(...part.slots);
       }
       if (id !== serial.current) return;
-      setBoard(data);
+      setBoard({ generation, value: data });
       warn(false);
       const update = () => time(data.now + performance.now() - at);
       update();
-      tick = setInterval(update, 1000);
+      if (data.slots.length) tick = setInterval(update, 1000);
     }
     void load().catch(() => { if (id === serial.current) { setBoard(undefined); warn(true); } });
     return () => { serial.current++; clearInterval(tick); };
@@ -64,21 +66,7 @@ function useReader(generation: string, active: boolean, change: number) {
 }
 
 const initial = { pc: "", group: "", query: "", category: "すべて", scope: scopes[0] as string, order: orders[0] as string };
-const normalize = (s: string) => s.normalize("NFKC").toLowerCase();
 const presence = { registered: "登録中", unavailable: "取得不可", missing: "所在要確認" };
-function entries(slots: SharedSlot[], now: number) {
-  return slots.flatMap(slot => {
-    const source = freshness(slot, now);
-    const fresh = source === "同期済み" || source === "この PC";
-    if (!slot.view || Date.parse(slot.view.expiresAt) <= now) return [];
-    return slot.view.rows.map(row => {
-      const value = fromShared(slot.pc, slot.slot, row);
-      const key = [slot.generation, slot.epoch, value.key].join("/");
-      return { key, value, slot, row, source, fresh, version: slot.view!.version };
-    });
-  });
-}
-type Entry = ReturnType<typeof entries>[number];
 const categories = [
   { name: "すべて", Icon: LayoutGrid, match: () => true },
   { name: "要確認", Icon: TriangleAlert, match: (e: Entry) => e.fresh && e.value.priority < 5 },
@@ -87,10 +75,10 @@ const categories = [
   { name: "前回値", Icon: Monitor, match: (e: Entry) => !e.fresh },
 ];
 
-export function Shared({ generation, active, change, wide, back }: {
-  generation: string; active: boolean; change: number; wide: boolean; back: () => void;
+export function Shared({ generation, active, reader, wide, back }: {
+  generation: string; active: boolean; reader: ReturnType<typeof useReader>; wide: boolean; back: () => void;
 }) {
-  const { board, now, error, action } = useReader(generation, active, change);
+  const { board, now, error, action } = reader;
   const [f, filter] = useState(initial);
   const [selected, choose] = useState<string | null>();
   const [mode, setMode] = useState<"list" | "graph" | "notices">("list");
@@ -99,17 +87,13 @@ export function Shared({ generation, active, change, wide, back }: {
   const motion = useMotion(active);
   const last = useRef(f);
   const returning = useRef("");
-  const slots = board?.slots ?? [];
+  const slots = active ? board?.slots ?? [] : [];
   const devices = new Map(slots.map(s => [s.pc, s.name]));
   const groups = new Map(slots.map(s => [s.group, s.project]));
   const rows = entries(slots, now);
   const words = normalize(f.query).trim().split(/\s+/);
-  const pool = rows.filter(({ slot: s, value: v, row: r }) => {
-    const text = normalize([s.name, s.project, ...Object.values(r.text ?? {}), stages[v.stage], results[v.verification],
-      gitLabels[v.git], v.reason, ...v.activity.flatMap(a => [products[a.source], states[a.state]])].join(" "));
-    return (!f.pc || s.pc === f.pc) && (!f.group || s.group === f.group) &&
-      (f.scope === "すべて" || v.git !== "bare" && v.main === (f.scope === "メインのみ")) && words.every(w => text.includes(w));
-  });
+  const pool = rows.filter(e => (!f.pc || e.slot.pc === f.pc) && (!f.group || e.slot.group === f.group) &&
+    matchesShared(e, f.scope, words));
   const match = pool.filter(categories.find(c => c.name === f.category)!.match).sort((a, b) =>
     (f.order === orders[0] ? Number(b.fresh) - Number(a.fresh) : 0) || compare(a.value, b.value, f.order));
   const entry = rows.find(r => r.key === selected);
@@ -141,12 +125,9 @@ export function Shared({ generation, active, change, wide, back }: {
   const close = () => { returning.current = selected ?? ""; choose(null); showTree(false); };
   const state = board?.state;
   const reading = state === "受信中" || state === "切断";
-  const pcName = (pc: string) => {
-    const name = devices.get(pc);
-    return [...devices.values()].filter(n => n === name).length > 1 ? name + " · " + pc.slice(0, 8) : name!;
-  };
+  const pcName = (pc: string) => deviceName(devices, pc);
   const latest = slots.flatMap(s => s.view ? [s.view.receivedAt] : []).sort().at(-1);
-  const toLocal = <button onClick={back}><ArrowLeft />この PC</button>;
+  const toLocal = <button onClick={back}><ArrowLeft />通常表示</button>;
   const navigate = (value: typeof mode) => { setMode(value); showTree(false); };
   function openNotice(slot: string, place: string) {
     const row = rows.find(e => e.slot.slot === slot && e.row.placeId === place);
@@ -160,7 +141,7 @@ export function Shared({ generation, active, change, wide, back }: {
     if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing && selected &&
         mode === "list" && e.target !== document.getElementById("shared-search")) close();
   }}>
-    <div className="rail" inert={narrow && !!reading}><nav aria-label="全 PC のメニュー">
+    <div className="rail" inert={narrow && !!reading}><nav aria-label="共有一覧のメニュー">
       <Brand />
       <div>
         <button aria-pressed={mode === "list"} onClick={() => navigate("list")}><GitBranch />ワークツリー</button>
@@ -188,7 +169,7 @@ export function Shared({ generation, active, change, wide, back }: {
     </div>
     <main>
       <div className="head" inert={narrow && !!reading}>
-        <div><h1>全 PC <span className="reader-label">閲覧専用</span></h1>
+        <div><h1>共有一覧 <span className="reader-label">閲覧専用</span></h1>
           <p>{reading ? comparePCs ? "Git 履歴の比較" : notices ? "通知" : "共有されたワークツリー" : "この PC の監視と共有の閲覧は別々に使えます。"}</p>
         </div>
         {reading && <div className="actions">
@@ -201,8 +182,8 @@ export function Shared({ generation, active, change, wide, back }: {
         <h2 role="status">{error ? "閲覧情報を取得できません" : state === "未設定" ? "全 PC の接続先が未設定です" :
           state === "権限失効" ? "閲覧許可を確認してください" : state === "更新が必要" ? "対応する版に更新してください" :
           state === "ログイン前" ? "共有した作業を確認する" : state === "認証失敗" ? "ログインできませんでした" : state ?? "接続を確認中…"}</h2>
-        <p>{state === "未設定" ? "「この PC」に戻り、「共有設定」で登録済み PC の接続設定を取り込んでください。" :
-          state === "権限失効" ? "追加 PC の場合は「この PC」の「共有設定」で申請状況を確認してください。所有者の承認と端末登録が必要です。" :
+        <p>{state === "未設定" ? "「通常表示」に戻り、「共有設定」で登録済み PC の接続設定を取り込んでください。" :
+          state === "権限失効" ? "追加 PC の場合は「通常表示」の「共有設定」で申請状況を確認してください。所有者の承認と端末登録が必要です。" :
           "所有者または追加 PC 用に指定した Google アカウントを使います。ログインは共有設定と共通で、この Windows ユーザーに保存されます。"}</p>
         <div className="actions">
           {state === "ログイン前" || state === "認証失敗" ? <button className="primary" onClick={() => action("login")}>Google でログイン</button> :
@@ -237,48 +218,64 @@ export function Shared({ generation, active, change, wide, back }: {
               </div>
               <ListInfo {...motion} count={match.length} total={rows.length} selected={f.scope} choose={scope => filter({ ...f, scope })} />
               <Labels />
-              {match.map(({ value: v, key, slot, row, source, fresh }) => <ListRow key={key} id={key} value={v} shared
-                selected={selected === key} project={slot.project} caption={<span className={fresh ? "shared-from" : "warning"}>
-                  {pcName(slot.pc)} · {source}{!fresh && source !== "前回値" && "（前回値）"}</span>}
-                choose={() => { choose(key); showTree(false); }}>
-                <span className="activity">
-                  {v.activity.map((a, i) => <span className="activity-item" key={i}><span>{products[a.source]}</span>
-                    <SessionState state={a.state} archived={!fresh} />{a.count > 1 && "×" + a.count}</span>)}
-                  <span className={"stage " + v.stage}>{stages[v.stage]}</span><small>検証 {results[v.verification]}</small>
-                </span>
-                <span className="comparison"><GitResult status={v.git} /><small>{row.text?.target && "→ " + row.text.target}</small>
-                  <small>{presence[row.presence]}</small></span>
-                <span className="change">{v.changes ? <>
-                  <span className={v.changes.tracked + v.changes.untracked ? "warning" : ""}>
-                    {v.changes.conflicts ? "競合 " + v.changes.conflicts + "件" : v.changes.tracked + v.changes.untracked ?
-                      "変更 " + (v.changes.tracked + v.changes.untracked) + "件" : "変更なし"}</span>
-                  <small>追跡 {v.changes.tracked} ・ 未追跡 {v.changes.untracked}</small></> : "取得不可"}</span>
-              </ListRow>)}
+              {match.map(entry => <SharedRow key={entry.key} entry={entry} name={pcName(entry.slot.pc)}
+                selected={selected === entry.key} choose={() => { choose(entry.key); showTree(false); }} />)}
               {!match.length && <div className="empty"><h2>{slots.length ? "該当する作業はありません" : "共有されたプロジェクトはありません"}</h2>
                 <button className="link" onClick={() => filter(initial)}>絞り込みを解除</button></div>}
             </section>
-            {selected && <aside className="panel inspector" aria-label="作業場所の詳細" key={selected}>
-              {!wide && <button className="return-list" onClick={close}><ArrowLeft />一覧に戻る</button>}
-              <div className="inspector-head"><span>{entry && <><ProjectMark project={{ name: entry.slot.project }} />
-                {entry.slot.project}　/　{pcName(entry.slot.pc)}</>}</span>
-                <button className="icon" aria-label="詳細を閉じる" onClick={close}><X /></button></div>
-              {!entry ? <p>現在の共有一覧にこの場所はありません。</p> : <>
-                {!included && <p className="notice" role="status">現在は絞り込み対象外です。</p>}
-                <div className="inspector-switch">
-                  <button aria-pressed={!tree} onClick={() => showTree(false)}>詳細</button>
-                  <button aria-pressed={tree} onClick={() => showTree(true)}><GitGraph />Git ツリー</button>
-                </div>
-                <h2>{entry.value.title}</h2>
-                <small>{entry.source} · 最終受信 {stamp(entry.slot.view!.receivedAt)}</small>
-                {tree ? <SharedGraph key={entry.version} generation={generation} slot={entry.slot} now={now} placeId={entry.row.placeId} /> :
-                  <Details key={entry.version + entry.slot.source} generation={generation} entry={entry} now={now} />}
-              </>}
-            </aside>}
+            {selected && <SharedInspector key={selected} entry={entry} name={entry ? pcName(entry.slot.pc) : ""}
+              generation={generation} now={now} wide={wide} close={close} included={included} tree={tree} showTree={showTree} />}
           </div>
         </>}
       </>}
     </main>
   </div>;
+}
+
+export function SharedRow({ entry, name, selected, choose }: {
+  entry: Entry; name: string; selected: boolean; choose: () => void;
+}) {
+  const { value: v, key, slot, row, source, fresh } = entry;
+  return <ListRow id={key} value={v} shared
+    selected={selected} project={slot.project} caption={<span className={fresh ? "shared-from" : "warning"}>
+      {name} · {source}{!fresh && source !== "前回値" && "（前回値）"}</span>}
+    choose={choose}>
+    <span className="activity">
+      {v.activity.map((a, i) => <span className="activity-item" key={i}><span>{products[a.source]}</span>
+        <SessionState state={a.state} archived={!fresh} />{a.count > 1 && "×" + a.count}</span>)}
+      <span className={"stage " + v.stage}>{stages[v.stage]}</span><small>検証 {results[v.verification]}</small>
+    </span>
+    <span className="comparison"><GitResult status={v.git} /><small>{row.text?.target && "→ " + row.text.target}</small>
+      <small>{presence[row.presence]}</small></span>
+    <span className="change">{v.changes ? <>
+      <span className={v.changes.tracked + v.changes.untracked ? "warning" : ""}>
+        {v.changes.conflicts ? "競合 " + v.changes.conflicts + "件" : v.changes.tracked + v.changes.untracked ?
+          "変更 " + (v.changes.tracked + v.changes.untracked) + "件" : "変更なし"}</span>
+      <small>追跡 {v.changes.tracked} ・ 未追跡 {v.changes.untracked}</small></> : "取得不可"}</span>
+  </ListRow>;
+}
+
+export function SharedInspector({ entry, generation, now, name, wide, close, included, tree, showTree }: {
+  entry: Entry | undefined; generation: string; now: number; name: string; wide: boolean;
+  close: () => void; included: boolean; tree: boolean; showTree: (tree: boolean) => void;
+}) {
+  return <aside className="panel inspector" aria-label="作業場所の詳細">
+    {!wide && <button className="return-list" onClick={close}><ArrowLeft />一覧に戻る</button>}
+    <div className="inspector-head"><span>{entry && <><ProjectMark project={{ name: entry.slot.project }} />
+      {entry.slot.project}　/　{name}</>}</span>
+      <button className="icon" aria-label="詳細を閉じる" onClick={close}><X /></button></div>
+    {!entry ? <p>現在の共有一覧にこの場所はありません。</p> : <>
+      {!included && <p className="notice" role="status">現在は絞り込み対象外です。</p>}
+      <div className="inspector-switch">
+        <button aria-pressed={!tree} onClick={() => showTree(false)}>詳細</button>
+        <button aria-pressed={tree} onClick={() => showTree(true)}><GitGraph />Git ツリー</button>
+      </div>
+      <h2>{entry.value.title}</h2>
+      <small>閲覧専用 · {entry.source} · 最終受信 {stamp(entry.slot.view!.receivedAt)}</small>
+      {tree ? <SharedGraph key={entry.version} generation={generation} slot={entry.slot} now={now} placeId={entry.row.placeId} /> :
+        <Details key={entry.version + entry.slot.source} generation={generation} entry={entry} now={now} />}
+    </>}
+  </aside>;
 }
 
 function Details({ entry, generation, now }: { entry: Entry; generation: string; now: number }) {
