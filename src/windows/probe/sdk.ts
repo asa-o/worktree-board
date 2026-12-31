@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { connect } from "node:net";
+import type { Duplex } from "node:stream";
 import { initializeApp, deleteApp } from "firebase/app";
 import { connectAuthEmulator, GoogleAuthProvider, initializeAuth, inMemoryPersistence,
   reauthenticateWithCredential, signInWithCredential, signInWithCustomToken, signOut } from "firebase/auth";
@@ -18,12 +22,16 @@ function client(name: string) {
   return { auth, db, async close() { await terminate(db); await deleteApp(app); } };
 }
 
-async function sample(path: string, value: string) {
+async function writeSample(path: string, fields: object) {
   const response = await fetch(firestore + "/" + path, {
     method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer owner" },
-    body: JSON.stringify({ fields: { value: { stringValue: value } } }),
+    body: JSON.stringify({ fields }),
   });
   assert.equal(response.status, 200);
+}
+
+function sample(path: string, value: string) {
+  return writeSample(path, { value: { stringValue: value } });
 }
 
 test("T02 同梱 Node で閲覧と端末の認証を分離し、切断・再接続・切替後の拒否を確認する", { timeout: 35000 }, async t => {
@@ -78,4 +86,114 @@ test("T02 同梱 Node で閲覧と端末の認証を分離し、切断・再接�
   await assert.rejects(getDocFromCache(doc(viewer.db, list + "/1")), { code: "unavailable" });
   await assert.rejects(getDocFromServer(doc(viewer.db, list + "/1")), denied);
   assert.equal((await getDocFromServer(doc(device.db, receipt))).data()?.value, "received");
+});
+
+test("T02 通信停止中の閲覧失効と期限切れを再接続時に検出し、端末用の受領接続を維持する", { timeout: 35000 }, async t => {
+  checkHosts();
+  setLogLevel("silent");
+  let viewer = client("restricted");
+  const device = client("isolated-device");
+  t.after(() => Promise.all([viewer.close(), device.close()]).then(() => {}));
+  const credential = GoogleAuthProvider.credential(JSON.stringify({
+    sub: "temporary", email: "temporary@example.invalid", email_verified: true,
+  }));
+  const { user } = await signInWithCredential(viewer.auth, credential);
+  const { user: pc } = await signInWithCustomToken(device.auth, JSON.stringify({ uid: "other-device" }));
+  const path = "sampleRestricted/" + user.uid + "/places/1";
+  const receipt = "sampleDevices/" + pc.uid + "/receipts/1";
+  const access = (enabled: boolean, offset: number) => writeSample("sampleAccess/" + user.uid, {
+    enabled: { booleanValue: enabled }, until: { timestampValue: new Date(Date.now() + offset).toISOString() },
+  });
+  const denied = { code: "permission-denied" };
+  const fetchPlace = () => getDocFromServer(doc(viewer.db, path));
+  await sample(receipt, "受領");
+  await sample(path, "前回");
+  await access(true, -60000);
+  await assert.rejects(fetchPlace(), denied);
+  await access(true, 300000);
+  await assert.rejects(getDocFromServer(doc(device.db, path)), denied);
+  await assert.rejects(getDocFromServer(doc(viewer.db, "sampleAccess/" + user.uid)), denied);
+  assert.equal((await fetchPlace()).data()?.value, "前回");
+  await disableNetwork(viewer.db);
+  await access(false, 300000);
+  await sample(path, "失効後");
+  // 切断中に購読を開始してもキャッシュには前回の値がある。サーバーの許可とは区別する。
+  const cached = Promise.withResolvers<void>();
+  const revoked = Promise.withResolvers<string>();
+  const stop = onSnapshot(doc(viewer.db, path), snapshot => {
+    if (snapshot.metadata.fromCache && snapshot.data()?.value === "前回") cached.resolve();
+    else revoked.resolve("許可外の値を受信");
+  }, error => revoked.resolve(error.code));
+  t.after(stop);
+  await Promise.race([cached.promise, revoked.promise.then(code => assert.fail(code))]);
+  assert.equal((await getDocFromCache(doc(viewer.db, path))).data()?.value, "前回");
+  assert.equal((await getDocFromServer(doc(device.db, receipt))).data()?.value, "受領");
+  await enableNetwork(viewer.db);
+  assert.equal(await revoked.promise, "permission-denied");
+  stop();
+  await user.getIdToken(true);
+  await assert.rejects(fetchPlace(), denied);
+  await viewer.close();
+  viewer = client("restricted");
+  await assert.rejects(getDocFromCache(doc(viewer.db, path)), { code: "unavailable" });
+  assert.equal((await getDocFromServer(doc(device.db, receipt))).data()?.value, "受領");
+});
+
+test("T02 同梱 SDK のプロキシ接続を切断しても、同じ購読で更新を受け取る", { timeout: 35000 }, async t => {
+  checkHosts();
+  setLogLevel("silent");
+  // 中継先はエミュレーターに固定。外部のプロキシや利用者の設定は使わない。
+  const proxy = createServer((_req, res) => res.writeHead(403).end());
+  const tunnels = new Set<Duplex>();
+  let connections = 0;
+  proxy.on("connect", (request, socket, head) => {
+    if (request.url !== "127.0.0.1:18080") { socket.destroy(); return; }
+    const emulator = connect(18080, "127.0.0.1", () => {
+      connections++;
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) emulator.write(head);
+      socket.pipe(emulator).pipe(socket);
+    });
+    tunnels.add(socket);
+    const close = () => {
+      tunnels.delete(socket);
+      socket.destroy();
+      emulator.destroy();
+    };
+    socket.once("error", close).once("close", close);
+    emulator.once("error", close).once("close", close);
+  });
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  const address = proxy.address();
+  assert.ok(address && typeof address === "object");
+  const previous = process.env.grpc_proxy;
+  process.env.grpc_proxy = "http://127.0.0.1:" + address.port;
+  t.after(() => {
+    if (previous === undefined) delete process.env.grpc_proxy;
+    else process.env.grpc_proxy = previous;
+    proxy.close();
+    for (const socket of tunnels) socket.destroy();
+  });
+  const device = client("proxy");
+  t.after(() => device.close());
+  const { user } = await signInWithCustomToken(device.auth, JSON.stringify({ uid: "proxy-device" }));
+  const receipt = "sampleDevices/" + user.uid + "/receipts/1";
+  await sample(receipt, "送信中");
+  const first = Promise.withResolvers<void>();
+  const received = Promise.withResolvers<void>();
+  const failure = Promise.withResolvers<never>();
+  const stop = onSnapshot(doc(device.db, receipt), snapshot => {
+    if (snapshot.metadata.fromCache) return;
+    if (snapshot.data()?.value === "送信中") first.resolve();
+    if (snapshot.data()?.value === "確定") received.resolve();
+  }, failure.reject);
+  t.after(stop);
+  await Promise.race([first.promise, failure.promise]);
+  const before = connections;
+  assert.ok(before > 0 && tunnels.size > 0);
+  for (const socket of tunnels) socket.destroy();
+  await sample(receipt, "確定");
+  await Promise.race([received.promise, failure.promise]);
+  assert.ok(connections > before);
 });
