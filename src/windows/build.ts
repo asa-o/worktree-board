@@ -15,6 +15,8 @@ copyFileSync(process.execPath, join(outdir, "board-node.exe"));
 copyFileSync(join(dirname(process.execPath), "LICENSE"), join(outdir, "NODE-LICENSE.txt"));
 const { metafile } = await bundle({
   entryPoints: ["src/windows/core.ts", "src/windows/helper.ts"],
+  // jsonc-parser の UMD 版にはバンドル後に解決できない相対 require が残る。
+  mainFields: ["module", "main"],
   platform: "node", target: "node24", format: "esm", bundle: true, metafile: true,
   outdir, outExtension: { ".js": ".mjs" }, legalComments: "inline",
 });

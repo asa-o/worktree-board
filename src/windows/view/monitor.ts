@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { BoardRow, Detail } from "../../board/model.ts";
 import type { ReadCommits } from "../../ui/GitHistory.tsx";
+import type { ProgressActions } from "../../ui/Progress.tsx";
 import type { ProjectActions } from "../../ui/Projects.tsx";
 import type { Change, Places } from "../protocol.ts";
 import { placeOf } from "./location.ts";
@@ -11,7 +12,7 @@ function message(error: unknown) {
   return typeof error === "string" ? error : "監視プロセスと通信できません。";
 }
 
-async function command<T>(op: string, input: object): Promise<T> {
+export async function command<T>(op: string, input: object): Promise<T> {
   try { return await invoke<T>(op, { input }); }
   catch (e) { throw new Error(message(e)); }
 }
@@ -40,7 +41,17 @@ export function operations(board: Places | undefined, reload: () => void) {
     scope: typeof scope === "string" ? { project: scope }
       : { id: scope.worktreeId, head: scope.head, registration: scope.generation },
   });
-  return { actions, read };
+  async function update(op: "correct_report" | "change_link" | "change_question", input: object) {
+    try { await command(op, { generation, ...input }); }
+    finally { reload(); }
+  }
+  const progress: ProgressActions = {
+    archive: false,
+    correct: (taskId, report) => update("correct_report", { taskId, report }),
+    link: (taskId, decision) => update("change_link", { taskId, decision }),
+    question: (worktreeId, change) => update("change_question", { worktreeId, ...change }),
+  };
+  return { actions, read, progress };
 }
 
 export function useMonitor(history: boolean, settings: () => void) {

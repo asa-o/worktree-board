@@ -1,16 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, RefreshCw, Settings2, X } from "lucide-react";
+import { ArrowLeft, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
 import { Brand, Labels, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
 import { pick } from "../../board-view/model.ts";
 import { reasons } from "../../git/labels.ts";
+import { connection, Diagnostics } from "../../ui/Activity.tsx";
 import { Inspector, InspectorHead } from "../../ui/Detail.tsx";
 import { GitHistory, WorktreeGraph } from "../../ui/GitHistory.tsx";
 import { Controls, Empty, Metrics, Row, type Filter } from "../../ui/PlaceList.tsx";
 import { emptyRegistration, Modal, ProjectSettings, Registration } from "../../ui/Projects.tsx";
 import { clock, initial, loadFilters, select, stamp } from "../../ui/view.ts";
 import type { Places } from "../protocol.ts";
+import { Integration } from "./Integration.tsx";
 import { operations, useMonitor, usePlace } from "./monitor.ts";
 import "../../ui/style.css";
 import "./style.css";
@@ -44,7 +46,7 @@ function App() {
   const [graphId, graph] = useState<string | null>(null);
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
-  const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | null>(null);
+  const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | "diagnosis" | null>(null);
   const [draft, setDraft] = useState(emptyRegistration);
   const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
   const previous = useRef(filters);
@@ -56,7 +58,7 @@ function App() {
   const first = view?.rows.find(r => r.snapshot.integration.reason !== "inspecting")?.id;
   const row = graphId === null ? board?.rows.find(r => r.id === selected) : undefined;
   const { detail, error: detailError } = usePlace(board, row);
-  const { actions, read } = operations(board, reload);
+  const { actions, read, progress } = operations(board, reload);
   const project = row && view?.projects.get(row.projectId);
   const inGraph = graphId !== null;
   const current = board?.projects.filter(p => p.monitoring) ?? [];
@@ -66,10 +68,17 @@ function App() {
   const register = () => setDialog("add");
   const dismiss = () => setDialog(null);
   const narrowDetail = !wide && !!selected && !inGraph;
+  const returnTo = useRef<string | null>(null);
   const close = () => {
+    returnTo.current = selected ?? "search";
     choose(null);
-    requestAnimationFrame(() => (document.getElementById(selected ?? "") ?? document.getElementById("search"))?.focus({ preventScroll: true }));
   };
+  // 詳細が外れた描画でフォーカスを戻す。次のフレームまで待つと検索への入力を奪う。
+  useLayoutEffect(() => {
+    if (selected !== null || returnTo.current === null) return;
+    (document.getElementById(returnTo.current) ?? document.getElementById("search"))?.focus({ preventScroll: true });
+    returnTo.current = null;
+  }, [selected]);
 
   useEffect(() => {
     try { localStorage.setItem("board.filters", JSON.stringify(filters)); } catch { /* 保存できなくても操作を続ける。 */ }
@@ -111,6 +120,8 @@ function App() {
   </>;
 
   const projects = !inGraph && filters.history ? board.projects : current;
+  const receptionIssue = !!(board.reception.failure || board.reception.overdue) ||
+    (["claude", "codex"] as const).some(source => connection(board.reception, source) === "保存失敗");
   const navigation = <nav aria-label="ボード">
     <div className="nav-title"><Brand />
       {dialog === "menu" && <button aria-label="メニューを閉じる" onClick={dismiss}><X /></button>}
@@ -136,6 +147,7 @@ function App() {
     <div className="project-actions">
       <button onClick={register}><Plus />プロジェクトを追加</button>
       <button onClick={() => setDialog("settings")}><Settings2 />プロジェクト設定</button>
+      <button onClick={() => setDialog("diagnosis")}><Radio />連携診断{receptionIssue && "・要確認"}</button>
     </div>
     <div className="device">
       <button onClick={() => setDialog("startup")}><Monitor />この PC<span>共有オフ</span></button>
@@ -178,6 +190,9 @@ function App() {
           </div>
         </div>
         {warning && <p className="notice warning" role="status">{warning}</p>}
+        {receptionIssue && <p className="notice warning" role="status">
+          稼働通知の受信状況を確認してください。<button className="link" onClick={() => setDialog("diagnosis")}>連携診断を開く</button>
+        </p>}
         <Metrics filters={filters} view={view} filter={filter} />
       </div>
       <div className={selected ? "content selected" : "content"}>
@@ -200,7 +215,8 @@ function App() {
           {!row ? <p>現在の一覧にこの場所はありません。作業履歴も確認してください。</p> :
             detailError ? <p role="alert">{detailError}</p> : detail && project ? <>
               <div hidden={inTree}>
-                <Inspector actions={actions} detail={detail} project={project} busy={board.scanning} />
+                <Inspector actions={actions} progress={progress} detail={detail} project={project} busy={board.scanning}
+                  resumed={id => { choose(id); showTree(false); filter({ history: false, category: "すべて" }); }} />
               </div>
               {inTree && <WorktreeGraph key={JSON.stringify([snapshot.head, snapshot.branch, snapshot.presence])} snapshot={snapshot} read={read} />}
             </> : <p role="status">詳細を読み込み中…</p>}
@@ -208,9 +224,10 @@ function App() {
       </div>
     </main>}
     {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
+    {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}
     {settings && <ProjectSettings projects={board.projects} current={active ?? ""} busy={board.scanning} save={actions.edit}
       register={register} close={dismiss} initialTab={dialog === "startup" ? "起動と診断" : "登録済み"}
-      tabs={{ 起動と診断: <Startup board={board} /> }} />}
+      tabs={{ 連携: <Integration key={board.generation} generation={board.generation} />, 起動と診断: <Startup board={board} /> }} />}
   </div>;
   return <>{layout}{registration}</>;
 }

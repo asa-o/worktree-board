@@ -13,7 +13,7 @@ import { labels, reasons } from "../git/labels.ts";
 import type { Save } from "./api.ts";
 import { Override, type ProjectActions } from "./Projects.tsx";
 import { ActivityHistory, Sessions } from "./Activity.tsx";
-import { Progress, ProgressHistory } from "./Progress.tsx";
+import { Progress, ProgressHistory, type ProgressActions } from "./Progress.tsx";
 import {
   activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, isMain, isTargetBranch, latest, stamp, title, titleLabel,
 } from "./view.ts";
@@ -164,9 +164,9 @@ function GitStatus({ row, project, busy, actions }: {
   </>;
 }
 
-export function Inspector({ detail, project, busy, actions, save, resumed, review, moved }: {
+export function Inspector({ detail, project, busy, actions, progress, save, resumed, review, moved }: {
   detail: Detail; project: Project; busy: boolean; actions: ProjectActions;
-  save?: Save; resumed?: (id: string) => void; review?: () => void; moved?: () => void;
+  progress: ProgressActions; save?: Save; resumed: (id: string) => void; review?: () => void; moved?: () => void;
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;
@@ -184,8 +184,8 @@ export function Inspector({ detail, project, busy, actions, save, resumed, revie
     {row.endedAt && <p>{row.alsoCurrent ? "記録　" : archived === "ended" ? "登録終了　" : "保管　"}{stamp(row.endedAt)}</p>}
     <PlaceNotice row={row} save={save} moved={moved} />
     {s.bare ? <p>作業ファイルを持たない Git リポジトリです。</p> : <>
-      {save && resumed && <Progress detail={detail} save={save} resumed={resumed} />}
-      {save && archived !== "task" && <Sessions row={row} save={save} />}
+      <Progress detail={detail} actions={progress} resumed={resumed} />
+      {archived !== "task" && <Sessions row={row} save={progress.question} />}
       <GitStatus row={row} project={project} actions={actions} busy={busy} />
     </>}
     {s.issues.length > 0 && <p className="warning">{s.issues.map(i => reasons[i]).join("、")}</p>}

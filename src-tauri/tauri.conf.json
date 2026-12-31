@@ -28,6 +28,7 @@
           "core:event:allow-listen", "core:event:allow-unlisten",
           "allow-list-places", "allow-add-project", "allow-rescan", "allow-retry-monitor",
           "allow-edit-project", "allow-read-place", "allow-list-commits", "allow-recheck-place", "allow-pick-folder",
+          "allow-preview-integration", "allow-apply-integration", "allow-correct-report", "allow-change-link", "allow-change-question",
           "allow-startup-status", "allow-change-startup"
         ]
       }]

@@ -27,6 +27,11 @@ board_command!(add_project);
 board_command!(edit_project);
 board_command!(read_place);
 board_command!(list_commits);
+board_command!(preview_integration);
+board_command!(apply_integration);
+board_command!(correct_report);
+board_command!(change_link);
+board_command!(change_question);
 board_command!(recheck_place);
 
 #[tauri::command]
@@ -78,6 +83,11 @@ fn main() {
             edit_project,
             read_place,
             list_commits,
+            preview_integration,
+            apply_integration,
+            correct_report,
+            change_link,
+            change_question,
             recheck_place,
             folder::pick_folder,
             rescan,

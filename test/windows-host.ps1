@@ -63,8 +63,14 @@ function Test-BoardText([string]$Text) {
 }
 function Invoke-BoardButton([string]$Text) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Text)
-    $element = (Find-BoardWindow).FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
-    $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $button = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $condition = [Windows.Automation.AndCondition]::new($match, $button)
+    $element = (Find-BoardWindow).FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    if (!$element) { throw "ボタンがありません $Text" }
+    $pattern = $null
+    if ($element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
+    elseif ($element.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
+    else { throw "操作できないボタンです $Text" }
 }
 function Get-BoardPicker {
     $handle = [BoardTray]::Find($app.Id, '#32770')
@@ -123,6 +129,13 @@ try {
     Wait-BoardCondition { !(Find-BoardWindow) } 'トレイに戻りません'
     if ($app.HasExited -or @(Find-BoardWorker).Count -ne 1) { throw '非表示中の監視停止' }
     Measure-BoardUsage 'トレイ'
+    $node = Join-Path $Directory 'runtime\board-node.exe'
+    $helper = Join-Path $Directory 'runtime\helper.mjs'
+    $eventData = @{ session_id = "sample"; turn_id = "tray"; cwd = $Sample; hook_event_name = "UserPromptSubmit" }
+    $guide = $eventData | ConvertTo-Json -Compress | & $node $helper hook codex
+    if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'turnRef=turn_') { throw '閉じている間に受信できません' }
+    $inbox = Join-Path $env:LOCALAPPDATA 'net.worktree-board.desktop\board.sqlite.hooks\inbox'
+    Wait-BoardCondition { @(Get-ChildItem -LiteralPath $inbox -Filter '*.ready').Count -eq 0 } '通知が未処理です'
     $worker = Find-BoardWorker
     $worker.Kill()
     Wait-BoardCondition { $worker.HasExited -and @(Find-BoardWorker).Count -eq 1 } '監視の復帰失敗'
@@ -130,6 +143,21 @@ try {
     $third = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
     if (!$third.WaitForExit(8000)) { throw '再表示失敗' }
     Wait-BoardCondition { (Test-BoardText '監視中') -and (Test-BoardText 'probe') } '監視の復帰後に表示されません'
+    Wait-BoardCondition { Test-BoardText '処理中' } 'トレイ中の稼働通知が復帰後に表示されません'
+    Write-Output 'T05 トレイで受けた稼働を監視の再起動後に表示'
+    Invoke-BoardButton '連携診断'
+    Wait-BoardCondition { Test-BoardText '診断を閉じる' } '連携診断を開けません'
+    Invoke-BoardButton '診断を閉じる'
+    Wait-BoardCondition { Test-BoardText 'プロジェクト設定' } '設定に戻れません'
+    Invoke-BoardButton 'プロジェクト設定'
+    Wait-BoardCondition { Test-BoardText '連携' } '連携タブがありません'
+    Invoke-BoardButton '連携'
+    Wait-BoardCondition { Test-BoardText '設定を確認' } '設定の差分を表示できません'
+    Invoke-BoardButton '設定を確認'
+    Wait-BoardCondition { Test-BoardText '確認した項目を追加' } '配布版のフックを確認できません'
+    if (Test-Path -LiteralPath (Join-Path $env:CODEX_HOME 'hooks.json')) { throw '確認だけで設定が作成されました' }
+    Invoke-BoardButton '設定を閉じる'
+    Write-Output 'T05 連携診断と一時設定の差分表示を確認'
     foreach ($delay in @(4, 8)) {
         $replacement.Kill()
         $timer = [Diagnostics.Stopwatch]::StartNew()

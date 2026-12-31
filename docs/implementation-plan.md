@@ -2,7 +2,7 @@
 
 [概要](../README.md) ｜ [製品仕様](specification.md) ｜ [連携仕様](automation.md) ｜ [保存とGit](architecture.md)
 
-**次期 Windows 版は [W1 の一覧・詳細と検証](windows-w1.md)まで。** [Tauri 2 の構成と現行機能の対応](windows-app.md)、[直接同期と Android の閲覧範囲](windows-sync.md)、[Windows から始める実装計画](windows-plan.md)を参照。以下は現行 Web 版の計画と実績。
+**次期 Windows 版は [W2 の稼働・進捗と検証](windows-w2.md)まで。** [Tauri 2 の構成と現行機能の対応](windows-app.md)、[直接同期と Android の閲覧範囲](windows-sync.md)、[Windows から始める実装計画](windows-plan.md)を参照。以下は現行 Web 版の計画と実績。
 
 **現在地は段階5の導入と運用確認。** [両デスクトップのローカル作業](phase-5.md#desktop)で稼働通知と明示的な進捗報告を確認した。日常作業での自発的な報告率は未計測。これまでの結果は[運用手順と D1・P1 の実測](phase-5.md)、[段階4の引き継ぎ](phase-4.md#results)、[段階3の連携](phase-3.md)、[段階2の画面](phase-2.md)、[段階1の走査](phase-1.md)、[段階0の実測](phase-0.md)を参照。
 

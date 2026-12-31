@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { ClipboardCheck, GitPullRequestArrow, Undo2 } from "lucide-react";
 import type { Detail } from "../board/model.ts";
 import type { Content, Reason, ReportRecord, Task } from "../progress/model.ts";
-import type { Save } from "./api.ts";
 import { Waiting } from "./Activity.tsx";
 import { CopyValue } from "./CopyValue.tsx";
 import { changed, included, products, results, stages, stamp } from "./view.ts";
@@ -34,7 +33,14 @@ function Report({ report: r }: { report: ReportRecord }) {
   </>;
 }
 
-type Submit = (path: string, input: object) => Promise<void>;
+export interface ProgressActions {
+  correct: (taskId: string, report: object) => Promise<void>;
+  link: (taskId: string, decision: object) => Promise<void>;
+  question: (place: string, change: { questionId: string; handled: boolean }) => Promise<void>;
+  archive: boolean;
+}
+
+type Submit = (op: "correct" | "link", taskId: string, input: object) => Promise<void>;
 
 function Edit({ task, head, place, resume, busy, submit, cancel }: {
   task: Task; head: string; place: string; resume: boolean; busy: boolean; submit: Submit; cancel: () => void;
@@ -47,7 +53,7 @@ function Edit({ task, head, place, resume, busy, submit, cancel }: {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const field = (key: string) => data.get(key)?.toString().trim() || undefined;
-    void submit(prior.taskId + "/reports", {
+    void submit("correct", prior.taskId, {
       requestId: "req_" + crypto.randomUUID(), worktreeId: base.place, taskId: prior.taskId,
       expectedRevision: prior.revision, head: base.head, ...(resume && { resume: true }),
       title: field("title"), stage: field("stage"), next: field("next"),
@@ -75,7 +81,7 @@ function Edit({ task, head, place, resume, busy, submit, cancel }: {
   </form>;
 }
 
-export function Progress({ detail, save, resumed }: { detail: Detail; save: Save; resumed: (id: string) => void }) {
+export function Progress({ detail, actions, resumed }: { detail: Detail; actions: ProgressActions; resumed: (id: string) => void }) {
   const [edit, setEdit] = useState<"resume" | "correct" | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -87,11 +93,11 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
   const stale = task && (task.head !== head || presence !== "registered");
   const pending = reports.filter(r => !r.decision && (r.status === "pending" || r.status === "conflict"));
   const missing = row.sessions.some(s => s.missingReport);
-  const submit: Submit = async (path, input) => {
+  const submit: Submit = async (op, id, input) => {
     setBusy(true);
     setMessage("");
     try {
-      await save("tasks/" + path, input);
+      await actions[op](id, input);
       if (row.archived === "task" && worktreeId) resumed(worktreeId);
       setEdit(null);
       setMessage("記録しました。");
@@ -99,7 +105,7 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
     finally { setBusy(false); }
   };
   function decide(r: ReportRecord, action: "accept" | "attach" | "keep") {
-    void submit((r.taskId ?? "new") + "/links", { action, worktreeId, requestId: r.requestId,
+    void submit("link", r.taskId ?? "new", { action, worktreeId, requestId: r.requestId,
       expectedRevision: r.targetRevision, primary: task ? { taskId: task.taskId, revision: task.revision } : null,
       ...(r.requiresResume && !["done", "cancelled"].includes(r.stage) && { resume: true }) });
   }
@@ -141,14 +147,14 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
             "採用して再開" : "この報告を採用"}</button>
       </div>}
     </div>)}
-    {undoArchive && worktreeId && !edit && <div className="undo-archive">
+    {actions.archive && undoArchive && worktreeId && !edit && <div className="undo-archive">
       <p>{!row.archived && <>「{undoArchive.title}」を履歴に移しました。<br /></>}
         段階と検証結果をそのまま戻せます。</p>
-      <button className="secondary" disabled={busy} onClick={() => void submit(undoArchive.taskId + "/links",
+      <button className="secondary" disabled={busy} onClick={() => void submit("link", undoArchive.taskId,
         { action: "undoArchive", expectedRevision: undoArchive.revision, worktreeId, historyKey: undoArchive.key })}>
         <Undo2 />履歴への移動を取り消す</button>
     </div>}
-    {detail.historyActions?.undoBlocked && <p className="muted">
+    {actions.archive && detail.historyActions?.undoBlocked && <p className="muted">
       履歴への移動を取り消せません。{detail.historyActions.undoBlocked}</p>}
     {task && worktreeId && (available || detail.resumeHead) && (edit ?
       <Edit task={task} head={detail.resumeHead ?? head!} place={worktreeId}
@@ -156,7 +162,7 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
       <div className="commands">
         {available && <button className="secondary" onClick={() => setEdit("correct")}>報告を訂正</button>}
         {(task.closedAt || detail.resumeHead) && <button className="secondary" disabled={busy} onClick={() => setEdit("resume")}>作業を再開</button>}
-        {available && <button className="link" disabled={busy} onClick={() => void submit(task.taskId + "/links",
+        {actions.archive && available && <button className="link" disabled={busy} onClick={() => void submit("link", task.taskId,
           { action: "archive", expectedRevision: task.revision, worktreeId })}>履歴へ移す</button>}
       </div>)}
     {available && !task && <details className="override">
@@ -164,7 +170,7 @@ export function Progress({ detail, save, resumed }: { detail: Detail; save: Save
       <form onSubmit={event => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        void submit(String(data.get("task")) + "/links", { action: "link", worktreeId, expectedRevision: Number(data.get("revision")) });
+        void submit("link", String(data.get("task")), { action: "link", worktreeId, expectedRevision: Number(data.get("revision")) });
       }}>
         <label>作業ID<input name="task" required pattern="task_[A-Za-z0-9_\-]+" /></label>
         <label>現在の版<input name="revision" required type="number" min="1" /></label>

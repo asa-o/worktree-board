@@ -7,8 +7,8 @@ import { chromium, type Page } from "playwright-core";
 import { keyword, samples } from "./board-fixture.ts";
 import { graphSample } from "./graph-fixture.ts";
 
-async function sample(t: TestContext, zoom = 1) {
-  const service = samples(t);
+async function sample(t: TestContext, zoom = 1, activity: false | "questions" | "occupied" = false) {
+  const service = samples(t, activity);
   const profile = mkdtempDisposableSync(join(tmpdir(), "wtb-windows-"));
   mkdirSync(join(profile.path, "Default"));
   writeFileSync(join(profile.path, "Default", "Preferences"), JSON.stringify({
@@ -43,6 +43,12 @@ async function sample(t: TestContext, zoom = 1) {
     if (op === "pick_folder") return picks++ ? "D:/架空/新しい 旅" : null;
     if (op === "rescan") return;
     assert.equal(input.generation, generation);
+    if (op === "preview_integration") return { token: "test", file: "D:/架空/設定/hooks.json",
+      changed: ["UserPromptSubmit", "Stop"], review: [], remove: "backup" in input,
+      backups: ["hooks.json.wtb-" + "a".repeat(32) + "-" + "b".repeat(36) + ".bak"],
+      definition: { hooks: [{ command: "D:/架空/連携コマンド" }] } };
+    if (op === "apply_integration") return "控え.bak";
+    if (["correct_report", "change_link", "change_question"].includes(op)) return;
     if (op === "read_place") return service.detail(input.id);
     if (op === "list_commits") {
       const page = graphSample();
@@ -127,6 +133,8 @@ test("T04 一覧の条件、背景通知、欠番、世代交代、IME、動き�
   assert.ok(calls.some(c => c.op === "list_commits" && "scope" in c.input));
   await page.getByRole("button", { name: "詳細を閉じる" }).click();
   await search.fill("");
+  await rows.nth(103).waitFor();
+  assert.ok(await search.evaluate(e => e.matches(":focus")));
   assert.equal(await page.locator("aside").count(), 0);
   await rows.first().focus();
   await page.keyboard.press("ArrowDown");
@@ -146,7 +154,7 @@ test("T04 画面幅をまたいで選択・比較先の入力・一覧の位置�
   const { page } = await sample(t);
   const rows = page.locator("button.row");
   await page.locator("aside h2").waitFor();
-  await page.locator("aside summary").click();
+  await page.getByText("比較先を変更", { exact: true }).click();
   const target = page.getByLabel("この作業場所の比較先");
   await target.fill("作業中");
   for (const width of [1440, 1201, 1024, 851, 850, 720, 390, 320, 1440]) {
@@ -231,4 +239,60 @@ test("T04 200% で長い件名と Git ツリーを読み、幅変更後も詳細
     await fits(page);
     await page.locator(".commit-line").first().waitFor();
   }
+});
+
+test("T05 設定の差分と解除、診断、操作待ち、進捗の訂正を広幅と狭幅で確認する", async t => {
+  const { page, calls } = await sample(t, 1, "questions");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const search = page.getByRole("searchbox");
+  await search.fill("本棚の並び順");
+  await page.locator("aside h2").filter({ hasText: "本棚の並び順" }).waitFor();
+  await page.locator("aside").getByText(/並べ替えの単体試験/).first().waitFor();
+  await search.fill("");
+  await page.locator("button.row").nth(12).waitFor();
+  await fits(page);
+  if (process.env.BOARD_WINDOWS_IMAGES === "1") await page.screenshot({ path: "docs/windows-w2.png" });
+  await button("報告を訂正").click();
+  await page.locator(".report-form input[name=title]").fill("本棚の順序");
+  await button("訂正を保存").click();
+  await page.getByText("記録しました。").waitFor();
+  assert.match(JSON.stringify(calls.find(c => c.op === "correct_report")), /本棚の順序/);
+  await button("連携診断").click();
+  await page.getByRole("heading", { name: "連携診断" }).waitFor();
+  await button("診断を閉じる").click();
+  await search.fill("録音の保存先");
+  await page.locator("button.row").first().click();
+  await button("対応済みにする").click();
+  assert.ok(calls.some(c => c.op === "change_question" && "handled" in c.input && c.input.handled));
+  await page.setViewportSize({ width: 320, height: 720 });
+  await fits(page);
+  await button("一覧に戻る").click();
+  await button("プロジェクト設定").click();
+  await button("連携").click();
+  await button("設定を確認").click();
+  await page.locator(".agent-settings summary").click();
+  await fits(page);
+  assert.ok(!calls.some(c => c.op === "apply_integration"));
+  await button("確認した項目を追加").click();
+  await page.getByText(/控え.bak/).waitFor();
+  await button("設定を確認").click();
+  await page.getByLabel("操作を選択").selectOption({ index: 1 });
+  await fits(page);
+  await button("確認した項目を解除").click();
+  await page.getByText(/控え.bak/).waitFor();
+  assert.equal(calls.filter(c => c.op === "apply_integration").length, 2);
+  assert.deepEqual(calls.find(c => c.op === "apply_integration")?.input, { generation: "a", token: "test" });
+});
+
+test("T06 重複候補の最新を表示し、関連付ける報告の版を送る", async t => {
+  const { page, calls } = await sample(t, 1, "occupied");
+  await page.getByRole("searchbox").fill("再生速度の設定");
+  await page.locator(".candidate-report").getByText(/3件のうち最新/).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits(page);
+  await page.getByRole("button", { name: "現在の作業に関連付ける" }).click();
+  await page.getByText("記録しました。").waitFor();
+  const decision = calls.find(c => c.op === "change_link")?.input;
+  assert.ok(decision && "taskId" in decision && decision.taskId === "new");
+  assert.match(JSON.stringify(decision), /"action":"attach"/);
 });

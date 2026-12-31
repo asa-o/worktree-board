@@ -11,7 +11,7 @@ use tokio::{
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 const LIMIT: usize = 4 * 1024 * 1024;
 const STOPPED: &str =
     "監視停止中です。保存先の使用状況と同梱ファイルを確認して再試行してください。";
@@ -178,6 +178,11 @@ impl Pipe {
                     return Ok(Ok(result.take()));
                 }
                 return Ok(Err(match reply["error"].as_str().ok_or(())? {
+                    "integration" => "連携設定を確認できません。設定先、控え、変更の有無を確認し、差分を再取得してください。",
+                    "conflict" if matches!(op, "correct_report" | "change_link" | "change_question") => {
+                        "報告の版、作業先端または依頼の状態が変わりました。詳細と判断待ちを確認してください。"
+                    }
+                    "invalid" if op == "correct_report" => "段階、保留理由、入力の長さと内容を確認してください。",
                     "conflict" => "登録済み、更新中、または設定や先端が変わりました。一覧を確認してください。",
                     "missing" => "対象が見つかりません。一覧を再取得してください。",
                     "history_changed" => "Git の履歴や先端が変わりました。一覧と履歴を再取得してください。",

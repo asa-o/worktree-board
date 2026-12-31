@@ -174,6 +174,12 @@ function App() {
         <p className="notice">選択した作業場所は「{conditions}」の表示条件から外れています。</p>}
       <div hidden={inTree}>
         <Inspector actions={projectActions(save)} key={selected} detail={detail} project={project} busy={board.scanning} save={save}
+          progress={{
+            archive: true,
+            correct: (id, input) => save("tasks/" + id + "/reports", input),
+            link: (id, input) => save("tasks/" + id + "/links", input),
+            question: (id, input) => save("worktrees/" + id + "/question", input),
+          }}
           moved={close}
           review={() => review({ mode: "single", ids: [detail.row.snapshot.worktreeId!],
             ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}

@@ -2,6 +2,8 @@
 
 [Windows 版の設計](windows-app.md) ｜ [実装順と受け入れ条件](windows-plan.md) ｜ [W0 のビルド環境](windows-w0.md) ｜ [狭い画面](windows-w1-narrow.png)
 
+以下は W1 時点の記録。連携設定と報告、通信の変更は [W2](windows-w2.md) を参照。
+
 2026年12月31日。Firebase やエージェントの設定なしで、Windows x64 の常駐アプリから手元の Git を確認できる。Web 版と保存先は別。初回は空のボードから始まり、W0 で登録した試験用プロジェクトはそのまま使える。
 
 ![競合のある作業場所を選び、先端・比較先・変更数を表示](windows-w1.png)

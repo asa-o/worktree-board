@@ -1,54 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync, type SpawnOptionsWithoutStdio } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { placeOf } from "../src/windows/view/location.ts";
 import { openBoard } from "../src/git/database.ts";
 import { scan } from "../src/git/scan.ts";
 import { gitLab } from "./git-lab.ts";
-import { maxRequest, version, type Change, type Places } from "../src/windows/protocol.ts";
+import { maxRequest, version } from "../src/windows/protocol.ts";
 
-function message(id: number, op: string, args = {}) {
-  return JSON.stringify({ version, id, op, args }) + "\n";
-}
-
-function start(exe: string, core: string, options: SpawnOptionsWithoutStdio) {
-  const child = spawn(exe, [core], options);
-  const exit = once(child, "exit");
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const events: Change[] = [];
-  let next = 0;
-  const call = async (op: string, args = {}, error?: string) => {
-    const id = ++next;
-    child.stdin.write(message(id, op, args));
-    for (;;) {
-      const line = await lines.next();
-      assert.ok(!line.done);
-      const reply = JSON.parse(line.value);
-      assert.equal(reply.version, version);
-      if (!reply.change) {
-        assert.equal(reply.id, id);
-        assert.equal(reply.error, error, op);
-        return reply.result;
-      }
-      assert.equal(reply.change.sequence, events.length + 1);
-      assert.deepEqual(Object.keys(reply.change).sort(), ["generation", "ids", "sequence"]);
-      events.push(reply.change);
-    }
-  };
-  async function settled(history = false): Promise<Places> {
-    for (;;) {
-      const board: Places = await call("list_places", { history });
-      if (!board.scanning) return board;
-      await delay(60);
-    }
-  }
-  return { child, exit, call, events, settled };
-}
+import { message, start } from "./windows-client.ts";
 
 test("T01 別の場所に配置した同梱版で Git を走査し、排他・再起動・通知・旧版との分離を確認する", { timeout: 45000 }, async t => {
   const lab = gitLab(t);
@@ -106,7 +67,7 @@ test("T01 別の場所に配置した同梱版で Git を走査し、排他・�
 test("T01 版・順序・操作・サイズ・文字コードが不正な要求では DB を開かない", t => {
   const lab = gitLab(t);
   const runtime = resolve("src-tauri/runtime");
-  for (const input of [message(1, "hello").replace('"version":2', '"version":1'),
+  for (const input of [message(1, "hello").replace('"version":' + version, '"version":1'),
     message(1, "list_places"), message(1, "hello", { sql: "sample" }), message(1, "remove"),
     " ".repeat(maxRequest + 1), Buffer.from([255, 10])]) {
     const result = spawnSync(join(runtime, "board-node.exe"), [join(runtime, "core.mjs")],

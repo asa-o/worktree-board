@@ -2,7 +2,7 @@
 
 [機能 W01〜W13 と構成](windows-app.md) ｜ [Firestore と Android](windows-sync.md) ｜ [現行の試験](implementation-plan.md)
 
-**[W1 の一覧・詳細と検証記録](windows-w1.md)**　「この PC」の登録と設定、一覧・詳細、Git 履歴まで実装した。T03・T04 の確認範囲と残件は W1、常駐・配布と認証試験の T01・T02 は [W0](windows-w0.md) を参照。次は W2 の稼働と進捗。実際の Google ログインと SDK の環境依存項目は W4 の前に確認する。比較基準は Web 版の `3d0df9d`。Web 版を動かしたまま、隔離した環境で進める。
+**[W2 の稼働・進捗と検証記録](windows-w2.md)**　T05・T06 を一時環境で確認した。登録・一覧・Git 履歴の T03・T04 は [W1](windows-w1.md)、常駐・配布と認証試験の T01・T02 は [W0](windows-w0.md) を参照。次は W3 のメモ、保管・復帰、保存設定、削除確認と復旧。実際の Google ログインと SDK の環境依存項目は W4 の前に確認する。比較基準は Web 版の `3d0df9d`。Web 版を動かしたまま、隔離した環境で進める。
 
 ## 実装する順番
 

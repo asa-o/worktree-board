@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Activity, Check, Radio, Undo2, X } from "lucide-react";
 import { isAction, isWaiting, type Board, type BoardRow, type Detail, type Reception, type Session } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
-import type { Save } from "./api.ts";
+import type { ProgressActions } from "./Progress.tsx";
 import { Modal } from "./Projects.tsx";
 import { included, live, notifications, primary, products, sessionStates, stages, stamp } from "./view.ts";
 
@@ -90,7 +90,7 @@ export function ActivityCell({ row }: { row: BoardRow }) {
 }
 
 function FollowUpAction({ place, questionId, state, source, save }: {
-  place: string; questionId: string; state: Session["state"]; source: Source; save: Save;
+  place: string; questionId: string; state: Session["state"]; source: Source; save: ProgressActions["question"];
 }) {
   const action = isAction(state);
   const handled = state === "question_handled" || state === "action_handled";
@@ -99,7 +99,7 @@ function FollowUpAction({ place, questionId, state, source, save }: {
   async function change() {
     setSaving(true);
     setError("");
-    try { await save("worktrees/" + place + "/question", { questionId, handled: !handled }); }
+    try { await save(place, { questionId, handled: !handled }); }
     catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }
@@ -115,7 +115,7 @@ function FollowUpAction({ place, questionId, state, source, save }: {
   </div>;
 }
 
-export function Sessions({ row, save }: { row: BoardRow; save: Save }) {
+export function Sessions({ row, save }: { row: BoardRow; save: ProgressActions["question"] }) {
   const { sessions } = row;
   return <section className={row.archived ? "sessions archived" : "sessions"}>
     <h3>担当と稼働<span>{sessions.length ? sessions.length + " セッション" : "未接続"}</span></h3>

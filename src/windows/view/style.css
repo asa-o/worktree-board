@@ -50,3 +50,9 @@
   .desktop h1 { font-size: 20px; }
   .desktop .monitor { font-size: 11px; padding-inline: 7px; }
 }
+.agent-settings { display: grid; gap: 12px; font-size: 13px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.agent-settings .commands { align-items: end; }
+.agent-settings label { min-width: 0; }
+.agent-settings select { max-width: 100%; }
+.agent-settings pre { white-space: pre-wrap; }
+.agent-settings summary { color: var(--teal); cursor: pointer; }

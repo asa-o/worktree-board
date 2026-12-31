@@ -5,6 +5,7 @@ import { boardService } from "../board/service.ts";
 import { lockWriter, openBoard } from "../git/database.ts";
 import { databasePath } from "../git/storage.ts";
 import { reader } from "../git/read.ts";
+import { agentSettings } from "./integration.ts";
 import { windowsFile } from "./paths.ts";
 import { envelope, maxRequest, maxResponse, request, version, type Place, type Places } from "./protocol.ts";
 
@@ -47,6 +48,7 @@ async function run() {
   using db = openBoard(path);
   const git = reader();
   const service = boardService(db, config, git, { root: file + ".hooks" });
+  const agents = agentSettings(file);
   const generation = randomUUID();
   let sequence = 0, revision = 0;
   function checked(place: Place) {
@@ -117,6 +119,21 @@ async function run() {
             await service.configure(args.project, args.patch, false);
             revision++;
             break;
+          case "preview_integration":
+            result = agents.preview(args.product, args.kind, args.backup);
+            break;
+          case "apply_integration":
+            result = agents.apply(args.token);
+            break;
+          case "correct_report":
+            await service.correct(args.taskId, args.report);
+            break;
+          case "change_link":
+            await service.changeLink(args.taskId, args.decision);
+            break;
+          case "change_question":
+            service.changeQuestion(args.worktreeId, { questionId: args.questionId, handled: args.handled });
+            break;
           case "read_place":
             result = checked(args);
             break;
@@ -137,7 +154,8 @@ async function run() {
         ok = send({ id, result }, id);
       } catch (e) {
         const error = e instanceof RequestError && e.status === 409 ? (op === "list_commits" ? "history_changed" : "conflict") :
-          e instanceof RequestError && e.status === 404 ? "missing" : "failed";
+          e instanceof RequestError && e.status === 404 ? "missing" :
+          op === "preview_integration" || op === "apply_integration" ? "integration" : "failed";
         ok = send({ id, error });
       }
       if (!ok) await once(process.stdout, "drain");
