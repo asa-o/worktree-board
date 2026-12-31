@@ -92,3 +92,39 @@
   .shared .head .actions { justify-content: start; }
   .shared .controls select { flex-basis: 40%; }
 }
+
+.reader-notices { padding: 22px 26px; margin-top: 18px; overflow-wrap: anywhere; }
+.reader-notices header, .feed-filter, .feed-item h3, .reader-notices label {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.reader-notices header { justify-content: space-between; }
+.reader-notices h2 { margin-bottom: 4px; }
+.reader-notices label { min-width: 0; font-weight: 600; }
+.reader-notices select { min-width: 0; max-width: min(100%, 390px); text-overflow: ellipsis; }
+.feed-filter { margin: 20px 0 14px; }
+.feed-filter button { padding: 6px 14px; border-radius: 20px; font-size: 13px; font-weight: 600; }
+.feed-filter button[aria-pressed=true] { background: var(--mint); color: var(--teal); }
+.feed-filter small { margin-left: auto; }
+.reader-notices article { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: center;
+  padding-block: 20px; gap: 12px; border-top: 1px solid var(--line); }
+.feed-time, .feed-item { display: grid; gap: 7px; }
+.feed-time { font-size: 13px; color: var(--muted); align-self: start; }
+.feed-time time { color: var(--ink); font-weight: 600; }
+.reader-notices .feed-item h3 { justify-content: flex-start; margin: 0; font-size: 16px; }
+.feed-item h3 svg { color: var(--teal); }
+.feed-item h3 small { padding: 2px 8px; background: var(--soft); border-radius: 6px; }
+.feed-item p { font-size: 13px; margin: 0; line-height: 1.6; }
+.feed-item p > small { display: inline-block; min-width: 4em; }
+.reader-notices > p { margin-block: 24px; }
+@media (max-width: 780px) {
+  .reader-notices { padding: 16px; }
+  .reader-notices article { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .feed-time { display: flex; gap: 12px; }
+  .reader-notices label { width: 100%; }
+  .reader-notices select { flex: 1; }
+}
+@media (max-width: 380px) {
+  .shared .compact-bar button { font-size: 12px; gap: 4px; }
+  .feed-filter { gap: 4px; }
+  .feed-filter button { padding-inline: 8px; }
+}

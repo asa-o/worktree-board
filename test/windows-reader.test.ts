@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { detail, directory, event, graph, graphRead, publication, pulse } from "../src/cloud-contract/reader.ts";
+import { detail, directory, event, graph, graphRead, noticesRead, publication, pulse, sharedNotice } from "../src/cloud-contract/reader.ts";
 import { freshness } from "../src/windows/freshness.ts";
 import { observePlaces, type Documents } from "../src/windows/reader.ts";
 
@@ -40,9 +40,34 @@ function fixture() {
   send("views/" + second.slot, other);
   const current = () => reader.current().slots[0]!;
   return { send, current, key, list, callbacks, calls, first, second, view, other, catalog, beat, extra, history, page, reader,
+    notice: sharedNotice.parse(sample.notice),
     respond: (value: unknown) => { response = value; }, local: (value: typeof own) => { own = value; },
     advance: (ms: number) => { now += ms; } };
 }
+
+test("T14 目録変更、別の枠、任意カーソル、期限切れの通知を返さない", async () => {
+  const f = fixture(), { reader, notice, view } = f;
+  const query = { slot: notice.slot, version: view.version, cursor: null };
+  const read = () => reader.readNotices(query.slot, view.version, null);
+  assert.ok(noticesRead.safeParse(query).success);
+  assert.ok(!noticesRead.safeParse({ ...query, cursor: "../別の枠" }).success);
+  assert.ok(!noticesRead.safeParse({ ...query, readAt: "既読" }).success);
+  await assert.rejects(reader.readNotices(query.slot, view.version, notice.id));
+  assert.equal(f.calls.length, 0);
+  f.respond(notice);
+  assert.deepEqual(await read(), { items: [notice], next: null });
+  f.respond({ ...notice, slot: f.second.slot });
+  await assert.rejects(read());
+  f.respond(notice);
+  const pending = read();
+  f.send(f.list, { ...f.catalog, revision: 2 });
+  await assert.rejects(pending);
+  f.send("pulses/" + f.first.pc, f.beat);
+  f.send(f.key, view);
+  f.advance(Date.parse(notice.expiresAt) - reader.current().now);
+  assert.deepEqual(await read(), { items: [], next: null });
+  reader.close();
+});
 
 test("T12 同名・同じ場所 ID の2台、手元の優先と停止、死活・受信・切断・期限を区別する", () => {
   const f = fixture(), status = () => freshness(f.current(), f.reader.current().now);

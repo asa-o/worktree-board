@@ -121,6 +121,9 @@ async function run() {
           case "read_timeline":
             result = await bounded(shared.active().readTimeline(args.slot, args.version, args.placeId, args.cursor));
             break;
+          case "read_notices":
+            result = await bounded(shared.active().readNotices(args.slot, args.version, args.cursor));
+            break;
           case "read_graph":
             result = await bounded(shared.active().readGraph(args.query));
             break;

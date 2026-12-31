@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Activity, ArrowLeft, CheckCircle2, GitBranch, GitGraph, LayoutGrid, Monitor, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
+import { Activity, ArrowLeft, Bell, CheckCircle2, GitBranch, GitGraph, LayoutGrid, Monitor, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
 import { Brand, Labels, ListInfo, ListRow, Metric, ProjectMark, useMotion } from "../../board-view/List.tsx";
 import { Changes, GitResult, Priority, SessionState, gitLabels } from "../../board-view/Reading.tsx";
 import { compare, fromShared, pick } from "../../board-view/model.ts";
@@ -14,6 +14,7 @@ import type { Portion, ReaderAction } from "../viewer.ts";
 import { freshness } from "../freshness.ts";
 import { command } from "./monitor.ts";
 import { Comparison, SharedGraph } from "./SharedGraph.tsx";
+import { SharedNotices } from "./SharedNotices.tsx";
 
 function useReader(generation: string, active: boolean, change: number) {
   const [board, setBoard] = useState<SharedBoard>();
@@ -92,7 +93,8 @@ export function Shared({ generation, active, change, wide, back }: {
   const { board, now, error, action } = useReader(generation, active, change);
   const [f, filter] = useState(initial);
   const [selected, choose] = useState<string | null>();
-  const [comparePCs, compareMode] = useState(false);
+  const [mode, setMode] = useState<"list" | "graph" | "notices">("list");
+  const comparePCs = mode === "graph", notices = mode === "notices";
   const [tree, showTree] = useState(false);
   const motion = useMotion(active);
   const last = useRef(f);
@@ -113,19 +115,20 @@ export function Shared({ generation, active, change, wide, back }: {
   const entry = rows.find(r => r.key === selected);
   const first = match[0]?.key;
   const included = match.some(r => r.key === selected);
-  const narrow = !wide && !!selected && !comparePCs;
+  const narrow = !wide && !!selected && mode === "list";
   useLayoutEffect(() => {
-    if (!active || !board || comparePCs) return;
+    if (!active || !board) return;
     if (!["受信中", "切断"].includes(board.state)) {
       if (["ログイン前", "権限失効", "更新が必要", "認証失敗"].includes(board.state)) {
-        choose(undefined); filter(initial); showTree(false);
+        choose(undefined); filter(initial); showTree(false); setMode("list");
       }
       return;
     }
+    if (mode !== "list") return;
     const manual = last.current !== f;
     last.current = f;
     choose(pick(selected, included, first, manual, wide));
-  }, [active, board, comparePCs, first, f, included, selected, wide]);
+  }, [active, board, mode, first, f, included, selected, wide]);
   useLayoutEffect(() => {
     if (!active) return;
     if (narrow) document.querySelector<HTMLButtonElement>(".shared .return-list")?.focus({ preventScroll: true });
@@ -144,40 +147,53 @@ export function Shared({ generation, active, change, wide, back }: {
   };
   const latest = slots.flatMap(s => s.view ? [s.view.receivedAt] : []).sort().at(-1);
   const toLocal = <button onClick={back}><ArrowLeft />この PC</button>;
-  const onGraph = (value: boolean) => { compareMode(value); showTree(false); };
+  const navigate = (value: typeof mode) => { setMode(value); showTree(false); };
+  function openNotice(slot: string, place: string) {
+    const row = rows.find(e => e.slot.slot === slot && e.row.placeId === place);
+    if (!row) return;
+    filter(initial);
+    choose(row.key);
+    navigate("list");
+    if (wide) requestAnimationFrame(() => document.getElementById(row.key)?.focus());
+  }
   return <div className="desktop layout shared" data-motion={motion.animate ? "on" : "off"} onKeyDown={e => {
     if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing && selected &&
-        !comparePCs && e.target !== document.getElementById("shared-search")) close();
+        mode === "list" && e.target !== document.getElementById("shared-search")) close();
   }}>
     <div className="rail" inert={narrow && !!reading}><nav aria-label="全 PC のメニュー">
       <Brand />
       <div>
-        <button aria-pressed={!comparePCs} onClick={() => onGraph(false)}><GitBranch />ワークツリー</button>
-        <button aria-pressed={comparePCs} disabled={!reading} onClick={() => onGraph(true)}><GitGraph />Git 履歴</button>
+        <button aria-pressed={mode === "list"} onClick={() => navigate("list")}><GitBranch />ワークツリー</button>
+        <button aria-pressed={comparePCs} disabled={!reading} onClick={() => navigate("graph")}><GitGraph />Git 履歴</button>
+        <button aria-pressed={notices} disabled={!reading} onClick={() => navigate("notices")}><Bell />通知</button>
       </div>
-      {reading && <div><h2>共通プロジェクト</h2>
+      {reading && !notices && <div><h2>共通プロジェクト</h2>
         <button aria-pressed={!f.group} onClick={() => filter({ ...f, group: "" })}><LayoutGrid />すべて<b>{rows.length}</b></button>
         {[...groups].map(([id, name]) => <button key={id} aria-pressed={f.group === id} onClick={() => filter({ ...f, group: id })}>
           <ProjectMark project={{ name }} />{name}<b>{rows.filter(e => e.slot.group === id).length}</b>
         </button>)}
       </div>}
       {reading && <div className="machines"><h2>接続状況</h2>{[...devices.keys()].map(pc =>
-        <button key={pc} aria-pressed={pc === f.pc && !comparePCs} onClick={() => {
-          onGraph(false); filter({ ...f, pc: f.pc === pc ? "" : pc });
+        <button key={pc} aria-pressed={pc === f.pc && mode === "list"} onClick={() => {
+          navigate("list"); filter({ ...f, pc: f.pc === pc ? "" : pc });
         }}><Monitor /><span>{pcName(pc)}<small>{[...new Set(slots.filter(s => s.pc === pc).map(s => freshness(s, now)))].join("・")}</small></span></button>)}</div>}
       <div className="device">{toLocal}</div>
     </nav></div>
     <div className="compact-bar" inert={narrow && !!reading}>{toLocal}
-      {reading && <button onClick={() => onGraph(!comparePCs)}><GitGraph />{comparePCs ? "一覧" : "Git 履歴"}</button>}
+      {reading && <>
+        {mode !== "list" && <button onClick={() => navigate("list")}><GitBranch />一覧</button>}
+        {!comparePCs && <button onClick={() => navigate("graph")}><GitGraph />Git 履歴</button>}
+        {!notices && <button onClick={() => navigate("notices")}><Bell />通知</button>}
+      </>}
     </div>
     <main>
       <div className="head" inert={narrow && !!reading}>
         <div><h1>全 PC <span className="reader-label">閲覧専用</span></h1>
-          <p>{reading ? comparePCs ? "Git 履歴の比較" : "共有されたワークツリー" : "この PC の監視と共有の閲覧は別々に使えます。"}</p>
+          <p>{reading ? comparePCs ? "Git 履歴の比較" : notices ? "通知" : "共有されたワークツリー" : "この PC の監視と共有の閲覧は別々に使えます。"}</p>
         </div>
         {reading && <div className="actions">
           {latest && <small title={stamp(latest)}>最終受信 {clock(latest)}</small>}
-          <button className="secondary" onClick={() => { filter(initial); choose(undefined); onGraph(false); action("logout"); }}>ログアウト</button>
+          <button className="secondary" onClick={() => { filter(initial); choose(undefined); navigate("list"); action("logout"); }}>ログアウト</button>
           <button className="primary" onClick={() => action("refresh")}><RefreshCw />再取得</button>
         </div>}
       </div>
@@ -196,7 +212,8 @@ export function Shared({ generation, active, change, wide, back }: {
         {state === "切断" && <p role="status" className="notice warning">閲覧側の通信が切れました。前回値を表示しています。</p>}
         {slots.filter(s => !s.view || Date.parse(s.view.expiresAt) <= now).map(s =>
           <p className="notice warning" role="status" key={s.slot}>{pcName(s.pc)}　{ s.project }　{freshness(s, now)}</p>)}
-        {comparePCs ? <Comparison generation={generation} slots={slots} group={f.group} pcName={pcName} now={now}
+        {notices ? <SharedNotices generation={generation} slots={slots} pcName={pcName} now={now} open={openNotice} /> :
+          comparePCs ? <Comparison generation={generation} slots={slots} group={f.group} pcName={pcName} now={now}
           select={group => filter({ ...f, group })} /> : <>
           <div className="metrics" role="group" aria-label="分類" inert={narrow}>
             {categories.map(({ name, Icon, match }, i) => <Metric key={name} index={i} label={name} Icon={Icon}

@@ -49,6 +49,7 @@ export type Graph = z.infer<typeof graph>;
 export const pointer = z.strictObject({ slot: id, version });
 export const place = pointer.extend({ placeId: id });
 export const timelineRead = place.extend({ cursor: id.nullable() });
+export const noticesRead = pointer.extend({ cursor: digest.nullable() });
 export const graphRead = pointer.extend({ kind: graphKind, placeId: id.nullable(), cursor: id.nullable() })
   .refine(p => (p.kind === "worktreeGraph") === !!p.placeId);
 export type GraphRead = z.infer<typeof graphRead>;

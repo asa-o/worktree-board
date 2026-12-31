@@ -6,9 +6,9 @@ import { cleanupApproval } from "../board/removal.ts";
 import { association, historyKey } from "../progress/store.ts";
 import { boardReport, repositoryId, source, taskId, worktreeId } from "../contracts.ts";
 import { inactivityDays, retention, oid } from "../git/model.ts";
-import { graphRead, place, timelineRead } from "../cloud-contract/reader.ts";
+import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 
-export const version = 5;
+export const version = 6;
 export const maxRequest = 32 * 1024;
 export const maxResponse = 4 * 1024 * 1024;
 const base = { version: z.literal(version), id: z.int().positive() };
@@ -36,6 +36,7 @@ export const request = z.discriminatedUnion("op", [
   }) }),
   z.strictObject({ ...base, op: z.literal("read_shared_detail"), args: place.extend({ generation }) }),
   z.strictObject({ ...base, op: z.literal("read_timeline"), args: timelineRead.extend({ generation }) }),
+  z.strictObject({ ...base, op: z.literal("read_notices"), args: noticesRead.extend({ generation }) }),
   z.strictObject({ ...base, op: z.literal("read_graph"), args: z.strictObject({ generation, query: graphRead }) }),
   z.strictObject({ ...base, op: z.literal("rescan"), args: empty }),
   z.strictObject({ ...base, op: z.literal("add_project"), args: z.strictObject({ generation, revision, project: registration }) }),

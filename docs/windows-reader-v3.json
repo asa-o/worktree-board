@@ -22,12 +22,16 @@
     "pc": "10000000-0000-4000-8000-000000000001",
     "generation": 1,
     "epoch": 2,
-    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_1",
+    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_2",
     "expiresAt": "2027-01-30T00:00:00.000Z",
     "receivedAt": "2026-12-31T00:00:00.000Z",
     "capturedAt": "2026-12-30T23:59:58.000Z",
     "skew": false,
     "quality": "complete",
+    "noticeHead": {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expiresAt": "2027-01-14T00:00:00.000Z"
+    },
     "heads": {
       "40000000-0000-4000-8000-000000000001": {
         "id": "50000000-0000-4000-8000-000000000001",
@@ -63,12 +67,38 @@
       }
     ]
   },
+  "notice": {
+    "v": 3,
+    "pc": "10000000-0000-4000-8000-000000000001",
+    "generation": 1,
+    "slot": "20000000-0000-4000-8000-000000000001",
+    "epoch": 2,
+    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_2",
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "signal": {
+      "id": "70000000-0000-4000-8000-000000000001",
+      "placeId": "40000000-0000-4000-8000-000000000001",
+      "source": "codex",
+      "kind": "verification_failed",
+      "taskId": "60000000-0000-4000-8000-000000000001",
+      "revision": 2,
+      "stage": "testing",
+      "verification": "failed",
+      "occurredAt": "2026-12-30T23:56:00.000Z",
+      "historyOnly": true
+    },
+    "historyOnly": true,
+    "createdAt": "2026-12-31T00:00:00.000Z",
+    "readAt": null,
+    "expiresAt": "2027-01-14T00:00:00.000Z",
+    "previous": null
+  },
   "detail": {
     "v": 3,
     "pc": "10000000-0000-4000-8000-000000000001",
     "generation": 1,
     "epoch": 2,
-    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_1",
+    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_2",
     "expiresAt": "2027-01-30T00:00:00.000Z",
     "details": [{
       "placeId": "40000000-0000-4000-8000-000000000001",
@@ -104,7 +134,7 @@
     "pc": "10000000-0000-4000-8000-000000000001",
     "generation": 1,
     "epoch": 2,
-    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_1",
+    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_2",
     "expiresAt": "2027-01-30T00:00:00.000Z",
     "kind": "projectGraph",
     "placeId": null,

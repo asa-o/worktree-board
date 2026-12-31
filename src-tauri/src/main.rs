@@ -28,6 +28,7 @@ board_command!(change_reader);
 board_command!(read_shared);
 board_command!(read_shared_detail);
 board_command!(read_timeline);
+board_command!(read_notices);
 board_command!(read_graph);
 board_command!(add_project);
 board_command!(edit_project);
@@ -100,6 +101,7 @@ fn main() {
             read_shared,
             read_shared_detail,
             read_timeline,
+            read_notices,
             read_graph,
             add_project,
             edit_project,

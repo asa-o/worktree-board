@@ -7,7 +7,7 @@ import { chromium, type Page } from "playwright-core";
 import { keyword, samples } from "./board-fixture.ts";
 import type { Place } from "../src/windows/protocol.ts";
 import { graphSample } from "./graph-fixture.ts";
-import { detail, directory, event, graph, publication } from "../src/cloud-contract/reader.ts";
+import { detail, directory, event, graph, publication, sharedNotice } from "../src/cloud-contract/reader.ts";
 import type { SharedBoard } from "../src/windows/reader.ts";
 
 async function sample(t: TestContext, zoom = 1, activity: false | "questions" | "occupied" | "completed" = false) {
@@ -47,6 +47,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     view.pc = pc;
     view.version = view.version.replace(base.slot, slot);
     const row = view.rows[0]!;
+    if (i !== 0) view.noticeHead = null;
     if (i === 1) {
       row.attention = "awaiting_review";
       row.task!.stage = "awaiting_review";
@@ -87,6 +88,16 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
       return { ...detail.parse(data.detail).details[0], activity: slot.view!.rows[0]!.activity };
     }
     if (op === "read_timeline") return { items: [event.parse(data.event).item], next: null, expiresAt: data.event.expiresAt };
+    if (op === "read_notices") {
+      const { slot, version } = input as unknown as { slot: string; version: string };
+      const s = shared.slots.find(s => s.slot === slot)!;
+      assert.equal(version, s.view!.version);
+      const item = sharedNotice.parse({ ...data.notice, slot, pc: s.pc, version });
+      const older = { ...item, id: "b".repeat(64), readAt: item.createdAt,
+        signal: { ...item.signal, id: "90000000-0000-4000-8000-000000000001", stage: "awaiting_review",
+          revision: 1, verification: "partial", kind: "awaiting_review", occurredAt: "2026-12-30T23:40:00.000Z" } };
+      return { items: [item, sharedNotice.parse(older)], next: null };
+    }
     if (op === "read_graph") {
       const query = (input as unknown as { query: { slot: string; version: string } }).query;
       return { ...graph.parse(data.graph), ...query };
@@ -160,7 +171,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
 
 async function fits(page: Page) {
   await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth &&
-    [...document.querySelectorAll(".panel.list, aside, dialog[open]")].every(e => e.scrollWidth <= e.clientWidth + 1));
+    [...document.querySelectorAll(".panel.list, .reader-notices, aside, dialog[open]")].every(e => e.scrollWidth <= e.clientWidth + 1));
 }
 
 test("T04 一覧の条件、背景通知、欠番、世代交代、IME、動きの軽減とキーボード操作", async t => {
@@ -507,4 +518,42 @@ test("T12・T13 全 PC の選択、前回値、時系列、2台の履歴、狭�
   await page.getByText("閲覧許可を確認してください").waitFor();
   assert.doesNotMatch(await page.locator("body").innerText(), /旅程|ノート|乗り換え/);
   assert.ok(calls.every(c => !["rescan", "edit_project", "recheck_place", "list_commits"].includes(c.op)));
+});
+
+test("T14 通知元と未読で絞り、発生時と現在を区別して該当する PC の行を開く", async t => {
+  const { page, shared, emit, calls } = await sample(t);
+  await page.locator(".rail button").filter({ hasText: "全 PC" }).click();
+  const show = async () => {
+    await page.getByRole("button", { name: "通知", exact: true }).click();
+    await page.locator(".reader-notices article").nth(1).waitFor();
+  };
+  await show();
+  const entries = page.locator(".reader-notices article");
+  assert.match(await entries.first().innerText(), /版 2.*検証 失敗/);
+  assert.match(await entries.first().innerText(), /旅程の並べ替え.*検証 一部のみ/);
+  await fits(page);
+  if (process.env.BOARD_W6_IMAGES === "1") await page.screenshot({ path: "docs/windows-w6.png" });
+  await page.getByRole("button", { name: "未読のみ" }).click();
+  assert.equal(await entries.count(), 1);
+  await page.getByLabel("通知元").selectOption(shared.slots[1]!.slot);
+  await page.getByText("この通知元にお知らせはありません。").waitFor();
+  await page.getByLabel("通知元").selectOption(shared.slots[0]!.slot);
+  await entries.nth(1).waitFor();
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 960 : 840 });
+    await fits(page);
+    if (width === 390 && process.env.BOARD_W6_IMAGES === "1") await page.screenshot({ path: "docs/windows-w6-narrow.png" });
+    await entries.first().getByRole("button", { name: "一覧で開く" }).click();
+    await page.locator("aside h2").filter({ hasText: "旅程の並べ替え" }).waitFor();
+    assert.match(await page.locator("aside .inspector-head").innerText(), /デスク/);
+    if (width <= 1200) await page.locator(".return-list").click();
+    await show();
+  }
+  shared.state = "権限失効";
+  shared.slots = [];
+  await emit("places-changed", { generation: "a", sequence: 30, ids: ["shared"] });
+  await page.getByText("閲覧許可を確認してください").waitFor();
+  assert.equal(await entries.count(), 0);
+  assert.ok(calls.some(c => c.op === "read_notices"));
+  assert.ok(calls.every(c => !["correct_report", "change_question", "change_link"].includes(c.op)));
 });

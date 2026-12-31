@@ -5,6 +5,7 @@ fn main() {
         "read_shared",
         "read_shared_detail",
         "read_timeline",
+        "read_notices",
         "read_graph",
         "add_project",
         "edit_project",
