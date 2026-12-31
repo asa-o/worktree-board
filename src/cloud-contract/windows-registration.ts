@@ -25,7 +25,9 @@ export const adminInfo = z.strictObject({
 });
 export const regAction = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("info"), proof: proof.optional() }),
-  z.strictObject({ op: z.literal("begin"), ticket: id, plan: proposal, proof: proof.optional(), code: secret.optional() }),
+  // 0.1.1 は空の一覧で解除する。新しいクライアントは端末登録を共有対象と独立に保持する。
+  z.strictObject({ op: z.literal("begin"), ticket: id, plan: proposal, proof: proof.optional(), code: secret.optional(),
+    keepDevice: z.boolean().optional() }),
   z.strictObject({ op: z.literal("approve"), ticket: id, proof }),
   z.strictObject({ op: z.literal("finish"), ticket: id, proof }),
   z.strictObject({ op: z.literal("session"), proof }),

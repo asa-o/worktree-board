@@ -10,6 +10,7 @@ import { register } from "./windows-registration.ts";
 const body = z.strictObject({ boardId: id, action: regAction });
 export async function windowsHandler(req: Request, res: Response) {
   res.set("Cache-Control", "no-store");
+  res.set("X-Board-Windows", "2");
   try {
     if (req.method !== "POST" || req.path !== "/" || req.get("Origin") || !req.is("application/json") ||
         req.rawBody.length > 720000 || !env.BOARD_OWNER_UID) throw new Refusal();

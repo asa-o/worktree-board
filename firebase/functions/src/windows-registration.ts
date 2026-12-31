@@ -98,7 +98,9 @@ export async function register(db: Firestore, boardId: string, owner: string, us
   if (action.op === "graph") throw new Refusal();
   return db.runTransaction(async tx => {
     const now = clock(), age = now - user.auth_time * 1000;
-    if (age < -5000 || age > 300000) throw new Refusal(428);
+    // HTTPS 入口で失効を含め毎回検証する。継続ログインでも初回コード・他 PC の承認・
+    // 端末証明と申請ごとの期限は省略しない。旧版の申請は従来の再認証条件を維持する。
+    if (age < -5000 || age > 300000 && action.op === "begin" && action.keepDevice === undefined) throw new Refusal(428);
     const b = await base(tx, now);
     const waiting: RequestInfo[] = (b.waiting ?? []).filter((v: RequestInfo) => Date.parse(v.expiresAt) > now);
     if (action.op === "info") {
@@ -111,7 +113,8 @@ export async function register(db: Firestore, boardId: string, owner: string, us
       const p = action.plan;
       const existing = (await tx.get(machine(p.pc))).data();
       const editing = !!action.proof;
-      if (old || editing !== !!existing || (!editing && !p.slots.length) || action.proof && action.proof.pc !== p.pc)
+      if (action.keepDevice === false && (!editing || p.slots.length)) throw new Refusal();
+      if (old || editing !== !!existing || (!editing && !p.slots.length && !action.keepDevice) || action.proof && action.proof.pc !== p.pc)
         throw new Refusal();
       if (action.proof) {
         const device = await validate(tx, action.proof);
@@ -124,7 +127,7 @@ export async function register(db: Firestore, boardId: string, owner: string, us
       const expires = now + (needsApproval || b.first ? 300000 : 120000);
       const summary = requestInfo.parse({ ticket: action.ticket, name: p.name, text: p.text, history: p.history,
         projects: p.slots.map(s => s.project), expiresAt: iso(expires) });
-      tx.create(ref, { plan: p, summary, first: b.first, revision: existing?.revision ?? 0,
+      tx.create(ref, { plan: p, summary, first: b.first, revision: existing?.revision ?? 0, keepDevice: !!action.keepDevice,
         approved: !needsApproval, expiresAt: Timestamp.fromMillis(expires) });
       if (needsApproval) tx.update(root, { waiting: [...waiting, summary] });
       return { ...summary, approved: !needsApproval };
@@ -159,7 +162,11 @@ export async function register(db: Firestore, boardId: string, owner: string, us
     if (device) await validate(tx, action.proof);
     const others = data.slots.filter(s => s.pc !== p.pc);
     // 最後の承認元まで失うと次の登録ができなくなる。停止は端末側だけで行える。
-    if (!others.length && !p.slots.length) throw new Refusal(412);
+    const enabled = old.keepDevice === true || p.slots.length > 0;
+    if (!others.length && !enabled) {
+      const devices = await tx.get(root.collection("machines").where("enabled", "==", true).limit(2));
+      if (!devices.docs.some(d => d.id !== p.pc && d.get("ownerUid") === owner)) throw new Refusal(412);
+    }
     if (others.length + p.slots.length > 80) throw new Refusal(429);
     const previous = data.slots.filter(s => s.pc === p.pc);
     const refs = p.slots.map(s => root.collection("grants").doc(s.slot));
@@ -184,7 +191,7 @@ export async function register(db: Firestore, boardId: string, owner: string, us
     }
     const revision = b.revision + 1;
     const result = registration.parse({ pc: p.pc, generation: 1, grants, revision });
-    tx.set(machine(p.pc), { ...result, lastTicket: action.ticket, enabled: grants.length > 0, name: p.name,
+    tx.set(machine(p.pc), { ...result, lastTicket: action.ticket, enabled, name: p.name,
       uid: "win_" + p.pc, ownerUid: owner, digest: p.digest });
     tx.set(catalog, directory.parse({ v: 3, revision, slots }));
     tx.update(root, { revision, first: false, bootstrap: null, matches });

@@ -21,7 +21,7 @@ function checkedTarget() {
 
 async function main() {
   const op = process.argv[2];
-  if (process.argv.length !== 3 || !["check", "deploy", "init", "verify"].includes(op!)) throw new Error();
+  if (process.argv.length !== 3 || !["check", "deploy", "update-api", "init", "verify"].includes(op!)) throw new Error();
   const { root, target, owner } = checkedTarget();
   const { projectId, region } = target;
   const cwd = join(root, "windows");
@@ -50,7 +50,8 @@ async function main() {
   if (!deployed && !matches("firestore")) { console.log("現在の Rules と差があります。配備を中止しました。"); throw new Error(); }
   console.log(deployed ? "Windows 用 Rules と一致" : "従来の直接アクセス拒否を確認");
   if (op === "check") return;
-  if (op === "deploy") {
+  if (op === "deploy" || op === "update-api") {
+    if (op === "update-api" && !deployed) throw new Error();
     await stage(root, projectId, async path => {
       const modules = join(dirname(process.execPath), "node_modules");
       const invoke = (args: string[]) => {
@@ -71,9 +72,9 @@ async function main() {
       console.log("配備用の依存関係を準備中");
       invoke([join(modules, "npm/bin/npm-cli.js"), "--prefix", "functions", "ci", "--ignore-scripts",
         "--no-audit", "--no-fund", "--prefer-offline"]);
-      console.log("Windows 専用関数と Rules を配備中");
+      console.log(op === "update-api" ? "Windows 専用関数を更新中" : "Windows 専用関数と Rules を配備中");
       invoke([join(modules, "firebase-tools/lib/bin/firebase.js"), "deploy", "--project", projectId, "--non-interactive",
-        "--only", "functions:windowsApi,firestore:rules"]);
+        "--only", op === "update-api" ? "functions:windowsApi" : "functions:windowsApi,firestore:rules"]);
       console.log("配備コマンドが完了しました");
     }, true);
     return;
@@ -89,7 +90,7 @@ async function main() {
     method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ boardId: randomUUID(), action: { op: "info" } }), signal: AbortSignal.timeout(30000),
   });
-  if (res.status !== 401 || (await res.json()).ok !== false) throw new Error();
+  if (res.status !== 401 || res.headers.get("X-Board-Windows") !== "2" || (await res.json()).ok !== false) throw new Error();
   console.log("関数の起動・割り当て・未認証拒否を確認");
   const reader = join(cwd, "reader.json"), bootstrap = join(cwd, "bootstrap.dpapi");
   const database = "projects/" + projectId + "/databases/(default)/documents";

@@ -28,7 +28,9 @@ Tauri 版は Web 版と同じ専用プロジェクトの `boardsV3` に新規ボ
 2. `npm run build:functions` 後に `node firebase/windows-ops.ts check` で対象設定と現在の Rules を照合する。Windows 用または旧版と一致しなければ中止する。
 3. 本番変更の承認を得た上で `node firebase/windows-ops.ts deploy` を実行する。配備対象は `windowsApi` と Firestore Rules。従来の名前空間は引き続き直接アクセスを拒否する。通常の全体配備でもステージ作成時に Windows 用 Rules を採用する。リポジトリ直下の旧設定から直接配備すると Windows の閲覧が止まる。
 4. 新規作成時だけ `node firebase/windows-ops.ts init` を実行する。利用者別の Windows 設定に初回コードを保護して保存する。中断後も準備済みの識別子とコードを再利用する。所有者の有効期限は初期化から365日。期限前に運用側で本人確認と期限の更新が必要。
-5. `node firebase/windows-ops.ts verify` で関数の状態と割り当て、認証なしの拒否、Rules、初期化済みの場合はボード・目録・所有者と初回設定を照合する。初回登録はアプリの「共有設定」で行う。
+5. `node firebase/windows-ops.ts verify` で関数の状態と割り当て、応答ヘッダーの版、認証なしの拒否、Rules、初期化済みの場合はボード・目録・所有者と初回設定を照合する。初回登録はアプリの「共有設定」で行う。
+
+Windows 用 Rules が反映済みで関数だけを更新する場合は、同じ確認と承認を経て手順3で `node firebase/windows-ops.ts update-api` を使い、手順5で照合する。既存ボードの初期化は不要。
 
 ## 開発 PC で使う
 
