@@ -1,5 +1,7 @@
 # Windows 版の実装順と受け入れ試験
 
+**[0.1.1 の複数 PC 共有と検証記録](windows-sharing.md)**　W4〜W6 の端末登録・常駐送信・閲覧を接続し、専用の関数と Rules を配備した。以下は各段階の記録と完成時の受け入れ条件。実際の2台での導入、登録・送受信と長期運用は未確認。
+
 [機能 W01〜W13 と構成](windows-app.md) ｜ [Firestore と Android](windows-sync.md) ｜ [現行の試験](implementation-plan.md)
 
 **[W3 の手元の操作と検証記録](windows-w3.md)**　T07・T08 を一時 Git と専用 DB で確認した。稼働・進捗の T05・T06 は [W2](windows-w2.md)、登録・一覧・Git 履歴の T03・T04 は [W1](windows-w1.md)、常駐・配布と認証試験の T01・T02 は [W0](windows-w0.md) を参照。[W4 の個人用共有](windows-w4.md)は、隔離した環境で T09 の直接アクセスと T10・T11 の一覧・詳細の送受信を確認した。[実際の Google ログイン・再認証と SDK の試験結果](windows-w0.md#試験記録)を確認し、環境依存の未確認項目を区別する。比較基準は Web 版の `3d0df9d`。Web 版を動かしたまま、隔離した環境で進める。

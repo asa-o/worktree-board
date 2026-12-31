@@ -56,10 +56,22 @@
 .agent-settings select { max-width: 100%; }
 .agent-settings pre { white-space: pre-wrap; }
 .agent-settings summary { color: var(--teal); cursor: pointer; }
-.desktop .setting-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.desktop .setting-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.pc-sharing, .share-request, .share-summary { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); font-size: 13px; overflow-wrap: anywhere; }
+.pc-sharing h3, .share-state, .share-tools, .share-progress { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.share-state, .share-tools, .share-progress { justify-content: space-between; }
+.share-state, .share-summary { padding: 14px; background: var(--mint); color: var(--teal); border-radius: 10px; }
+.share-state h3 { justify-content: start; }
+.pc-sharing .share-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.pc-sharing .share-choice input:not([type=checkbox]) { padding: 7px 10px; }
+.share-request, .share-progress { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.share-summary h3 span { font-size: 13px; font-weight: 500; }
+.share-progress small { flex-basis: 100%; }
+.device span { text-align: end; }
 .backup { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }
 .backup select { max-width: 100%; }
 @media (max-width: 480px) {
+  .pc-sharing .share-choice { grid-template-columns: 1fr; }
   .desktop .setting-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .desktop .settings .inactivity { grid-template-columns: 1fr; }
 }

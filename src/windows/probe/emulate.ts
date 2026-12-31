@@ -34,8 +34,9 @@ await build({ entryPoints: [join(import.meta.dirname, sharing ? "sharing.ts" : "
   bundle: true, format: "cjs", platform: "node", target: "node24" });
 // 管理 SDK の検査は配布物やクライアントのバンドルに含めず、別の試験プロセスから実行する。
 if (sharing) {
-  const test = pathToFileURL(resolve("test/windows-sharing.emulator.ts")).href;
-  writeFileSync(join(cwd, "server.test.mjs"), "import " + JSON.stringify(test) + ";\n");
+  const tests = ["windows-sharing", "windows-enrollment"].map(name =>
+    "import " + JSON.stringify(pathToFileURL(resolve("test/" + name + ".emulator.ts")).href) + ";\n");
+  writeFileSync(join(cwd, "server.test.mjs"), tests.join(""));
 }
 execFileSync(process.execPath, [cli, "emulators:exec", "--project", demo, "--only", "auth,firestore",
   sharing ? "board-node.exe --test --test-reporter=tap --test-concurrency=1 test.cjs server.test.mjs" : "board-node.exe --test test.cjs"],

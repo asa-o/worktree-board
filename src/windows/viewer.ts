@@ -1,20 +1,17 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { deleteApp, initializeApp, setLogLevel } from "firebase/app";
 import { GoogleAuthProvider, initializeAuth, inMemoryPersistence, onAuthStateChanged, signInWithCredential } from "firebase/auth";
 import { initializeFirestore, memoryLocalCache, terminate } from "firebase/firestore";
-import { readFile } from "../activity/files.ts";
-import { id } from "../cloud-contract/sync.ts";
-import { production } from "../cloud-contract/environment.ts";
-import { exchangeCode, loginConfig } from "./probe/google.ts";
+import { exchangeCode } from "./probe/google.ts";
 import { desktopLogin } from "./probe/oauth.ts";
 import { documents, observePlaces, type SharedBoard } from "./reader.ts";
+import type { GraphRead } from "../cloud-contract/reader.ts";
+import { configured, connection } from "./connection.ts";
 
-const target = z.strictObject({ v: z.literal(3), projectId: production.shape.projectId, boardId: id });
 export type ReaderAction = "open" | "close" | "login" | "logout" | "refresh";
 export type Portion = SharedBoard & { revision: number; more: boolean };
 
@@ -26,14 +23,14 @@ async function openBrowser(url: URL) {
 }
 
 // ログイン待ちと購読は標準入出力の処理から離す。利用者ごとに Auth・Firestore を作り直す。
-export function viewer(changed: () => void) {
+export function viewer(changed: () => void, localRows?: Parameters<typeof observePlaces>[4]) {
   const local = process.env.LOCALAPPDATA!;
-  const file = join(local, "WorktreeBoard", "firebase", "windows", "reader.json");
   let visible = false, revision = 0;
   let state: SharedBoard["state"] = "未設定";
   let session: AbortController | undefined;
   let reader: ReturnType<typeof observePlaces> | undefined;
   let reconnect: (() => void) | undefined;
+  let requestPage: ((query: GraphRead) => Promise<boolean>) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   function notify() {
     revision++;
@@ -48,13 +45,12 @@ export function viewer(changed: () => void) {
     session?.abort();
     session = undefined;
     reconnect = undefined;
+    requestPage = undefined;
     clearTimeout(timer);
     timer = undefined;
   }
   async function login(signal: AbortSignal) {
-    const settings = target.parse(readFile(file, 4096));
-    const config = loginConfig(local);
-    if (settings.projectId !== config.app.projectId) throw new Error();
+    const config = connection(local, signal);
     const credential = await desktopLogin(config.clientId, openBrowser,
       (body, abort) => exchangeCode(body, config.clientSecret, abort),
       AbortSignal.any([signal, AbortSignal.timeout(300000)]));
@@ -69,6 +65,12 @@ export function viewer(changed: () => void) {
     const { user } = await signInWithCredential(auth, GoogleAuthProvider.credential(credential));
     signal.throwIfAborted();
     if (user.isAnonymous || !user.emailVerified) throw new Error();
+    requestPage = async query => {
+      const token = await user.getIdToken();
+      signal.throwIfAborted();
+      const reply = z.object({ status: z.string() }).parse(await config.api({ op: "graph", query }, token));
+      return reply.status === "pending" || reply.status === "ready";
+    };
     const unwatch = onAuthStateChanged(auth, current => {
       if (!signal.aborted && current?.uid !== user.uid) { stop(); state = "権限失効"; notify(); }
     });
@@ -80,13 +82,13 @@ export function viewer(changed: () => void) {
       const result = await user.getIdTokenResult(true);
       if (signal.aborted || !visible || sync !== serial) return;
       const at = Date.parse(result.issuedAtTime);
-      if (result.signInProvider !== "google.com" || result.claims.aud !== settings.projectId ||
+      if (result.signInProvider !== "google.com" || result.claims.aud !== config.projectId ||
           result.claims.sub !== user.uid || !Number.isFinite(at)) throw new Error();
       start = performance.now();
       issued = at;
       if (!force && reader) { notify(); return; }
       pause();
-      reader = observePlaces(documents(store), settings.boardId, () => issued + performance.now() - start, notify);
+      reader = observePlaces(documents(store), config.boardId, () => issued + performance.now() - start, notify, localRows);
       notify();
     }
     const refresh = (force = true) => {
@@ -103,12 +105,42 @@ export function viewer(changed: () => void) {
   }
 
   return {
+    async graph(query: GraphRead) {
+      const active = reader;
+      if (!active || !visible || !requestPage) throw new Error();
+      try { return await active.readGraph(query); }
+      catch (e) {
+        if (active !== reader || !visible || !(e && typeof e === "object" && "code" in e && e.code === "permission-denied"))
+          throw e;
+        const slot = active.current().slots.find(s => s.slot === query.slot);
+        if (!slot?.online || slot.view?.version !== query.version || !slot.options.includes(query.kind) ||
+            !await requestPage(query) || active !== reader) throw e;
+        return null;
+      }
+    },
+    async authorize(signal: AbortSignal) {
+      const config = connection(local, signal);
+      const credential = await desktopLogin(config.clientId, openBrowser,
+        (body, abort) => exchangeCode(body, config.clientSecret, abort), signal);
+      signal.throwIfAborted();
+      setLogLevel("silent");
+      const app = initializeApp(config.app, randomUUID());
+      try {
+        const auth = initializeAuth(app, { persistence: inMemoryPersistence });
+        const { user } = await signInWithCredential(auth, GoogleAuthProvider.credential(credential));
+        const result = await user.getIdTokenResult(true);
+        if (!user.emailVerified || result.signInProvider !== "google.com" ||
+            result.claims.aud !== config.projectId || result.claims.sub !== user.uid) throw new Error();
+        signal.throwIfAborted();
+        return result.token;
+      } finally { await deleteApp(app); }
+    },
     change(action: ReaderAction) {
       if (action === "close") { visible = false; pause(); return; }
       if (action === "logout") stop();
       visible = true;
       if (!session) {
-        state = existsSync(file) ? "ログイン前" : "未設定";
+        state = configured(local) ? "ログイン前" : "未設定";
         if (action === "login" && state === "ログイン前") {
           const controller = new AbortController();
           session = controller;

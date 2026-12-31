@@ -2,6 +2,7 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "list_places",
         "change_reader",
+        "manage_sharing",
         "read_shared",
         "read_shared_detail",
         "read_timeline",

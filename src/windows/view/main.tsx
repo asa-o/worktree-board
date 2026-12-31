@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
+import { ArrowLeft, Cloud, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
 import { Brand, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
 import { pick } from "../../board-view/model.ts";
 import { reasons } from "../../git/labels.ts";
@@ -16,6 +16,7 @@ import { MemoButton, Memos } from "../../ui/Memos.tsx";
 import { Storage } from "../../ui/Storage.tsx";
 import { Backups } from "./Backups.tsx";
 import { Shared } from "./Shared.tsx";
+import { Sharing } from "./Sharing.tsx";
 import { placeOf } from "./location.ts";
 import type { Place, Places } from "../protocol.ts";
 import { Integration } from "./Integration.tsx";
@@ -39,7 +40,7 @@ function Startup({ board }: { board: Places }) {
     <label><input type="checkbox" checked={enabled ?? false} disabled={enabled === undefined || busy}
       onChange={e => void change(e.target.checked)} />ログオン時にトレイで起動する</label>
     <p>画面を閉じても監視を続けます。停止するときはトレイから「終了」を選びます。</p>
-    <p>共有はオフです。プロジェクトと走査結果はこの PC に保存されます。</p>
+    <p>共有状態　{board.sharing ?? "共有オフ"}。送信先と対象は「共有設定」で確認できます。</p>
     <h3>実行環境</h3>
     <p>Git {board.git ? "利用可能" : "起動不可"}　WebView2 起動済み</p>
     <p>Node.js {board.node}　SQLite {board.sqlite}</p>
@@ -52,7 +53,7 @@ function App() {
   const [graphId, graph] = useState<string | null>(null);
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
-  const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | "diagnosis" | null>(null);
+  const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | "sharing" | "diagnosis" | null>(null);
   const [memo, openMemo] = useState<{ scope: string; board: Places }>();
   const [dirty, setDirty] = useState(false);
   const [checked, check] = useState<string[]>([]);
@@ -128,7 +129,7 @@ function App() {
   const state = status === "ready" ? "監視中" : status === "starting" ? "起動中" :
     status === "restarting" ? "監視停止・再起動中" : "監視停止";
   const startup = status === "starting" || status === "ready";
-  const settings = dialog === "settings" || dialog === "startup";
+  const settings = dialog === "settings" || dialog === "startup" || dialog === "sharing";
   const registration = dialog === "add" && <Registration initial={draft} actions={actions} onDirty={setRegistering} busy={!board || board.scanning}
     dismiss={value => { setDraft(value); dismiss(); }} />;
   // 監視の再起動中も同じダイアログを維持し、未保存の本文と編集中の版を失わない。
@@ -175,7 +176,8 @@ function App() {
     </div>
     <div className="device">
       <button onClick={openAll}><Monitor />全 PC<span>閲覧</span></button>
-      <button onClick={() => setDialog("startup")}><Monitor />この PC<span>共有オフ</span></button>
+      <button onClick={() => setDialog("sharing")}><Cloud />共有設定<span>{board.sharing ?? "共有オフ"}</span></button>
+      <button onClick={() => setDialog("startup")}><Monitor />この PC<span>起動と診断</span></button>
     </div>
   </nav>;
   const issues = current.flatMap(p => p.issues.map(i => p.name + "（" + reasons[i] + "）"));
@@ -258,12 +260,13 @@ function App() {
     {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
     {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}
     {settings && <ProjectSettings projects={board.projects} current={active ?? ""} busy={board.scanning} save={actions.edit}
-      register={register} close={dismiss} initialTab={dialog === "startup" ? "起動と診断" : "登録済み"}
+      register={register} close={dismiss} initialTab={dialog === "startup" ? "起動と診断" : dialog === "sharing" ? "共有設定" : "登録済み"}
       tabs={{ 保存データ: <>
         <Storage projects={board.projects} busy={board.scanning} retention={board.retention} inactivityDays={board.inactivityDays}
           actions={storage} erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }} />
         <Backups generation={board.generation} revision={board.revision} />
-      </>, 連携: <Integration key={board.generation} generation={board.generation} />, 起動と診断: <Startup board={board} /> }} />}
+      </>, 連携: <Integration key={board.generation} generation={board.generation} />,
+        共有設定: <Sharing key={board.generation} board={board} />, 起動と診断: <Startup board={board} /> }} />}
     {cleanup && <Cleanup selection={cleanup} close={() => review(undefined)} actions={{
       preview: () => command("preview_cleanup", { generation: cleanup.generation, mode: cleanup.mode,
         historyKey: cleanup.historyKey, places: cleanup.places }),

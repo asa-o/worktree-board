@@ -25,6 +25,7 @@ macro_rules! board_command {
 }
 board_command!(list_places);
 board_command!(change_reader);
+board_command!(manage_sharing);
 board_command!(read_shared);
 board_command!(read_shared_detail);
 board_command!(read_timeline);
@@ -98,6 +99,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_places,
             change_reader,
+            manage_sharing,
             read_shared,
             read_shared_detail,
             read_timeline,

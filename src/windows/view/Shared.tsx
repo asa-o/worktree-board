@@ -201,7 +201,7 @@ export function Shared({ generation, active, change, wide, back }: {
         <h2 role="status">{error ? "閲覧情報を取得できません" : state === "未設定" ? "全 PC の接続先が未設定です" :
           state === "権限失効" ? "閲覧許可を確認してください" : state === "更新が必要" ? "対応する版に更新してください" :
           state === "ログイン前" ? "共有した作業を確認する" : state === "認証失敗" ? "ログインできませんでした" : state ?? "接続を確認中…"}</h2>
-        <p>{state === "未設定" ? "Windows 用の閲覧設定が必要です。手元の Git は「この PC」で確認できます。" :
+        <p>{state === "未設定" ? "「この PC」に戻り、「共有設定」で登録済み PC の接続設定を取り込んでください。" :
           "閲覧を終了しても、この PC の送信設定は変わりません。"}</p>
         <div className="actions">
           {state === "ログイン前" || state === "認証失敗" ? <button className="primary" onClick={() => action("login")}>Google でログイン</button> :

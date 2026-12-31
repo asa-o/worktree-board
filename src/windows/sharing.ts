@@ -59,7 +59,7 @@ export function openOutbox(directory: string) {
   return db;
 }
 
-const key = (s: Scope) => [s.boardId, s.pc, s.generation, s.slot, s.epoch].join("/");
+export const key = (s: Scope) => [s.boardId, s.pc, s.generation, s.slot, s.epoch].join("/");
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const policy = (grant: Access) => JSON.stringify([grant.fields.toSorted(), grant.options.toSorted()]);
 
@@ -152,12 +152,12 @@ export function localProjection(db: DatabaseSync, board: Board, config: Selectio
   return { rows: result.rows, details: result.details };
 }
 
-type Target = {
+type Direct = {
   read: (packet: string) => Promise<{ generation: number; digest: string; status: string } | null>;
   create: (packet: string, s: Snapshot, body: Uint8Array) => Promise<void>;
 };
 
-export function destination(store: Firestore, target: Scope): Target {
+export function destination(store: Firestore, target: Scope): Direct {
   const bound = scope.strip().parse(target);
   const { boardId, pc } = bound;
   const root = "boardsV3/" + boardId + "/machines/" + pc;
@@ -179,7 +179,9 @@ export function destination(store: Firestore, target: Scope): Target {
 }
 
 // 送信と受領を分ける。再起動後も先に受領欄を見る。通信中に停止・世代変更した場合は旧応答を反映しない。
-export async function deliver(db: DatabaseSync, target: Target, approved: Access,
+export async function deliver(db: DatabaseSync, target: Direct | {
+  submit: (body: Uint8Array) => Promise<{ generation: number; digest: string; status: string }>;
+}, approved: Access,
   current: () => Access | string, now: number) {
   const id = key(approved);
   const state = db.prepare("SELECT * FROM stream WHERE id=?").get(id);
@@ -204,9 +206,10 @@ export async function deliver(db: DatabaseSync, target: Target, approved: Access
   const retry = now + Math.min(300000, 5000 * 2 ** Number(state.attempts));
   db.prepare("UPDATE stream SET attempts=attempts+1,retry=? WHERE id=?").run(retry, id);
   try {
-    const result = await target.read(packet);
+    const result = "submit" in target ? await target.submit(body) : await target.read(packet);
     if (!active()) return "停止";
     if (!result) {
+      if ("submit" in target) return "再試行待ち";
       if (state.sent) return state.sent === 2 ? "要確認" : "受領待ち";
       try {
         await target.create(packet, value, body);

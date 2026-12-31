@@ -9,6 +9,7 @@ import { agentSettings } from "./integration.ts";
 import { backups } from "./backups.ts";
 import { windowsFile } from "./paths.ts";
 import { viewer } from "./viewer.ts";
+import { sharingController } from "./enrollment.ts";
 import { envelope, maxRequest, maxResponse, request, version, type Place, type Places } from "./protocol.ts";
 
 async function* requests() {
@@ -60,10 +61,13 @@ async function run() {
   const copies = backups(path, config);
   const agents = agentSettings(file);
   const generation = randomUUID();
-  let sequence = 0, revision = 0;
-  const shared = viewer(() => changed(["shared"]));
+  let sequence = 0, revision = 0, started = false;
+  const shared = viewer(() => changed(["shared"]), grant => sharing.local(grant));
+  const sharing = sharingController(file, db, service, git, signal => shared.authorize(signal), () => changed(["sharing"]));
   let deferred = false;
   function changed(ids?: string[]) {
+    // 送信の初回照合が Git の起動より先に終わっても、世代の通知を hello より先に出さない。
+    if (!started) return;
     sequence++;
     if (process.stdout.writableNeedDrain) { deferred = true; return; }
     send({ change: { generation, sequence, ids: ids && ids.length <= 100 ? ids : [] } });
@@ -81,7 +85,9 @@ async function run() {
   try {
     service.watch();
     send({ id: last, result: { generation } });
+    started = true;
     service.changes.on("change", changed);
+    service.changes.on("change", sharing.change);
     process.stdout.on("drain", () => {
       // 大きな一覧の送信だけで再取得の通知を発生させない。
       if (deferred) { deferred = false; changed(); }
@@ -109,6 +115,9 @@ async function run() {
         }
         let result: unknown = null;
         switch (op) {
+          case "manage_sharing":
+            result = sharing.command(args.operation);
+            break;
           case "change_reader":
             shared.change(args.action);
             break;
@@ -125,11 +134,11 @@ async function run() {
             result = await bounded(shared.active().readNotices(args.slot, args.version, args.cursor));
             break;
           case "read_graph":
-            result = await bounded(shared.active().readGraph(args.query));
+            result = await bounded(shared.graph(args.query));
             break;
           case "list_places":
             result = { ...service.list(args.history ?? false), generation, sequence, revision, git: available,
-              node: process.versions.node, sqlite: process.versions.sqlite ?? "不明" } satisfies Places;
+              node: process.versions.node, sqlite: process.versions.sqlite ?? "不明", sharing: sharing.status().state } satisfies Places;
             break;
           case "rescan":
             available = await git(process.cwd(), ["--version"]).then(() => true, () => false);
@@ -244,6 +253,7 @@ async function run() {
       if (!ok) await once(process.stdout, "drain");
     }
   } finally {
+    sharing.close();
     shared.stop();
     service.changes.removeAllListeners();
     await service.close();

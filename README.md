@@ -26,11 +26,15 @@ Windows x64 向けの常駐アプリで、手元の Git を確認できます。
 
 ![Windows 版で全体メモを入力し、ピン留めしたメモや確認項目を表示](docs/windows-w3.png)
 
-### Windows 版の「全 PC」（開発中）
+### Windows 版で複数 PC を共有する
+
+0.1.1 から「共有設定」で所有者の Google アカウントを確認し、PC 名と共有するプロジェクトを選べます。確定後はトレイで送信が続きます。2台目には暗号化した設定ファイルと転送キーを別々に渡し、登録済み PC で申請を承認します。[初回登録と2台目の手順](docs/windows-sharing.md) ｜ [狭い画面の共有設定](docs/windows-sharing-narrow.png)
+
+![Windows 版で架空のプロジェクトの共有名と送信する内容を指定](docs/windows-sharing.png)
 
 「全 PC」で、共有された作業を PC・プロジェクト・分類・検索で絞り込めます。通信が途絶えた PC の記録は「前回値」に残し、現在の稼働件数から外します。「Git 履歴」では同じプロジェクトの2台を比較できます。
 
-Windows 専用の接続先と閲覧許可が必要です。通常起動での送信はオフで、既存 Web 版の共有データは表示しません。[共有の状況](docs/windows-w4.md) ｜ [閲覧の設定と検証範囲](docs/windows-w5.md) ｜ [狭い画面](docs/windows-w5-narrow.png)
+Windows 専用の接続先と閲覧許可が必要です。初回は送信オフです。既存 Web 版の共有データは表示しません。[共有の状況](docs/windows-w4.md) ｜ [閲覧の設定と検証範囲](docs/windows-w5.md) ｜ [狭い画面](docs/windows-w5-narrow.png)
 
 ![Windows 版の全 PC で、架空の3台の稼働と受信状態、レビュー待ちの作業を表示](docs/windows-w5.png)
 

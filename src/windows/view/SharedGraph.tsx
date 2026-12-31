@@ -31,20 +31,31 @@ export function SharedGraph({ generation, slot, now, placeId = null, other, upda
   useEffect(() => {
     if (!allowed || !version || !slot.online) return;
     let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const until = performance.now() + 90000;
     const query = { slot: slot.slot, version, kind, placeId, cursor };
     wait(true);
     warn(false);
-    void command<Graph>("read_graph", { generation, query }).then(next => {
-      if (!active) return;
-      if (next.cursor !== cursor || next.version !== version || next.kind !== kind || next.placeId !== placeId ||
-        cursor && (!page || page.root !== next.root || page.next !== cursor)) throw new Error();
-      const before = cursor ? page : undefined;
-      const joined = [...(before?.page.commits ?? []), ...next.page.commits];
-      if (new Set(joined.map(c => c.id)).size !== joined.length) throw new Error();
-      set({ ...next, expiresAt: before && before.expiresAt < next.expiresAt ? before.expiresAt : next.expiresAt,
-        page: { ...next.page, commits: joined, omitted: (before?.page.omitted ?? 0) + next.page.omitted } });
-    }).catch(() => { if (active) warn(true); }).finally(() => { if (active) wait(false); });
-    return () => { active = false; };
+    function load() {
+      void command<Graph | null>("read_graph", { generation, query }).then(next => {
+        if (!active) return;
+        if (!next) {
+          if (performance.now() >= until) throw new Error();
+          timer = setTimeout(load, 3000);
+          return;
+        }
+        if (next.cursor !== cursor || next.version !== version || next.kind !== kind || next.placeId !== placeId ||
+          cursor && (!page || page.root !== next.root || page.next !== cursor)) throw new Error();
+        const before = cursor ? page : undefined;
+        const joined = [...(before?.page.commits ?? []), ...next.page.commits];
+        if (new Set(joined.map(c => c.id)).size !== joined.length) throw new Error();
+        set({ ...next, expiresAt: before && before.expiresAt < next.expiresAt ? before.expiresAt : next.expiresAt,
+          page: { ...next.page, commits: joined, omitted: (before?.page.omitted ?? 0) + next.page.omitted } });
+        wait(false);
+      }).catch(() => { if (active) { warn(true); wait(false); } });
+    }
+    load();
+    return () => { active = false; clearTimeout(timer); };
   }, [generation, allowed, version, slot.slot, slot.online, placeId, kind, cursor, attempt]);
   useEffect(() => {
     const key = identity(slot);

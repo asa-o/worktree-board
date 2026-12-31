@@ -7,8 +7,9 @@ import { association, historyKey } from "../progress/store.ts";
 import { boardReport, repositoryId, source, taskId, worktreeId } from "../contracts.ts";
 import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
+import { operation } from "./enrollment.ts";
 
-export const version = 6;
+export const version = 7;
 export const maxRequest = 32 * 1024;
 export const maxResponse = 4 * 1024 * 1024;
 const base = { version: z.literal(version), id: z.int().positive() };
@@ -27,6 +28,7 @@ const page = z.union([
 const empty = z.strictObject({});
 export const request = z.discriminatedUnion("op", [
   z.strictObject({ ...base, op: z.literal("hello"), args: empty }),
+  z.strictObject({ ...base, op: z.literal("manage_sharing"), args: z.strictObject({ generation, operation }) }),
   z.strictObject({ ...base, op: z.literal("list_places"), args: z.strictObject({ history: z.boolean().optional() }) }),
   z.strictObject({ ...base, op: z.literal("change_reader"), args: z.strictObject({
     generation, action: z.enum(["open", "close", "login", "logout", "refresh"]),
@@ -102,6 +104,7 @@ export interface Change {
 }
 
 export interface Places extends Board {
+  sharing?: string;
   generation: string;
   revision: number;
   git: boolean;
