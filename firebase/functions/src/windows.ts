@@ -19,8 +19,7 @@ function change(before: Row | undefined, row: Row, gap: boolean): Milestone["kin
       before.text?.target !== row.text?.target || before.presence !== row.presence) return "git";
 }
 
-// 起動元は受信箱の文書名だけを渡す。本文・登録・許可は確定トランザクションで読み直す。
-// デプロイ用のエントリーからは公開しない。現在は隔離試験で呼び出す。
+// 起動元は受信箱の文書名だけを渡す。再送時も本文・登録・許可を確定トランザクションで読み直す。
 export async function commitSnapshot(db: Firestore, boardId: string, pc: string, packet: string, clock = Date.now) {
   if (!id.safeParse(boardId).success || !id.safeParse(pc).success ||
       !/^[0-9a-f-]{36}_[1-9][0-9]{0,15}_snapshot_[1-9][0-9]{0,15}$/.test(packet)) return "invalid";

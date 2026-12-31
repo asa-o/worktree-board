@@ -20,6 +20,16 @@ Hosting から配信するボードと共有管理の HTML には `<meta name="r
 
 対応する検索エンジンに登録・リンクの追跡・抜粋の表示を控えるよう伝える。[Google の説明](https://developers.google.com/search/docs/crawling-indexing/block-indexing?hl=ja)のとおり、`robots.txt` で一律に巡回を止めると `noindex` を読み取れなくなるため、`Disallow: /` は加えない。既に掲載された URL の反映には再巡回が必要。ログイン画面の取得や指示に従わないクローラーの通信は防げないので、共有データには引き続きサーバーで認証と許可の確認を行う。
 
+## Windows 専用の配備
+
+Tauri 版は Web 版と同じ専用プロジェクトの `boardsV3` に新規ボードを作る。Web 版から許可、データ、送信資格を移さない。以下は配備担当 PC の作業。一般の利用 PC に管理用設定をコピーしない。
+
+1. Windows の現在の利用者に [本番設定](#配備前の確認と一時領域)と [デスクトップ OAuth](windows-w0.md) を用意し、Google Cloud CLI と Firebase CLI の認証先、固定所有者、実行アカウントを確認する。Node と同じ場所の npm と Firebase CLI を使う。
+2. `npm run build:functions` 後に `node firebase/windows-ops.ts check` で対象設定と現在の Rules を照合する。Windows 用または旧版と一致しなければ中止する。
+3. 本番変更の承認を得た上で `node firebase/windows-ops.ts deploy` を実行する。配備対象は `windowsApi` と Firestore Rules。従来の名前空間は引き続き直接アクセスを拒否する。通常の全体配備でもステージ作成時に Windows 用 Rules を採用する。リポジトリ直下の旧設定から直接配備すると Windows の閲覧が止まる。
+4. 新規作成時だけ `node firebase/windows-ops.ts init` を実行する。利用者別の Windows 設定に初回コードを保護して保存する。中断後も準備済みの識別子とコードを再利用する。所有者の有効期限は初期化から365日。期限前に運用側で本人確認と期限の更新が必要。
+5. `node firebase/windows-ops.ts verify` で関数の状態と割り当て、認証なしの拒否、Rules、初期化済みの場合はボード・目録・所有者と初回設定を照合する。初回登録はアプリの「共有設定」で行う。
+
 ## 開発 PC で使う
 
 1. [設定の配置](firebase-environment.md)に従い `firebase-target.json` を置く。更新時は先に新しい Hosting を配備してから PC のボードを更新する。旧プロセスを終了し、永続 DB で `npm run board` を実行する。

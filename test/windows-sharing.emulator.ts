@@ -6,7 +6,9 @@ import { test, after } from "node:test";
 import { GoogleAuthProvider, signInWithCredential, signInWithCustomToken } from "firebase/auth";
 import { disableNetwork, doc, enableNetwork, getDocFromServer, setLogLevel, updateDoc } from "firebase/firestore";
 import { checkHosts } from "../firebase/test/demo.ts";
-import { database } from "../firebase/functions/src/core.ts";
+import { database, hash } from "../firebase/functions/src/core.ts";
+import { register } from "../firebase/functions/src/windows-registration.ts";
+import { regAction, type Proof } from "../src/cloud-contract/windows-registration.ts";
 import { commitSnapshot } from "../firebase/functions/src/windows.ts";
 import { historyBroker } from "../firebase/functions/src/windows-history.ts";
 import { historySource } from "../src/windows/history.ts";
@@ -331,4 +333,90 @@ test("T13 一時 Git の100件目をマージにし、依頼の期限、重複�
   assert.equal((await reader.readGraph(query)).page.commits.length, 100);
   assert.equal(lab.git(lab.main, "show-ref"), before);
   assert.equal(lab.git(lab.linked, "status", "--porcelain"), "");
+});
+
+test("T09・T10 固定所有者の単回登録、別 PC 承認、権限変更、解除と再送を照合する", async t => {
+  const viewer = client("owner"), device = client("registered");
+  t.after(async () => { await Promise.all([viewer.close(), device.close()]); });
+  const sub = randomUUID();
+  const { user } = await signInWithCredential(viewer.auth, GoogleAuthProvider.credential(JSON.stringify({
+    sub, email: sub + "@example.invalid", email_verified: true,
+  })));
+  const uid = user.uid, boardId = randomUUID(), root = db.doc("boardsV3/" + boardId);
+  let now = Date.now();
+  const code = "b".repeat(43);
+  const who = { uid, auth_time: Math.floor(now / 1000), email_verified: true, firebase: { sign_in_provider: "google.com" } };
+  const api = (action: unknown, user: typeof who | null = who) => register(db, boardId, uid, user, regAction.parse(action), () => now);
+  await Promise.all([
+    root.set({ enabled: true, ownerUid: uid, first: true, bootstrap: hash(code), v: 3, revision: 1, matchKey: "k".repeat(43) }),
+    root.collection("members").doc(uid).set({ enabled: true, role: "owner", expiresAt: new Date(now + 900000) }),
+    root.collection("directory").doc("current").set({ v: 3, revision: 1, slots: [] }),
+  ]);
+  const first = { pc: randomUUID(), generation: 1, secret: "a".repeat(43) };
+  const second = { pc: randomUUID(), generation: 1, secret: "s".repeat(43) };
+  const plan = (p: Proof) => ({ name: "作業室", pc: p.pc, digest: hash(p.secret), text: false, history: false,
+    slots: [{ slot: randomUUID(), project: "旅行", match: hash("同じ取得先") }] });
+  const begin = { op: "begin", ticket: randomUUID(), plan: plan(first), code };
+  const finish = { op: "finish", ticket: begin.ticket, proof: first };
+  await assert.rejects(api(begin, { ...who, uid: randomUUID() }));
+  await assert.rejects(api(begin, { ...who, auth_time: who.auth_time - 301 }));
+  await assert.rejects(api({ ...begin, code: "a".repeat(43) }));
+  await api(begin);
+  await assert.rejects(api({ ...finish, proof: second }));
+  const result = await api(finish);
+  assert.deepEqual(await api(finish), result);
+  await assert.rejects(api({ ...begin, ticket: randomUUID(), plan: plan(second) }));
+  const next = { op: "begin", ticket: randomUUID(), plan: plan(second) };
+  await api(next);
+  const confirm = { op: "finish", ticket: next.ticket, proof: second };
+  await assert.rejects(api(confirm));
+  await assert.rejects(api({ op: "approve", ticket: next.ticket, proof: second }));
+  const pending = await api({ op: "info", proof: first });
+  assert.ok(pending && "pending" in pending && pending.pending[0]?.ticket === next.ticket);
+  await api({ op: "approve", ticket: next.ticket, proof: first });
+  await assert.rejects(api({ op: "approve", ticket: next.ticket, proof: first }));
+  await api(confirm);
+  const session = await api({ op: "session", proof: second }, null);
+  assert.ok(session && "grants" in session);
+  await api({ op: "pulse", proof: second }, null);
+  const dir = async () => (await getDocFromServer(doc(viewer.db, root.path + "/directory/current"))).data()!;
+  const slots = (await dir()).slots;
+  assert.equal(slots.length, 2);
+  assert.equal(slots[0].group, slots[1].group);
+  assert.notEqual(slots[0].pc, slots[1].pc);
+  const grant = session.grants[0]!;
+  const lab = createLab();
+  t.after(() => lab.close());
+  using queue = openOutbox(lab.data);
+  const board = samples(t).confirmed();
+  assert.equal(typeof prepare(queue, board, board.projects[0]!.id, grant, now), "object");
+  const bytes = Buffer.from(queue.prepare("SELECT body FROM stream").get()!.body as Uint8Array).toString("base64");
+  const submit = { op: "submit", proof: second, slot: grant.slot, bytes };
+  await assert.rejects(api({ ...submit, proof: first }, null));
+  const receipt = await api(submit, null);
+  assert.deepEqual(receipt, { generation: 1, digest: hash(Buffer.from(bytes, "base64")), status: "accepted" });
+  assert.deepEqual(await api(submit, null), receipt);
+  const read = () => getDocFromServer(doc(viewer.db, root.path + "/views/" + grant.slot));
+  assert.equal((await read()).data()?.rows.length, 26);
+  const update = { ...next, ticket: randomUUID(), proof: second, plan: { ...next.plan, text: true } };
+  await api(update);
+  now += 120001;
+  await assert.rejects(api({ ...confirm, ticket: update.ticket }));
+  const edit = { ...update, ticket: randomUUID() };
+  await api(edit);
+  await api({ ...confirm, ticket: edit.ticket });
+  assert.equal((await dir()).slots[1].epoch, 2);
+  assert.ok(!(await read()).exists());
+  const revoke = { ...edit, ticket: randomUUID(), plan: { ...edit.plan, slots: [] } };
+  await api(revoke);
+  await api({ ...confirm, ticket: revoke.ticket });
+  assert.equal((await dir()).slots.length, 1);
+  await assert.rejects(api({ op: "session", proof: second }, null));
+  await assert.rejects(api(submit, null));
+  await assert.rejects(read(), { code: "permission-denied" });
+  assert.ok(await api({ op: "session", proof: first }, null));
+  const last = { ...begin, code: undefined, proof: first, ticket: randomUUID(), plan: { ...begin.plan, slots: [] } };
+  await api(last);
+  await assert.rejects(api({ ...finish, ticket: last.ticket }), { status: 412 });
+  assert.equal((await dir()).slots.length, 1);
 });

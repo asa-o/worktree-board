@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Windows の隔離試験用。会員・登録・許可・表示データの更新は管理側に限る。
+    // Windows 専用。会員・登録・許可・表示データの更新は管理側に限る。
     match /boardsV3/{boardId} {
       function board() {
         return get(/databases/$(database)/documents/boardsV3/$(boardId)).data;

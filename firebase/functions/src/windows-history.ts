@@ -7,9 +7,10 @@ import { graphRead, pageId, pageRequest, pageResult, permissionFor, type GraphRe
 import { permitted } from "../../../src/cloud-contract/graph.ts";
 import { iso, Refusal } from "./core.ts";
 
-// 呼び出し側で Firebase 検証済みの資格だけを渡す。HTTP 入口は公開しない。
+// 呼び出し側で本人または登録 PC と照合済みの資格だけを渡す。
 type User = { uid: string; email_verified: boolean; firebase: { sign_in_provider: string } };
-type Device = { uid: string; pc: string; boardId: string; generation: number; firebase: { sign_in_provider: string } };
+type Device = { uid: string; pc: string; boardId: string; generation: number } &
+  ({ firebase: { sign_in_provider: string } } | { verified: true });
 type Pending = { requestId: string; key: string; expires: number };
 type Stored = { id: string; version: string };
 const active = (t: unknown, now: number) => t instanceof Timestamp && t.toMillis() > now;
@@ -79,7 +80,8 @@ export function historyBroker(db: Firestore, boardId: string, clock = Date.now) 
   }
 
   async function validate(tx: Transaction, device: Device, requestId: string, now: number) {
-    if (device.firebase.sign_in_provider !== "custom" || device.boardId !== boardId) throw new Refusal();
+    if (("firebase" in device ? device.firebase.sign_in_provider !== "custom" : !device.verified) ||
+      device.boardId !== boardId) throw new Refusal();
     const pending = board.collection("machines").doc(id.parse(device.pc)).collection("requests").doc(id.parse(requestId));
     const data = (await tx.get(pending)).data();
     if (!data || !active(data.expiresAt, now) || data.generation !== device.generation || data.pc !== device.pc) throw new Refusal();
