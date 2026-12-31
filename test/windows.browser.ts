@@ -221,7 +221,54 @@ async function fits(page: Page) {
     [...document.querySelectorAll(".panel.list, .reader-notices, aside, dialog[open], .setting-panel")].every(e => e.scrollWidth <= e.clientWidth + 1));
 }
 
-test("T04 動作軽減と旧設定がオフでも処理中と対応待ちを常に動かす", async t => {
+test("T04 メインのリモート追跡先と進み・遅れを一覧と詳細に表示する", async t => {
+  const { page, service, change } = await sample(t);
+  const main = service.list(false).rows.filter(r => r.snapshot.main);
+  const distances = [{ ahead: 2, behind: 1 }, { ahead: 3, behind: 0 }, { ahead: 0, behind: 4 }, { ahead: 0, behind: 0 }];
+  for (const [i, row] of main.entries()) {
+    const s = row.snapshot;
+    s.tracking = { name: i ? "origin/" + s.branch : "team/stable", head: i === 3 ? s.head : "b".repeat(40),
+      distance: distances[i]! };
+  }
+  await change("a", 2);
+  const rows = page.locator(".row .tracking");
+  await rows.nth(3).waitFor();
+  assert.equal(await rows.count(), 4);
+  await page.getByRole("button", { name: "メインのみ" }).click();
+  for (const label of ["2件進み・1件遅れ", "3件進み", "4件遅れ", "一致"]) {
+    assert.equal(await rows.filter({ hasText: label }).count(), 1);
+  }
+  const first = rows.filter({ hasText: "team/stable" });
+  await first.click();
+  const detail = page.locator("aside .tracking");
+  await detail.filter({ hasText: "team/stable" }).waitFor();
+  assert.match(await detail.innerText(), /2件進み・1件遅れ[\s\S]*最後に取得/);
+  await fits(page);
+  if (process.env.BOARD_TRACKING_IMAGES === "1") await page.screenshot({ path: "docs/windows-tracking.png" });
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 920 });
+    await fits(page);
+    if (width === 390 && process.env.BOARD_TRACKING_IMAGES === "1") await page.screenshot({ path: "docs/windows-tracking-narrow.png" });
+    await first.click();
+    await detail.filter({ hasText: "2件進み・1件遅れ" }).waitFor();
+    await fits(page);
+    await page.keyboard.press("Escape");
+    await page.locator(".row:focus").waitFor();
+  }
+  main[0]!.snapshot.tracking = { name: "team/" + "長い名前".repeat(25), head: null };
+  main[1]!.snapshot.tracking = { name: "origin/main", head: "a".repeat(40) };
+  delete main[2]!.snapshot.tracking;
+  await change("a", 3);
+  await rows.filter({ hasText: "未取得" }).waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.equal(await rows.filter({ hasText: "差分不明" }).count(), 1);
+  await fits(page);
+  await page.getByRole("searchbox").fill("origin/main 差分不明");
+  assert.equal(await rows.count(), 1);
+});
+
+test("T04 動作軽減が有効で旧設定がオフでも処理中と対応待ちを常に動かす", async t => {
   const { page } = await sample(t, 1, "questions");
   const working = page.locator(".row .working").first();
   const waiting = page.locator(".row .waiting").first();

@@ -34,7 +34,10 @@ export async function registrations(git: Git, projects: Project[], now: () => nu
 
 function snapshot(json: string): Snapshot {
   const { adminDir, ...value } = JSON.parse(json) as Observation;
-  if (value.presence !== "registered") delete value.base;
+  if (value.presence !== "registered") {
+    delete value.base;
+    delete value.tracking;
+  }
   return value;
 }
 
@@ -79,7 +82,7 @@ export function readProjects(db: DatabaseSync, repositories: Repository[]) {
 
 // 先端・件名・比較先は同じ観測でそろえ、現在の判定と変更数は取得不可のままにする。
 function unavailable(latest: Snapshot, last: Snapshot): Snapshot {
-  const { base, ...record } = last;
+  const { base, tracking, ...record } = last;
   return {
     ...record, presence: latest.presence, observedAt: latest.observedAt, missingSince: latest.missingSince,
     locked: latest.locked, prunable: latest.prunable, issues: latest.issues, integration: latest.integration,

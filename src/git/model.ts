@@ -83,6 +83,12 @@ export type Integration = {
   behind?: number;
 };
 
+export interface Tracking {
+  name: string;
+  head: string | null;
+  distance?: { ahead: number; behind: number };
+}
+
 export interface Inspection extends Registration {
   // 追加前の版1の観測もそのまま読み出す。
   subject?: string | null;
@@ -93,6 +99,8 @@ export interface Inspection extends Registration {
   target: string | null;
   targetHead: string | null;
   originHead: string | null;
+  // Windows 版のメイン・既定ブランチ。追跡先を決められない場合は null、収集対象外なら省略。
+  tracking?: Tracking | null;
   integration: Integration;
   changes: Changes | null;
   reachable: boolean | null;

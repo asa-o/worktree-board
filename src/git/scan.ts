@@ -14,10 +14,12 @@ export async function scan(db: DatabaseSync, repositories: Repository[], options
   now?: () => Date;
   focus?: Map<Repository, Set<string>>;
   previous?: Map<Repository, Map<string, Comparison>>;
+  trackMain?: boolean;
   removed?: ReadonlySet<string>;
 } = {}): Promise<Scan> {
   const scanId = scanKey.parse(options.scanId ?? randomUUID());
   const key = createHash("sha256").update(JSON.stringify(repositories));
+  if (options.trackMain) key.update("trackMain");
   const focus = options.focus;
   if (focus?.size) key.update(JSON.stringify(repositories.map(repo => [...(focus.get(repo) ?? [])].sort())));
   const configKey = key.digest("hex");
@@ -29,7 +31,7 @@ export async function scan(db: DatabaseSync, repositories: Repository[], options
   const data: Discovery[] = [];
   for (const config of repositories) {
     data.push(await discover(config, git, (common, admin, identity) => lookupWorktree(db, common, admin, identity),
-      seen, options.focus?.get(config), options.previous?.get(config)));
+      seen, options.focus?.get(config), options.previous?.get(config), options.trackMain));
   }
   const at = (options.now?.() ?? new Date()).toISOString();
   return saveScan(db, before, scanId, configKey, at, data, options.removed);

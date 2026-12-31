@@ -6,7 +6,7 @@ import { Activity, CheckCircle2, FolderMinus, GitBranch, GitMerge, History, Layo
 import type { Board, BoardRow, Project } from "../board/model.ts";
 import { ActivityCell } from "./Activity.tsx";
 import { MainBadge, Result } from "./Detail.tsx";
-import { branchName, categories, changed, changes, changeText, isTargetBranch, orders, products, select, stages, titleLabel, type Filters } from "./view.ts";
+import { branchName, categories, changed, changes, changeText, isTargetBranch, orders, products, select, stages, titleLabel, trackingText, type Filters } from "./view.ts";
 
 export type Filter = (patch: Partial<Filters>) => void;
 export type View = ReturnType<typeof select>;
@@ -72,6 +72,10 @@ export function Row({ row, project, selected, choose, pc }: {
           {s.integration.state === "same" ? <>先端 <code>{s.head?.slice(0, 12)}</code></> :
             s.integration.reason === "unborn" ? "先端なし" : "先端未確認"}
         </small> : <small>→ <code>{s.target ?? "未設定"}</code></small>}
+        {s.tracking && <small className="tracking" title="最後に取得したリモート追跡ブランチとの比較">
+          <code>{s.tracking.name}</code>
+          <b className={s.tracking.distance?.behind ? "warning" : ""}>{trackingText(s.tracking)}</b>
+        </small>}
       </span>
       <span className="change">
         <span className={changed(s) === 0 ? "" : "warning"}>{changeText(s)}</span>

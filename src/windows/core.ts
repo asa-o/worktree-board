@@ -57,7 +57,7 @@ async function run() {
   using writer = lockWriter(path);
   using db = openBoard(path);
   const git = reader();
-  const service = boardService(db, config, git, { root: file + ".hooks" });
+  const service = boardService(db, config, git, { root: file + ".hooks", trackMain: true });
   const copies = backups(path, config);
   const agents = agentSettings(file);
   const generation = randomUUID();

@@ -35,6 +35,8 @@
 .desktop .controls select { text-overflow: ellipsis; }
 .desktop .inspector { min-width: 0; }
 .desktop .row strong { overflow-wrap: anywhere; }
+.desktop .tracking { min-width: 0; overflow-wrap: anywhere; }
+.desktop .row .tracking b { display: block; }
 @media (min-width: 851px) and (max-width: 940px) {
   .desktop.layout { grid-template-columns: 185px minmax(0, 1fr); grid-template-rows: auto; }
   .desktop .controls { flex-wrap: wrap; }

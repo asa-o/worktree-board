@@ -1,6 +1,14 @@
 import { InspectionError, oid, type Integration, type Repository } from "./model.ts";
 import { read, type Git } from "./read.ts";
 
+export async function distanceTo(git: Git, cwd: string, head: string, target: string) {
+  if (head === target) return { ahead: 0, behind: 0 };
+  const counts = await read(git, cwd, "rev-list", "--left-right", "--count", target + "..." + head);
+  const match = /^(\d+)\s+(\d+)$/.exec(counts.trim());
+  if (!match) throw new InspectionError("invalid_output");
+  return { ahead: Number(match[2]), behind: Number(match[1]) };
+}
+
 export function comparator(git: Git, cwd: string, shallow: boolean, mappings: Repository["mappings"]) {
   const chains = new Map<string, Promise<string[]>>();
   const ancestor = async (head: string, target: string) =>
@@ -42,10 +50,7 @@ export function comparator(git: Git, cwd: string, shallow: boolean, mappings: Re
       }
     }
 
-    const counts = await read(git, cwd, "rev-list", "--left-right", "--count", target + "..." + head);
-    const match = /^(\d+)\s+(\d+)$/.exec(counts.trim());
-    if (!match) throw new InspectionError("invalid_output");
-    const distance = { ahead: Number(match[2]), behind: Number(match[1]) };
+    const distance = await distanceTo(git, cwd, head, target);
     if (included) {
       return { state: "included", reason: "ancestor", ...distance, firstIncluded: await firstIncluded(head, target) };
     }
