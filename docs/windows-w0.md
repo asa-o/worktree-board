@@ -63,14 +63,31 @@ npm run probe:windows
 
 ### W3 後の T02 追加確認
 
-`npm run probe:windows` で [同梱 Node の試験](../src/windows/probe/sdk.ts) 3件が成功。接続先は同じ PC の Auth・Firestore Emulator に限定し、[試験専用の Rules](../src/windows/probe/firestore.rules) と架空の資格を使用した。
+`npm run probe:windows` で [同梱 Node の試験](../src/windows/probe/sdk.ts) 4件が成功。接続先は同じ PC の Auth・Firestore Emulator に限定し、[試験専用の Rules](../src/windows/probe/firestore.rules) と架空の資格を使用した。
 
 - **閲覧許可の期限と解除**　期限切れを拒否し、有効な間に一度読み取った後で通信を止めて許可を解除した。切断中に購読すると前回の値をメモリから読める。再接続では更新を受け取れず、ID トークンを更新しても権限エラーとなり、閲覧用アプリを作り直すと前回値も残らなかった。端末用の受領欄は引き続き読み取れた。
 - **プロキシ経由の復帰**　試験プロセスの `grpc_proxy` にループバックの HTTP CONNECT プロキシを指定。中継先を Firestore Emulator のみに固定した。購読中にトンネルを切断し、新しいトンネルで同じ購読が受領欄の更新を受け取るところまで確認した。
-- **未確認**　実際の Google デスクトップ OAuth と Firebase の組み合わせ、実トークンの期限切れ・失効、Windows のスリープからの復帰、実環境のプロキシ設定と認証・TLS は未確認。W4 の共有用の実装・配備には進んでいない。
+- **期限後に更新を拒否された場合**　Auth Emulator の架空の閲覧者だけを無効化し、試験プロセスの時刻をトークン期限の直後まで進めた。SDK が閲覧者をサインアウトし、別の端末用のトークンは引き続き更新できた。実ユーザーの権限や OS の時計は変更していない。
+- **試験の範囲**　上記の無効化は架空のアカウントで確認した。実ユーザーの一括失効やプロキシ設定の変更は行わない。
+
+### T02　Windows の実ログイン試験
+
+この試験は手動で実行する。通常の `check`、`probe:windows`、アプリの起動、インストーラーには入らない。Firebase Authentication へのログインに限り、Firestore への接続、端末登録、配備を行わない。初回ログインで別の利用者を作らないよう、既存の Web 版で使用中の Google アカウントを選ぶ。
+
+1. [設定の配置](firebase-environment.md)に従って用意した接続先と Web 構成に対し、同一プロジェクトの [Google デスクトップ用 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) の JSON を `%LOCALAPPDATA%\WorktreeBoard\firebase\windows\google-desktop.json` に置く。Web 用のクライアントはそのまま残す。構成、認証画面の画像、トークン、認証 URL は Git や試験記録に残さない。
+2. `npm run build:windows` で同梱 Node を用意し、`npm run probe:windows:login -- --check` を実行する。ネットワークを使わず、設定の形式、プロジェクト ID、アプリ番号、認証ドメインを照合する。独自ドメインの指定がない旧構成では同じプロジェクトの標準ドメインに限り認める。Web 版の配備条件は変更しない。
+3. `npm run probe:windows:login -- --login` で実際に接続する。既定ブラウザの代わりに Zen を使う場合は、そのシェルだけで `BOARD_ZEN_EXE` に Zen の実行ファイルの絶対パスを指定する。ログインと再認証で同じ本人のアカウントを選ぶ。各回の制限時間は5分。取り消し・時間切れではポートを閉じ、再試行には新しい要求を使う。
+4. 「試験用の閲覧セッションを終了しました。」までを確認する。Google からの応答を受け取ったというブラウザ表示だけでは Firebase へのログイン成功とは判断できない。
+
+[起動処理](../src/windows/probe/run-login.ts)は実行中の Node と同じ同梱版を照合し、一時フォルダに試験用コードだけを生成する。[実認証試験](../src/windows/probe/login.ts)は Google の ID トークンを [Firebase の認証](https://firebase.google.com/docs/auth/web/google-signin) に渡し、強制更新した Firebase トークンの対象と利用者、再認証後の同一性を確認する。認証状態はメモリ内に限定し、アカウント情報や SDK の生のエラーを出力しない。
+
+#### 試験記録
+
+- **実環境で確認済み**　Windows x64 と Zen で設定の照合、Google のデスクトップ OAuth、同梱 Node からの Firebase ログイン、トークン更新後の発行対象・利用者の一致、同じ利用者での再認証、ログアウトが成功した。初回は5分で期限を迎え、新しい要求で完了。実アカウントの他のセッションは失効させていない。
+- **自動試験**　型検査を含む `npm run check` は205件、`npm run test:windows` は26件、`npm run probe:windows` は4件成功。共通と Windows の両方に含む[認証試験5件](../test/windows-oauth.test.ts)では、戻り先の検査、取消・時間切れ、別プロジェクトや別アプリ番号の拒否、Google の交換先と返却値、ブラウザ起動失敗時の秘匿とポート閉鎖を確認した。
+- **別途確認**　実機のスリープ復帰、業務用プロキシの認証・TLS、実サービス側での期限切れ・失効は未検証。
 
 ### 残件
 
-- W1 で W01〜W03・W06 の残りに進む。ネイティブのフォルダ選択、登録解除と比較設定、絞り込み・詳細、Git ツリーと、T03・T04 の通し試験が必要。連携の導入は W2、未保存の編集と削除確認は W3。
-- W4 の前に、実際の既定ブラウザで Google のデスクトップ用 ID トークンが受け入れられること、期限切れ・失効、スリープ復帰・プロキシ環境を確認する。試験 Rules は製品用に配備しない。新旧通信量と反映遅延の比較は送信経路の実装後に行う。
+- W1〜W3 の結果は[Windows 版の実装計画](windows-plan.md)を参照。実機の接続試験で残る項目は上記の通り。試験 Rules は製品用に配備しない。新旧通信量と反映遅延の比較は送信経路の実装後に行う。
 - 実際の標準ユーザーへの新規インストールと更新、ログオン時の登録・解除と再ログオン、WebView2 未導入の環境、長時間の常駐と復旧は未確認。T01 の更新と T15 は W6 の配布試験でも確認する。

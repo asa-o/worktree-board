@@ -20,6 +20,9 @@ firebase-config.json
 firebaseConfig.js
 firebaseConfig.ts
 google-services.json
+google-desktop*.json
+client_secret*.json
+client_secret*.json.part
 GoogleService-Info.plist
 application_default_credentials.json
 *firebase-adminsdk*.json

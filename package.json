@@ -15,6 +15,7 @@
     "test:windows:host": "node test/windows.host.ts",
     "probe:windows:performance": "npm run build:windows && node test/windows.performance.ts",
     "probe:windows": "npm run build:windows && node src/windows/probe/emulate.ts",
+    "probe:windows:login": "node src/windows/probe/run-login.ts",
     "check": "npm run typecheck && npm run build && npm test",
     "preboard": "npm run build",
     "board": "node --disable-warning=ExperimentalWarning src/board/cli.ts",

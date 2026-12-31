@@ -197,3 +197,34 @@ test("T02 同梱 SDK のプロキシ接続を切断しても、同じ購読で�
   await Promise.race([received.promise, failure.promise]);
   assert.ok(connections > before);
 });
+
+test("T02 閲覧用トークンの期限後に更新を拒否されたら、端末用の資格を保ったまま閲覧を終了する",
+  { timeout: 20000 }, async t => {
+    checkHosts();
+    setLogLevel("silent");
+    const viewer = client("expires");
+    const device = client("survives");
+    t.after(() => Promise.all([viewer.close(), device.close()]).then(() => {}));
+    const credential = GoogleAuthProvider.credential(JSON.stringify({
+      sub: "expires", email: "expires@example.invalid", email_verified: true,
+    }));
+    const { user } = await signInWithCredential(viewer.auth, credential);
+    const { user: pc } = await signInWithCustomToken(device.auth, JSON.stringify({ uid: "active-device" }));
+    const token = await user.getIdTokenResult();
+    // 無効化は起動した Auth Emulator の試験ユーザーだけ。OS や他のテストの時計に影響させない。
+    const disabled = await fetch(authUrl + "/identitytoolkit.googleapis.com/v1/projects/" + demo + "/accounts:update", {
+      method: "POST", headers: { authorization: "Bearer owner", "Content-Type": "application/json" },
+      redirect: "error", body: JSON.stringify({ localId: user.uid, disableUser: true }),
+    });
+    assert.equal(disabled.status, 200);
+    assert.equal(viewer.auth.currentUser?.uid, user.uid);
+    const expired = Date.parse(token.expirationTime) + 1000;
+    assert.ok(expired > Date.now());
+    t.mock.timers.enable({ apis: ["Date"], now: expired });
+    try {
+      await assert.rejects(user.getIdToken(), { code: "auth/user-disabled" });
+      assert.equal(viewer.auth.currentUser, null);
+    } finally { t.mock.timers.reset(); }
+    assert.equal(device.auth.currentUser?.uid, pc.uid);
+    assert.ok(await pc.getIdToken(true));
+  });
