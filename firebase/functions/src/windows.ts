@@ -1,9 +1,23 @@
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
+import { milestone, type Milestone } from "../../../src/cloud-contract/progress.ts";
+import type { Row } from "../../../src/cloud-contract/sync.ts";
 import { id } from "../../../src/cloud-contract/sync.ts";
 import { access, decodeSnapshot, packetId } from "../../../src/cloud-contract/windows.ts";
 import { hash } from "./core.ts";
 
 const lifetime = 30 * 86400000;
+
+// 一覧の通番を基準に観測できた変化だけを残す。未着や部分取得の間の変化は推測しない。
+function change(before: Row | undefined, row: Row, gap: boolean): Milestone["kind"] | undefined {
+  if (gap) return "gap";
+  if (!before) return "initial";
+  if (!isDeepStrictEqual(before.task, row.task) || before.text?.title !== row.text?.title) return "report";
+  if (!isDeepStrictEqual(before.activity, row.activity) || before.missingReport !== row.missingReport) return "activity";
+  if (!isDeepStrictEqual(before.git, row.git) || before.text?.branch !== row.text?.branch ||
+      before.text?.target !== row.text?.target || before.presence !== row.presence) return "git";
+}
 
 // 起動元は受信箱の文書名だけを渡す。本文・登録・許可は確定トランザクションで読み直す。
 // デプロイ用のエントリーからは公開しない。現在は隔離試験で呼び出す。
@@ -68,7 +82,26 @@ export async function commitSnapshot(db: Firestore, boardId: string, pc: string,
     const common = { v: 3, pc, generation, epoch, version, expiresAt: Timestamp.fromMillis(receivedAt.toMillis() + lifetime) };
     const partial = value.quality === "partial";
     if (!partial) {
-      tx.set(view, { ...common, quality: value.quality, rows: value.rows, capturedAt: value.capturedAt, receivedAt,
+      const heads: Record<string, { id: string; expiresAt: string }> = {};
+      if (target.options.includes("timeline")) {
+        const prior = old?.pc === pc && old.generation === generation && old.epoch === epoch &&
+          old.expiresAt instanceof Timestamp && old.expiresAt.toMillis() > now ? old : undefined;
+        const gap = (checkpoint?.seq ?? 0) + 1 !== value.seq || prior?.quality === "partial";
+        for (const row of value.rows) {
+          const link = prior?.heads?.[row.placeId];
+          const previous = link && Date.parse(link.expiresAt) > now ? link : null;
+          const before = previous && prior?.rows.find((r: Row) => r.placeId === row.placeId);
+          const kind = change(before, row, gap);
+          if (!kind) { heads[row.placeId] = previous; continue; }
+          const item = milestone.parse({
+            id: randomUUID(), kind, order: value.seq, at: value.capturedAt, placeId: row.placeId,
+            ...(row.task && { task: row.task }), ...(row.text && { text: row.text }), activity: row.activity, git: row.git,
+          });
+          heads[row.placeId] = { id: item.id, expiresAt: common.expiresAt.toDate().toISOString() };
+          tx.create(view.collection("events").doc(item.id), { ...common, item, previous });
+        }
+      }
+      tx.set(view, { ...common, heads, quality: value.quality, rows: value.rows, capturedAt: value.capturedAt, receivedAt,
         skew: Math.abs(receivedAt.toMillis() - capturedAt) >= 120000 });
       if (value.details) tx.set(view.collection("details").doc(version), { ...common, details: value.details });
     } else if (old?.pc === pc && old.generation === generation && old.epoch === epoch) {

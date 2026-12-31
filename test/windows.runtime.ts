@@ -28,6 +28,11 @@ test("T01 別の場所に配置した同梱版で Git を走査し、排他・�
   try {
     const { generation } = await first.call("hello");
     assert.ok(existsSync(file));
+    await first.call("change_reader", { generation, action: "open" });
+    assert.equal((await first.call("read_shared", { generation, offset: 0 })).state, "未設定");
+    await first.call("change_reader", { generation, action: "login", boardId: "別ボード" }, "invalid");
+    await first.call("read_graph", { generation, query: { path: lab.main } }, "invalid");
+    await first.call("change_reader", { generation, action: "close" });
     const locked = spawnSync(exe, [core], { ...options, input: hello });
     assert.equal(locked.status, 1);
     assert.equal(locked.stdout.length, 0);

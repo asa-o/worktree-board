@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -7,6 +7,8 @@ import { chromium, type Page } from "playwright-core";
 import { keyword, samples } from "./board-fixture.ts";
 import type { Place } from "../src/windows/protocol.ts";
 import { graphSample } from "./graph-fixture.ts";
+import { detail, directory, event, graph, publication } from "../src/cloud-contract/reader.ts";
+import type { SharedBoard } from "../src/windows/reader.ts";
 
 async function sample(t: TestContext, zoom = 1, activity: false | "questions" | "occupied" | "completed" = false) {
   const service = activity === "completed" ? samples(t, true, undefined, true) : samples(t, activity);
@@ -36,6 +38,35 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   let generation = "a", sequence = 1, picks = 0;
   const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
+  const data = JSON.parse(readFileSync("docs/windows-reader-v3.json", "utf8"));
+  const shared: SharedBoard = { now: Date.parse(data.pulse.receivedAt), state: "受信中", slots: [] };
+  const base = directory.parse(data.directory).slots[0]!;
+  for (const [i, name] of ["デスク", "ノート", "作業室"].entries()) {
+    const pc = i + base.pc.slice(1), slot = (i + 3) + base.slot.slice(1);
+    const view = publication.parse(data.view);
+    view.pc = pc;
+    view.version = view.version.replace(base.slot, slot);
+    const row = view.rows[0]!;
+    if (i === 1) {
+      row.attention = "awaiting_review";
+      row.task!.stage = "awaiting_review";
+      row.task!.source = "claude";
+      row.task!.verification = "passed";
+      row.activity = [];
+      row.text!.next = "変更内容のレビュー";
+      row.text!.title = "旅程の印刷プレビュー";
+      row.text!.checked = "用紙サイズと余白の切り替え";
+      delete row.text!.remaining;
+    } else if (i === 2) {
+      row.text!.title = "乗り換え案内";
+      row.text!.branch = "feature/transfer";
+      row.text!.next = "乗車時刻を確認";
+      row.git.state = "included";
+      row.git.reason = "ancestor";
+    }
+    shared.slots.push({ ...base, pc, slot, name, view, online: true, source: "共有", problem: "",
+      lastSeen: i === 2 ? "2026-12-30T23:54:00.000Z" : data.pulse.receivedAt });
+  }
   await page.exposeFunction("sampleCommand", (op: string, input: {
     history?: boolean; id: string; scope?: { head: string }; generation: string;
     project: string | null; change: object; places: Place[]; offset: number;
@@ -49,6 +80,17 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     if (op === "pick_folder") return picks++ ? "D:/架空/新しい 旅" : null;
     if (op === "rescan") return;
     assert.equal(input.generation, generation);
+    if (op === "change_reader") return;
+    if (op === "read_shared") return { ...shared, revision: 1, more: false };
+    if (op === "read_shared_detail") {
+      const slot = shared.slots.find(s => s.slot === (input as unknown as { slot: string }).slot)!;
+      return { ...detail.parse(data.detail).details[0], activity: slot.view!.rows[0]!.activity };
+    }
+    if (op === "read_timeline") return { items: [event.parse(data.event).item], next: null, expiresAt: data.event.expiresAt };
+    if (op === "read_graph") {
+      const query = (input as unknown as { query: { slot: string; version: string } }).query;
+      return { ...graph.parse(data.graph), ...query };
+    }
     if (op === "list_memos") return service.memos.list(input.project, 100, input.offset);
     if (op === "change_memo") return service.memos.change(input.project, input.change, 100);
     if (op === "list_backups") return backups;
@@ -113,7 +155,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   await page.goto("https://tauri.localhost/");
   await page.getByRole("searchbox").waitFor();
   assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
-  return { page, calls, service, emit, change, opened: opened.promise };
+  return { page, calls, service, emit, change, shared, opened: opened.promise };
 }
 
 async function fits(page: Page) {
@@ -417,4 +459,52 @@ test("T08 削除候補の選択と解除、無視ファイルと枝の選択、W
   const [request] = calls.filter(c => c.op === "confirm_cleanup");
   assert.match(JSON.stringify(request!.input), /"includeIgnored":true/);
   assert.ok(await picks.first().isChecked());
+});
+
+test("T12・T13 全 PC の選択、前回値、時系列、2台の履歴、狭幅と失効時の消去", async t => {
+  const { page, shared, emit, calls } = await sample(t);
+  await page.getByRole("searchbox").fill(keyword);
+  await page.locator(".rail button").filter({ hasText: "全 PC" }).click();
+  await page.getByText("共有開始時", { exact: true }).waitFor();
+  const rows = page.locator(".shared button.row");
+  assert.equal(await rows.count(), 3);
+  assert.match(await page.locator(".metrics").innerText(), /稼働中\s*1/);
+  assert.match(await rows.last().innerText(), /通信途絶（前回値）/);
+  assert.equal(await page.getByRole("button", { name: /削除|再走査|訂正|メモ|履歴へ移す/ }).count(), 0);
+  await fits(page);
+  if (process.env.BOARD_W5_IMAGES === "1") await page.screenshot({ path: "docs/windows-w5.png" });
+  await page.getByRole("searchbox").fill("旅程");
+  assert.equal(await rows.count(), 2);
+  await rows.last().click();
+  await page.getByRole("button", { name: "Git ツリー" }).click();
+  await page.locator(".commit-line").waitFor();
+  await page.getByRole("button", { name: "Git 履歴" }).click();
+  await page.locator(".reader-columns .commit-line").nth(1).waitFor();
+  await page.locator(".reader-columns .commit-line").first().click();
+  await page.getByText("もう一方の PC にも同じコミットがあります").waitFor();
+  await fits(page);
+  await page.getByRole("button", { name: "ワークツリー" }).click();
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  await page.getByRole("searchbox").fill("");
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await fits(page);
+    if (width === 390 && process.env.BOARD_W5_IMAGES === "1") await page.screenshot({ path: "docs/windows-w5-narrow.png" });
+    await rows.first().click();
+    await page.locator(".return-list:focus").waitFor();
+    await fits(page);
+    await page.keyboard.press("Escape");
+    await page.locator(".row:focus").waitFor();
+  }
+  await page.getByRole("button", { name: "この PC", exact: true }).click();
+  assert.equal(await page.getByRole("searchbox").inputValue(), keyword);
+  await page.locator(".return-list").click();
+  await page.locator(".compact-bar").getByText("全 PC").click();
+  await rows.first().click();
+  shared.state = "権限失効";
+  shared.slots = [];
+  await emit("places-changed", { generation: "a", sequence: 22, ids: ["shared"] });
+  await page.getByText("閲覧許可を確認してください").waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /旅程|ノート|乗り換え/);
+  assert.ok(calls.every(c => !["rescan", "edit_project", "recheck_place", "list_commits"].includes(c.op)));
 });

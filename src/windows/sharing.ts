@@ -78,33 +78,56 @@ export function prepare(db: DatabaseSync, board: Board, project: string, grant: 
     if (state.held || state.policy !== policy(approved) || state.project !== project) return "許可の確認";
     if (state.body) return "受領待ち";
     if (board.scanning || !item.observedAt) return "走査待ち";
-    const generations = new Map<string, number | null>();
-    for (const r of board.rows) {
-      if (r.projectId === project && !r.archived && r.snapshot.worktreeId) {
-        if (generations.has(r.snapshot.worktreeId)) return "作業場所の確認";
-        generations.set(r.snapshot.worktreeId, r.snapshot.generation);
-      }
-    }
-    const identify = (raw: string) => {
-      const local = JSON.stringify([raw, generations.get(raw) ?? null]);
-      const saved = db.prepare("SELECT external FROM alias WHERE stream=? AND local=?").get(id, local);
-      if (saved) return String(saved.external);
-      const external = randomUUID();
-      db.prepare("INSERT INTO alias VALUES(?,?,?)").run(id, local, external);
-      return external;
-    };
-    const { rows, omitted, partial } = extract(board, project, approved.fields, identify);
+    const projected = projectRows(db, board, project, approved);
+    if (!projected) return "作業場所の確認";
+    const { rows, omitted, partial } = projected;
     const seq = Number(state.seq) + 1;
     const body = Buffer.from(JSON.stringify({
       ...scope.strip().parse(approved),
       v: 3, kind: "snapshot", seq, capturedAt: new Date(now).toISOString(), quality: partial ? "partial" : "complete",
-      rows, details: approved.options.includes("detail") ? details(board, project, rows, identify) : null,
+      rows, details: projected.details,
     }));
     if (body.length > limit) return "上限超過";
     if (!decodeSnapshot(body, approved)) return "抽出内容の確認";
     db.prepare("UPDATE stream SET seq=?,body=?,digest=?,attempts=0,retry=0 WHERE id=?").run(seq, body, hash(body), id);
     return { seq, omitted, count: rows.length };
   });
+}
+
+function projectRows(db: DatabaseSync, board: Board, project: string, approved: Access) {
+  const id = key(approved);
+  const generations = new Map<string, number | null>();
+  for (const r of board.rows) {
+    if (r.projectId === project && !r.archived && r.snapshot.worktreeId) {
+      if (generations.has(r.snapshot.worktreeId)) return;
+      generations.set(r.snapshot.worktreeId, r.snapshot.generation);
+    }
+  }
+  const identify = (raw: string) => {
+    const local = JSON.stringify([raw, generations.get(raw) ?? null]);
+    const saved = db.prepare("SELECT external FROM alias WHERE stream=? AND local=?").get(id, local);
+    if (saved) return String(saved.external);
+    const external = randomUUID();
+    db.prepare("INSERT INTO alias VALUES(?,?,?)").run(id, local, external);
+    return external;
+  };
+  const { rows, omitted, partial } = extract(board, project, approved.fields, identify);
+  return { rows, omitted, partial, details: approved.options.includes("detail") ? details(board, project, rows, identify) : null };
+}
+
+// 目録や PC 名から自 PC を推定しない。送信側で確認した設定と接続先、保存済みの許可をすべて照合する。
+export function localProjection(db: DatabaseSync, board: Board, config: Selection, grant: Access, stamp: string | null) {
+  if (board.scanning || config.target.boardId !== grant.boardId || config.target.pc !== grant.pc ||
+      config.target.generation !== grant.generation) return;
+  const entry = config.slots.find(s => matches(grant, s.grant));
+  if (!entry || policy(grant) !== policy(entry.grant)) return;
+  const state = db.prepare("SELECT project,policy,held FROM stream WHERE id=?").get(key(grant));
+  if (!state || state.held || state.project !== entry.project || state.policy !== policy(grant)) return;
+  const current = select(board, config, entry.project, stamp);
+  if (typeof current === "string") return "paused";
+  const result = transaction(db, () => projectRows(db, board, entry.project, current));
+  if (!result || result.partial || result.rows.length > 200 || Buffer.byteLength(JSON.stringify(result)) > limit) return;
+  return { rows: result.rows, details: result.details };
 }
 
 type Target = {

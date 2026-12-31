@@ -63,3 +63,32 @@
   .desktop .setting-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .desktop .settings .inactivity { grid-template-columns: 1fr; }
 }
+
+.shared .reader-label { color: var(--teal); background: var(--mint); font-size: 12px; padding: 4px 10px; border-radius: 16px; letter-spacing: 0; }
+.shared .machines small { display: block; color: #b5ced1; }
+.shared-from { color: var(--teal); font-weight: 600; }
+.shared .head .actions { flex-wrap: wrap; }
+.shared .empty { padding: 40px 18px; }
+.shared .empty .actions { justify-content: center; margin-top: 18px; }
+.shared .inspector .summary { margin-top: 12px; }
+.reader-fields { margin-top: 12px; display: block; }
+.reader-fields > div { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 5px; padding: 5px 0; }
+.reader-fields dt { color: var(--muted); }
+.shared-event { display: grid; gap: 3px; border-left: 2px solid #acd8d0; padding: 4px 12px 12px; }
+.reader-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.reader-columns article { padding: 16px; }
+.reader-columns article > small { display: block; margin: 8px 0; }
+.shared select { max-width: 100%; }
+.shared .controls select { max-width: 21%; }
+.reader-graph .graph-scroll { overflow: auto; max-height: 60dvh; margin-top: 8px; }
+.reader-graph .commit-detail { padding: 8px; }
+@media (max-width: 940px) {
+  .reader-columns { grid-template-columns: minmax(0, 1fr); }
+  .shared .controls { flex-wrap: wrap; }
+  .shared .controls .search { flex-basis: 100%; }
+  .shared .controls select { flex: 1; max-width: 100%; }
+}
+@media (max-width: 540px) {
+  .shared .head .actions { justify-content: start; }
+  .shared .controls select { flex-basis: 40%; }
+}

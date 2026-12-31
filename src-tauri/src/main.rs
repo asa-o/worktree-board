@@ -24,6 +24,11 @@ macro_rules! board_command {
     };
 }
 board_command!(list_places);
+board_command!(change_reader);
+board_command!(read_shared);
+board_command!(read_shared_detail);
+board_command!(read_timeline);
+board_command!(read_graph);
 board_command!(add_project);
 board_command!(edit_project);
 board_command!(read_place);
@@ -91,6 +96,11 @@ fn main() {
         .plugin(tauri_plugin_autostart::Builder::new().arg("--tray").build())
         .invoke_handler(tauri::generate_handler![
             list_places,
+            change_reader,
+            read_shared,
+            read_shared_detail,
+            read_timeline,
+            read_graph,
             add_project,
             edit_project,
             read_place,

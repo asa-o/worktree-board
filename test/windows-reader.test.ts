@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { detail, directory, event, graph, graphRead, publication, pulse } from "../src/cloud-contract/reader.ts";
+import { freshness } from "../src/windows/freshness.ts";
+import { observePlaces, type Documents } from "../src/windows/reader.ts";
+
+function fixture() {
+  const sample = JSON.parse(readFileSync("docs/windows-reader-v3.json", "utf8"));
+  const catalog = directory.parse(sample.directory);
+  const first = catalog.slots[0]!, second = { ...first, pc: randomUUID(), slot: randomUUID() };
+  const view = publication.parse(sample.view);
+  const extra = detail.parse(sample.detail);
+  const history = event.parse(sample.event);
+  const page = graph.parse(sample.graph);
+  const beat = pulse.parse(sample.pulse);
+  const board = randomUUID(), path = "boardsV3/" + board;
+  const callbacks = new Map<string, Parameters<Documents["watch"]>[1]>();
+  const calls: string[] = [];
+  let now = Date.parse(beat.receivedAt);
+  let response: unknown;
+  const source: Documents = {
+    watch(key, accept) { callbacks.set(key, accept); return () => { callbacks.delete(key); }; },
+    get(key) { calls.push(key); return Promise.resolve(response); },
+  };
+  let own: "paused" | "active" | undefined;
+  const reader = observePlaces(source, board, () => now, () => {}, grant => {
+    if (grant.pc !== first.pc || !own) return;
+    return own === "paused" ? own : { rows: [{ ...view.rows[0]!, text: { title: "最新" } }], details: extra.details };
+  });
+  const send = (key: string, value?: unknown, cached = false, denied = false) =>
+    callbacks.get(path + "/" + key)!(value, cached, denied);
+  const list = "directory/current", key = "views/" + first.slot;
+  send(list, { ...catalog, slots: [first, second] });
+  send("pulses/" + first.pc, beat);
+  send("pulses/" + second.pc, beat);
+  send(key, view);
+  const other = { ...view, pc: second.pc, version: view.version.replace(first.slot, second.slot) };
+  send("views/" + second.slot, other);
+  const current = () => reader.current().slots[0]!;
+  return { send, current, key, list, callbacks, calls, first, second, view, other, catalog, beat, extra, history, page, reader,
+    respond: (value: unknown) => { response = value; }, local: (value: typeof own) => { own = value; },
+    advance: (ms: number) => { now += ms; } };
+}
+
+test("T12 同名・同じ場所 ID の2台、手元の優先と停止、死活・受信・切断・期限を区別する", () => {
+  const f = fixture(), status = () => freshness(f.current(), f.reader.current().now);
+  assert.equal(f.callbacks.size, 5);
+  assert.equal(f.reader.current().slots.length, 2);
+  const title = () => f.reader.current().slots.map(s => s.view?.rows[0]?.text?.title);
+  f.local("active");
+  assert.deepEqual(title(), ["最新", "旅程の並べ替え"]);
+  assert.equal(status(), "この PC");
+  f.local("paused");
+  assert.equal(status(), "共有停止中");
+  assert.deepEqual(title(), ["旅程の並べ替え", "旅程の並べ替え"]);
+  f.local(undefined);
+  f.advance(179999);
+  assert.equal(status(), "同期済み");
+  f.advance(1);
+  assert.equal(status(), "通信途絶");
+  f.advance(359999);
+  f.send("pulses/" + f.first.pc, { ...f.beat, receivedAt: new Date(f.reader.current().now).toISOString() });
+  assert.equal(status(), "同期済み");
+  f.advance(1);
+  assert.equal(status(), "前回値");
+  f.send(f.key, { ...f.view, quality: "partial" });
+  assert.equal(status(), "一部取得失敗");
+  f.send(f.key, { ...f.view, capturedAt: new Date(Date.parse(f.view.receivedAt) - 120000).toISOString() });
+  assert.equal(status(), "時刻差あり");
+  f.local("active");
+  f.send(f.list, undefined, true);
+  assert.equal(status(), "閲覧側切断");
+  assert.equal(title()[0], "旅程の並べ替え");
+  f.advance(30 * 86400000);
+  assert.equal(f.current().view, null);
+  assert.equal(status(), "保存期限切れ");
+  f.reader.close();
+  assert.equal(f.callbacks.size, 0);
+});
+
+test("T12 目録の改訂後と権限失効後に旧値を残さず、許可外の欄や別版の後着を拒否する", async () => {
+  const f = fixture(), r = f.reader, p = f.view.rows[0]!.placeId;
+  const read = () => r.readDetail(f.first.slot, f.view.version, p);
+  f.respond(f.extra);
+  assert.equal((await read())?.ahead, 2);
+  f.respond({ ...f.extra, version: f.other.version });
+  await assert.rejects(read());
+  f.respond(f.extra);
+  const delayed = read();
+  const accept = [...f.callbacks].find(([key]) => key.endsWith(f.key))![1];
+  f.send(f.list, { ...f.catalog, revision: 2, slots: [{ ...f.first, fields: [] }] });
+  await assert.rejects(delayed);
+  accept(f.view, false, false);
+  assert.equal(f.current().view, null);
+  f.send(f.key, f.view);
+  assert.equal(f.current().view, null);
+  f.send(f.key, f.other);
+  assert.equal(f.current().view, null);
+  f.send(f.list, { ...f.catalog, v: 4 });
+  assert.equal(r.current().state, "更新が必要");
+  assert.equal(r.current().slots.length, 0);
+  f.send(f.list, undefined, false, true);
+  assert.equal(r.current().state, "権限失効");
+  assert.equal(f.callbacks.size, 1);
+  r.close();
+});
+
+test("T13 時系列と Git ページで場所、許可、版、期限とカーソルを照合する", async () => {
+  const f = fixture(), r = f.reader, p = f.view.rows[0]!.placeId;
+  const timeline = () => r.readTimeline(f.first.slot, f.view.version, p, null);
+  f.respond(f.history);
+  assert.deepEqual((await timeline()).items, [f.history.item]);
+  f.respond({ ...f.history, item: { ...f.history.item, placeId: randomUUID() } });
+  await assert.rejects(timeline());
+  const q = graphRead.parse({ slot: f.first.slot, kind: "projectGraph", version: f.view.version, placeId: null, cursor: null });
+  assert.equal(graphRead.safeParse({ ...q, ref: "main" }).success, false);
+  f.respond(f.page);
+  assert.deepEqual(await r.readGraph(q), f.page);
+  for (const patch of [{ pc: f.second.pc }, { epoch: 1 }, { version: f.other.version }, { expiresAt: f.view.receivedAt },
+    { page: { ...f.page.page, commits: [{ ...f.page.page.commits[0]!, author: "未許可" }] } }]) {
+    f.respond({ ...f.page, ...patch });
+    await assert.rejects(r.readGraph(q));
+  }
+  const next = randomUUID();
+  f.respond({ ...f.page, page: { ...f.page.page, more: true }, next });
+  await r.readGraph(q);
+  const before = f.calls.length;
+  await assert.rejects(r.readGraph({ ...q, slot: f.second.slot, version: f.other.version, cursor: next }));
+  await assert.rejects(r.readGraph({ ...q, kind: "worktreeGraph", placeId: p, cursor: next }));
+  assert.equal(f.calls.length, before);
+  r.close();
+});

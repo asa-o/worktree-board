@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { test, after } from "node:test";
 import { GoogleAuthProvider, signInWithCredential, signInWithCustomToken } from "firebase/auth";
-import { doc, getDocFromServer, setLogLevel } from "firebase/firestore";
+import { disableNetwork, doc, enableNetwork, getDocFromServer, setLogLevel } from "firebase/firestore";
 import { checkHosts } from "../firebase/test/demo.ts";
 import { database } from "../firebase/functions/src/core.ts";
 import { commitSnapshot } from "../firebase/functions/src/windows.ts";
@@ -10,6 +11,7 @@ import { standard } from "../src/cloud-contract/automatic.ts";
 import { decodeSnapshot, packetId, type Access, type Snapshot } from "../src/cloud-contract/windows.ts";
 import { createLab } from "../src/probe/lab.ts";
 import { client } from "../src/windows/probe/client.ts";
+import { documents, observePlaces } from "../src/windows/reader.ts";
 import { deliver, destination, openOutbox, prepare } from "../src/windows/sharing.ts";
 import { samples } from "./board-fixture.ts";
 
@@ -57,6 +59,18 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   queue.close();
   queue = openOutbox(lab.data);
   assert.ok(pending());
+  const directory = root.collection("directory").doc("current");
+  const entry = { pc, generation: 1, epoch: 2, slot, name: "作業室", group: randomUUID(), project: "旅の手帳", fields, options };
+  await directory.set({ v: 3, revision: 1, slots: [entry] });
+  await root.collection("pulses").doc(pc).set({ generation: 1, receivedAt: new Date() });
+  const reader = observePlaces(documents(viewer.db), boardId, Date.now, () => {});
+  t.after(() => reader.close());
+  const current = () => reader.current().slots[0];
+  async function until(test: () => boolean) {
+    for (let i = 0; i < 200 && !test(); i++) await delay(50);
+    assert.ok(test());
+  }
+  await until(() => !!current()?.online && current()?.problem === "初回受信待ち");
   assert.equal(await commit(first), "accepted");
   assert.equal(await commit(first), "accepted");
   assert.equal((await machine.collection("inbox").doc(packetId(first)).get()).exists, false);
@@ -66,6 +80,13 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   assert.equal(published.rows.length, 26);
   const detail = view.path + "/details/" + published.version;
   assert.equal((await read(detail)).details.length, 26);
+  await until(() => !!current()?.online && !!current()?.view);
+  const firstPlace = first.rows[0]!.placeId;
+  assert.equal((await reader.readDetail(slot, published.version, firstPlace))?.placeId, firstPlace);
+  assert.equal((await reader.readTimeline(slot, published.version, firstPlace, null)).items[0]?.kind, "initial");
+  await disableNetwork(viewer.db);
+  await until(() => reader.current().state === "切断" && !current()?.online);
+  assert.equal(current()?.view?.rows.length, 26);
 
   const older = { ...first, seq: 2 };
   const newer = { ...first, seq: 4 };
@@ -73,6 +94,10 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   await send(newer);
   assert.equal(await commit(newer), "accepted");
   assert.equal(await commit(older), "stale");
+  await enableNetwork(viewer.db);
+  await until(() => current()?.view?.version === packetId(newer) && !!current()?.online);
+  assert.deepEqual((await reader.readTimeline(slot, packetId(newer), firstPlace, null)).items.map(i => i.kind), ["gap", "initial"]);
+  await assert.rejects(reader.readDetail(slot, published.version, firstPlace));
   assert.equal((await read()).version, packetId(newer));
   await assert.rejects(read(detail), { code: "permission-denied" });
   await machine.collection("receipts").doc(packetId(newer)).delete();
@@ -94,7 +119,10 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   assert.equal(await commit(bad), "rejected");
   const late = { ...first, seq: 7 };
   await send(late);
-  await permission.update({ epoch: 3, fields: [] });
+  // 許可を変えたときは目録も同時に改訂する。購読中の旧文書を再利用しない。
+  await db.batch().update(permission, { epoch: 3, fields: [] })
+    .update(root, { revision: 2 }).update(directory, { revision: 2, slots: [] }).commit();
+  await until(() => !reader.current().slots.length);
   assert.equal(await commit(late), "rejected");
   await assert.rejects(read(), { code: "permission-denied" });
   const excess = { ...first, epoch: 3 };
@@ -113,4 +141,7 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   await machine.update({ enabled: false });
   assert.equal(await commit(revoked), "rejected");
   await assert.rejects(read(), { code: "permission-denied" });
+  await root.collection("members").doc(user.uid).update({ enabled: false });
+  await db.batch().update(root, { revision: 3 }).update(directory, { revision: 3 }).commit();
+  await until(() => reader.current().state === "権限失効" && !reader.current().slots.length);
 });

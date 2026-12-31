@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { standard } from "../src/cloud-contract/automatic.ts";
 import { decodeSnapshot, type Access } from "../src/cloud-contract/windows.ts";
-import { deliver, openOutbox, pause, prepare, select, type Selection } from "../src/windows/sharing.ts";
+import { deliver, localProjection, openOutbox, pause, prepare, select, type Selection } from "../src/windows/sharing.ts";
 import { createLab } from "../src/probe/lab.ts";
 import { samples } from "./board-fixture.ts";
 
@@ -24,6 +24,22 @@ function fixture(t: TestContext) {
     prepare: () => prepare(db, board, project, grant, now),
     restart() { db.close(); db = openOutbox(lab.data); } };
 }
+
+test("T12 手元の行も送信時と同じ別 ID と許可項目に限定し、停止・許可世代違いを区別する", t => {
+  const f = fixture(t);
+  const { config, grant, board } = f;
+  config.enabled = true;
+  const read = () => localProjection(f.db(), board, config, grant, "first");
+  assert.equal(read(), undefined);
+  assert.equal(typeof f.prepare(), "object");
+  const body = decodeSnapshot(f.state().body as Uint8Array, grant)!;
+  assert.deepEqual(read(), { rows: body.rows, details: body.details });
+  assert.equal(localProjection(f.db(), board, config, { ...grant, epoch: 2 }, "first"), undefined);
+  assert.equal(localProjection(f.db(), board, config, { ...grant, fields: [] }, "first"), undefined);
+  assert.equal(localProjection(f.db(), board, config, grant, "changed"), "paused");
+  config.enabled = false;
+  assert.equal(read(), "paused");
+});
 
 test("T10 オフ・除外・接続先の変更を優先し、手動選択と自動共有の許可を照合する", t => {
   const f = fixture(t);

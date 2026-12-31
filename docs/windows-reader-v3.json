@@ -1,0 +1,128 @@
+{
+  "directory": {
+    "v": 3,
+    "revision": 1,
+    "slots": [
+      {
+        "pc": "10000000-0000-4000-8000-000000000001",
+        "name": "デスク",
+        "generation": 1,
+        "slot": "20000000-0000-4000-8000-000000000001",
+        "epoch": 2,
+        "group": "30000000-0000-4000-8000-000000000001",
+        "project": "旅の手帳",
+        "fields": ["title", "branch", "target", "next", "checked", "remaining"],
+        "options": ["detail", "timeline", "worktreeGraph", "projectGraph", "oid", "subject"]
+      }
+    ]
+  },
+  "pulse": { "generation": 1, "receivedAt": "2026-12-31T00:01:00.000Z" },
+  "view": {
+    "v": 3,
+    "pc": "10000000-0000-4000-8000-000000000001",
+    "generation": 1,
+    "epoch": 2,
+    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_1",
+    "expiresAt": "2027-01-30T00:00:00.000Z",
+    "receivedAt": "2026-12-31T00:00:00.000Z",
+    "capturedAt": "2026-12-30T23:59:58.000Z",
+    "skew": false,
+    "quality": "complete",
+    "heads": {
+      "40000000-0000-4000-8000-000000000001": {
+        "id": "50000000-0000-4000-8000-000000000001",
+        "expiresAt": "2027-01-30T00:00:00.000Z"
+      }
+    },
+    "rows": [
+      {
+        "placeId": "40000000-0000-4000-8000-000000000001",
+        "main": false,
+        "presence": "registered",
+        "observedAt": "2026-12-30T23:59:52.000Z",
+        "activity": [{ "source": "codex", "child": false, "count": 1, "at": "2026-12-30T23:59:54.000Z", "state": "running" }],
+        "missingReport": false,
+        "stalled": false,
+        "attention": null,
+        "task": {
+          "taskId": "60000000-0000-4000-8000-000000000001",
+          "revision": 3,
+          "source": "codex",
+          "stage": "implementing",
+          "verification": "partial",
+          "reportedAt": "2026-12-30T23:59:53.000Z"
+        },
+        "issues": { "conflicts": 0, "pending": 0, "outdated": 0 },
+        "git": {
+          "state": "outside",
+          "reason": "different",
+          "headCheck": "same",
+          "changes": { "tracked": 2, "staged": 0, "unstaged": 2, "conflicts": 0, "untracked": 1, "renamed": 0 }
+        },
+        "text": { "title": "旅程の並べ替え", "branch": "feature/trip", "target": "main", "next": "日付をまたぐ旅程を確認", "checked": "同じ日での並べ替え", "remaining": "日付の境界" }
+      }
+    ]
+  },
+  "detail": {
+    "v": 3,
+    "pc": "10000000-0000-4000-8000-000000000001",
+    "generation": 1,
+    "epoch": 2,
+    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_1",
+    "expiresAt": "2027-01-30T00:00:00.000Z",
+    "details": [{
+      "placeId": "40000000-0000-4000-8000-000000000001",
+      "activity": [{ "source": "codex", "child": false, "count": 1, "at": "2026-12-30T23:59:54.000Z", "state": "running", "awaitingReply": false }],
+      "last": "2026-12-30T23:59:54.000Z",
+      "basis": "activity",
+      "wait": null,
+      "ahead": 2,
+      "behind": 0,
+      "tracking": "same",
+      "detached": false
+    }]
+  },
+  "event": {
+    "v": 3,
+    "pc": "10000000-0000-4000-8000-000000000001",
+    "generation": 1,
+    "epoch": 2,
+    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_1",
+    "expiresAt": "2027-01-30T00:00:00.000Z",
+    "item": {
+      "id": "50000000-0000-4000-8000-000000000001",
+      "placeId": "40000000-0000-4000-8000-000000000001",
+      "at": "2026-12-30T23:59:58.000Z",
+      "order": 1,
+      "kind": "initial",
+      "text": { "title": "旅程の並べ替え" }
+    },
+    "previous": null
+  },
+  "graph": {
+    "v": 3,
+    "pc": "10000000-0000-4000-8000-000000000001",
+    "generation": 1,
+    "epoch": 2,
+    "version": "20000000-0000-4000-8000-000000000001_2_snapshot_1",
+    "expiresAt": "2027-01-30T00:00:00.000Z",
+    "kind": "projectGraph",
+    "placeId": null,
+    "cursor": null,
+    "next": null,
+    "root": "70000000-0000-4000-8000-000000000001",
+    "at": "2026-12-31T00:00:00.000Z",
+    "page": {
+      "commits": [{
+        "id": "80000000-0000-4000-8000-000000000001",
+        "parents": [],
+        "oid": "1234567890123456789012345678901234567890",
+        "subject": "日ごとに旅程をまとめる",
+        "committedAt": "2026-12-30T23:52:00.000Z"
+      }],
+      "more": false,
+      "shallow": false,
+      "omitted": 0
+    }
+  }
+}

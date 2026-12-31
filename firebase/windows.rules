@@ -102,7 +102,12 @@ service cloud.firestore {
       }
 
       match /views/{slot} {
-        allow get: if viewer() && visible(slot, resource.data);
+        // 許可を発行してから初回の一覧を受信するまで、空の文書を購読できるようにする。
+        function waiting(g) {
+          return g.enabled == true && g.epoch is int && g.epoch > 0 && registered(g.pc, g.generation);
+        }
+        allow get: if viewer() && ((resource == null && waiting(grant(slot)))
+          || (resource != null && visible(slot, resource.data)));
         match /details/{version} {
           allow get: if viewer() && visible(slot, resource.data) && 'detail' in grant(slot).options
             && version == resource.data.version && sameVersion(slot, resource.data);

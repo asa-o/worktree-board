@@ -17,6 +17,8 @@ const { metafile } = await bundle({
   entryPoints: ["src/windows/core.ts", "src/windows/helper.ts"],
   // jsonc-parser の UMD 版にはバンドル後に解決できない相対 require が残る。
   mainFields: ["module", "main"],
+  // Firestore の Node 向け依存が CommonJS から標準モジュールを解決する。
+  banner: { js: 'import { createRequire as nodeRequire } from "node:module"; const require = nodeRequire(import.meta.url);' },
   platform: "node", target: "node24", format: "esm", bundle: true, metafile: true,
   outdir, outExtension: { ".js": ".mjs" }, legalComments: "inline",
 });

@@ -93,6 +93,7 @@ export function useMonitor(history: boolean, settings: () => void) {
   const [status, setStatus] = useState("starting");
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [shared, updateShared] = useState(0);
   const refresh = useRef<() => void>(() => {});
   const openSettings = useEffectEvent(settings);
 
@@ -128,6 +129,8 @@ export function useMonitor(history: boolean, settings: () => void) {
     refresh.current = load;
     const subscriptions = [
       listen<Change>("places-changed", ({ payload }) => {
+        if (!payload.ids.length || payload.ids.includes("shared")) updateShared(n => n + 1);
+        if (payload.ids.length === 1 && payload.ids[0] === "shared") return;
         if (!last || payload.generation !== last.generation || payload.sequence > last.sequence) void load();
       }),
       listen<string>("monitor", ({ payload }) => {
@@ -163,7 +166,7 @@ export function useMonitor(history: boolean, settings: () => void) {
     try { await invoke("retry_monitor"); refresh.current(); }
     catch (e) { setError(message(e)); }
   }
-  return { board: data?.history === history ? data.board : undefined, status, error, refreshing, rescan, retry,
+  return { board: data?.history === history ? data.board : undefined, status, error, refreshing, rescan, retry, shared,
     reload: () => refresh.current() };
 }
 

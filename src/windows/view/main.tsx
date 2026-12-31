@@ -15,6 +15,7 @@ import { Cleanup, type Selection } from "../../ui/Cleanup.tsx";
 import { MemoButton, Memos } from "../../ui/Memos.tsx";
 import { Storage } from "../../ui/Storage.tsx";
 import { Backups } from "./Backups.tsx";
+import { Shared } from "./Shared.tsx";
 import { placeOf } from "./location.ts";
 import type { Place, Places } from "../protocol.ts";
 import { Integration } from "./Integration.tsx";
@@ -59,8 +60,9 @@ function App() {
   const [draft, setDraft] = useState(emptyRegistration);
   const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
   const previous = useRef(filters);
-  const { board, status, error, refreshing, rescan, retry, reload } = useMonitor(filters.history,
-    () => { if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
+  const [all, showAll] = useState(false);
+  const { board, status, error, refreshing, rescan, retry, reload, shared } = useMonitor(filters.history,
+    () => { showAll(false); if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
   const obscured = !!(dialog || memo || cleanup);
   const [registering, setRegistering] = useState(false);
   const unsaved = dirty || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
@@ -111,8 +113,8 @@ function App() {
     if (board && filters.project && !board.projects.some(p => p.id === filters.project && (filters.history || p.monitoring))) filter({ project: "" });
   }, [board, filters.project, filters.history]);
   useLayoutEffect(() => {
-    if (board && narrowDetail && !obscured) document.querySelector<HTMLButtonElement>(".return-list")?.focus({ preventScroll: true });
-  }, [narrowDetail, selected, obscured, board?.generation]);
+    if (!all && board && narrowDetail && !obscured) document.querySelector<HTMLButtonElement>(".return-list")?.focus({ preventScroll: true });
+  }, [narrowDetail, selected, obscured, board?.generation, all]);
 
   function showList(history: boolean) {
     graph(null);
@@ -143,6 +145,7 @@ function App() {
   const projects = !inGraph && filters.history ? board.projects : current;
   const receptionIssue = !!(board.reception.failure || board.reception.overdue) ||
     (["claude", "codex"] as const).some(source => connection(board.reception, source) === "保存失敗");
+  const openAll = () => { dismiss(); showAll(true); };
   const navigation = <nav aria-label="ボード">
     <div className="nav-title"><Brand />
       {dialog === "menu" && <button aria-label="メニューを閉じる" onClick={dismiss}><X /></button>}
@@ -171,6 +174,7 @@ function App() {
       <button onClick={() => setDialog("diagnosis")}><Radio />連携診断{receptionIssue && "・要確認"}</button>
     </div>
     <div className="device">
+      <button onClick={openAll}><Monitor />全 PC<span>閲覧</span></button>
       <button onClick={() => setDialog("startup")}><Monitor />この PC<span>共有オフ</span></button>
     </div>
   </nav>;
@@ -188,6 +192,7 @@ function App() {
     <div className="rail" inert={narrowDetail}>{navigation}</div>
     <div className="compact-bar" inert={narrowDetail}>
       <button aria-label="メニュー" onClick={() => setDialog("menu")}><Menu /><Brand /></button>
+      <button onClick={openAll}>全 PC</button>
       <button aria-label="プロジェクトを追加" onClick={register}><Plus /></button>
       <button aria-label="プロジェクト設定" onClick={() => setDialog("settings")}><Settings2 /></button>
     </div>
@@ -269,7 +274,8 @@ function App() {
       reload();
     }} />}
   </div>;
-  return <>{layout}{registration}{memos}</>;
+  return <>{!all && layout}{registration}{memos}<Shared key={board.generation} generation={board.generation}
+    active={all} change={shared} wide={wide} back={() => showAll(false)} /></>;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

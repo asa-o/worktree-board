@@ -8,6 +8,7 @@ import { reader } from "../git/read.ts";
 import { agentSettings } from "./integration.ts";
 import { backups } from "./backups.ts";
 import { windowsFile } from "./paths.ts";
+import { viewer } from "./viewer.ts";
 import { envelope, maxRequest, maxResponse, request, version, type Place, type Places } from "./protocol.ts";
 
 async function* requests() {
@@ -38,6 +39,13 @@ function send(message: object, id?: number) {
   return process.stdout.write(line + "\n");
 }
 
+async function bounded<T>(job: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([job, new Promise<never>((_, reject) => { timer = setTimeout(reject, 6000); })]);
+  } finally { clearTimeout(timer); }
+}
+
 async function run() {
   const stream = requests();
   const first = await stream.next();
@@ -53,6 +61,13 @@ async function run() {
   const agents = agentSettings(file);
   const generation = randomUUID();
   let sequence = 0, revision = 0;
+  const shared = viewer(() => changed(["shared"]));
+  let deferred = false;
+  function changed(ids?: string[]) {
+    sequence++;
+    if (process.stdout.writableNeedDrain) { deferred = true; return; }
+    send({ change: { generation, sequence, ids: ids && ids.length <= 100 ? ids : [] } });
+  }
   function checked(place: Place) {
     const detail = service.detail(place.id);
     const { snapshot } = detail.row;
@@ -66,12 +81,6 @@ async function run() {
   try {
     service.watch();
     send({ id: last, result: { generation } });
-    let deferred = false;
-    function changed(ids?: string[]) {
-      sequence++;
-      if (process.stdout.writableNeedDrain) { deferred = true; return; }
-      send({ change: { generation, sequence, ids: ids && ids.length <= 100 ? ids : [] } });
-    }
     service.changes.on("change", changed);
     process.stdout.on("drain", () => {
       // 大きな一覧の送信だけで再取得の通知を発生させない。
@@ -100,6 +109,21 @@ async function run() {
         }
         let result: unknown = null;
         switch (op) {
+          case "change_reader":
+            shared.change(args.action);
+            break;
+          case "read_shared":
+            result = shared.read(args.offset, args.expected);
+            break;
+          case "read_shared_detail":
+            result = await bounded(shared.active().readDetail(args.slot, args.version, args.placeId));
+            break;
+          case "read_timeline":
+            result = await bounded(shared.active().readTimeline(args.slot, args.version, args.placeId, args.cursor));
+            break;
+          case "read_graph":
+            result = await bounded(shared.active().readGraph(args.query));
+            break;
           case "list_places":
             result = { ...service.list(args.history ?? false), generation, sequence, revision, git: available,
               node: process.versions.node, sqlite: process.versions.sqlite ?? "不明" } satisfies Places;
@@ -217,6 +241,7 @@ async function run() {
       if (!ok) await once(process.stdout, "drain");
     }
   } finally {
+    shared.stop();
     service.changes.removeAllListeners();
     await service.close();
   }
