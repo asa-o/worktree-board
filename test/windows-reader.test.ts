@@ -130,5 +130,9 @@ test("T13 時系列と Git ページで場所、許可、版、期限とカー�
   await assert.rejects(r.readGraph({ ...q, slot: f.second.slot, version: f.other.version, cursor: next }));
   await assert.rejects(r.readGraph({ ...q, kind: "worktreeGraph", placeId: p, cursor: next }));
   assert.equal(f.calls.length, before);
+  f.respond({ ...f.page, cursor: next, root: randomUUID() });
+  await assert.rejects(r.readGraph({ ...q, cursor: next }));
+  f.respond({ ...f.page, cursor: next });
+  assert.equal((await r.readGraph({ ...q, cursor: next })).root, f.page.root);
   r.close();
 });

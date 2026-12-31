@@ -12,7 +12,7 @@ import { identity, type Credentials } from "./credentials.ts";
 type Service = Pick<BoardService, "confirmed" | "historyVersions" | "commits" | "worktreeCommits">;
 const versionKey = (place: string, version: string) => "version:" + place + ":" + version;
 
-export function encodePage(input: CommitPage, grant: Permission, target: Job, identify: (key: string) => string,
+export function encodePage(input: CommitPage, grant: Permission, target: Pick<Job, "slotId" | "kind">, identify: (key: string) => string,
   limit = pageLimit - 1024): GraphPage | undefined {
   if (!permitted(grant, target)) return;
   const page: GraphPage = { commits: [], more: input.more, shallow: input.shallow, omitted: 0 };

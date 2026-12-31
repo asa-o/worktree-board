@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { test, after } from "node:test";
 import { GoogleAuthProvider, signInWithCredential, signInWithCustomToken } from "firebase/auth";
@@ -7,6 +8,11 @@ import { disableNetwork, doc, enableNetwork, getDocFromServer, setLogLevel } fro
 import { checkHosts } from "../firebase/test/demo.ts";
 import { database } from "../firebase/functions/src/core.ts";
 import { commitSnapshot } from "../firebase/functions/src/windows.ts";
+import { historyBroker } from "../firebase/functions/src/windows-history.ts";
+import { historySource } from "../src/windows/history.ts";
+import { boardService } from "../src/board/service.ts";
+import { settings } from "../src/board/settings.ts";
+import { gitLab } from "./git-lab.ts";
 import { standard } from "../src/cloud-contract/automatic.ts";
 import { decodeSnapshot, packetId, type Access, type Snapshot } from "../src/cloud-contract/windows.ts";
 import { createLab } from "../src/probe/lab.ts";
@@ -144,4 +150,135 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   await root.collection("members").doc(user.uid).update({ enabled: false });
   await db.batch().update(root, { revision: 3 }).update(directory, { revision: 3 }).commit();
   await until(() => reader.current().state === "権限失効" && !reader.current().slots.length);
+});
+
+test("T13 一時 Git の100件目をマージにし、依頼の期限、重複、別 PC と親順を照合する", { timeout: 60000 }, async t => {
+  const lab = gitLab(t);
+  const a = lab.commit(lab.linked, "旅程.txt"), b = lab.commit(lab.main, "予約.txt");
+  lab.git(lab.linked, "merge", "--no-ff", "main", "-m", "合流");
+  const merge = lab.git(lab.linked, "rev-parse", "HEAD");
+  const input = Array.from({ length: 99 }, (_, i) => [
+    "commit refs/heads/long", "committer Board <board@example.invalid> " + (1760000000 + i) + " +0900",
+    "data 4", "test", ...(!i ? ["from " + merge] : []), "",
+  ].join("\n")).join("\n");
+  execFileSync("git", ["fast-import", "--quiet"], { cwd: lab.main, env: lab.env, input, windowsHide: true });
+  lab.git(lab.linked, "switch", "long");
+  const before = lab.git(lab.main, "show-ref");
+  const config = settings();
+  config.save(lab.configs({}));
+  let reads = 0;
+  const service = boardService(lab.db, config, async (...args) => { reads++; return lab.run(...args); });
+  await service.rescan({});
+  const snapshot = service.confirmed();
+  const boardId = randomUUID(), pc = randomUUID(), slot = randomUUID(), sub = randomUUID(), uid = randomUUID();
+  const { fields, options } = standard(slot, ["history"]);
+  const grant = { boardId, pc, slot, fields, options, generation: 1, epoch: 1 };
+  const viewer = client("history-reader"), device = client("history-sender");
+  using queue = openOutbox(lab.data);
+  t.after(async () => {
+    await Promise.all([viewer.close(), device.close()]);
+  });
+  const { user } = await signInWithCredential(viewer.auth, GoogleAuthProvider.credential(JSON.stringify({
+    sub, email: sub + "@example.invalid", email_verified: true,
+  })));
+  await signInWithCustomToken(device.auth, JSON.stringify({ uid, claims: { boardId, pc, generation: 1 } }));
+  const people = { uid: user.uid, email_verified: true, firebase: { sign_in_provider: "google.com" } };
+  const machine = { boardId, uid, pc, generation: 1, firebase: { sign_in_provider: "custom" } };
+  const root = db.doc("boardsV3/" + boardId), registration = root.collection("machines").doc(pc);
+  const permission = root.collection("grants").doc(slot), heart = root.collection("pulses").doc(pc);
+  let now = Date.now();
+  const display = { pc, slot, fields, options, generation: 1, epoch: 1, name: "デスク", project: "旅行", group: randomUUID() };
+  await Promise.all([
+    root.set({ v: 3, enabled: true, revision: 1 }),
+    root.collection("members").doc(user.uid).set({ enabled: true, role: "owner", expiresAt: new Date(now + 1800000) }),
+    root.collection("directory").doc("current").set({ v: 3, revision: 1, slots: [display] }),
+    heart.set({ generation: 1, receivedAt: new Date(now) }),
+    registration.set({ uid, generation: 1, enabled: true, ownerUid: user.uid }),
+    permission.set({ pc, generation: 1, epoch: 1, enabled: true, fields, options }),
+  ]);
+  assert.equal(typeof prepare(queue, snapshot, snapshot.projects[0]!.id, grant, now), "object");
+  let enabled = true;
+  const answer = await historySource(queue, service, grant, () => enabled ? grant : "停止", () => now);
+  assert.ok(answer);
+  const value = decodeSnapshot(queue.prepare("SELECT body FROM stream").get()!.body as Uint8Array, grant)!;
+  const version = packetId(value), placeId = value.rows.find(r => !r.main)!.placeId;
+  assert.equal(await deliver(queue, destination(device.db, grant), grant, () => grant, now), "受領待ち");
+  assert.equal(await commitSnapshot(db, boardId, pc, version), "accepted");
+  const reader = observePlaces(documents(viewer.db), boardId, () => now, () => {});
+  t.after(() => reader.close());
+  for (let i = 0; i < 100 && !reader.current().slots[0]?.online; i++) await delay(50);
+  assert.ok(reader.current().slots[0]?.online);
+
+  const broker = historyBroker(db, boardId, () => now);
+  const query = { slot, version, kind: "worktreeGraph" as const, placeId, cursor: null };
+  await assert.rejects(broker.request({ ...people, uid: randomUUID() }, query));
+  await assert.rejects(broker.request(people, { ...query, cursor: randomUUID() }));
+  await assert.rejects(broker.request(people, { ...query, args: ["--all"] }));
+  const first = await broker.request(people, query);
+  assert.equal(first.status, "pending");
+  assert.deepEqual(await broker.request(people, query), first);
+  const request = registration.collection("requests").doc(first.requestId);
+  assert.ok((await getDocFromServer(doc(device.db, request.path))).exists());
+  await assert.rejects(getDocFromServer(doc(viewer.db, request.path)), { code: "permission-denied" });
+  await assert.rejects(broker.claim({ ...machine, uid: randomUUID() }, first.requestId));
+  const job = await broker.claim(machine, first.requestId);
+  assert.ok(job);
+  assert.equal(await broker.claim(machine, first.requestId), null);
+  reads = 0;
+  for (const change of [{ pc: randomUUID() }, { boardId: randomUUID() }, { path: lab.main }, { epoch: 2 },
+    { query: { ...query, cursor: randomUUID() } }, { query: { ...query, placeId: randomUUID() } },
+    { query: { ...query, offset: 100 } }, { query: { ...query, version: version + "1" } }]) {
+    assert.equal(await answer({ ...job, ...change }), undefined);
+  }
+  enabled = false;
+  assert.equal(await answer(job), undefined);
+  enabled = true;
+  now += 30000;
+  assert.equal(await answer(job), undefined);
+  assert.equal(reads, 0);
+  const active = await broker.claim(machine, first.requestId);
+  assert.ok(active && active.lease !== job.lease);
+  const [page, duplicate] = await Promise.all([answer(active), answer(active)]);
+  assert.ok(page && page.next);
+  assert.equal(page, duplicate);
+  assert.equal(page.page.commits.length, 100);
+  assert.equal(page.page.commits[99]!.oid, merge);
+  await assert.rejects(broker.finish(machine, job, page));
+  await broker.finish(machine, active, page);
+  assert.deepEqual(await broker.request(people, query), { status: "ready" });
+  const shown = await reader.readGraph(query);
+  assert.equal(shown.next, page.next);
+  assert.equal(shown.page.commits[99]!.parents.length, 2);
+  const more = { ...query, cursor: page.next };
+  const project = { ...query, kind: "projectGraph" as const, placeId: null };
+  await assert.rejects(broker.request(people, { ...project, cursor: page.next }));
+  const second = await broker.request(people, more);
+  assert.equal(second.status, "pending");
+  const lease = await broker.claim(machine, second.requestId);
+  assert.ok(lease);
+  const next = await answer(lease);
+  assert.ok(next);
+  await assert.rejects(broker.finish(machine, lease, { ...next, root: randomUUID() }));
+  await broker.finish(machine, lease, next);
+  const rest = await reader.readGraph(more);
+  assert.deepEqual(shown.page.commits[99]!.parents.map(parent => rest.page.commits.find(c => c.id === parent)?.oid), [a, b]);
+  assert.equal(rest.next, null);
+  const expired = await broker.request(people, project);
+  assert.equal(expired.status, "pending");
+  now += 90000;
+  await assert.rejects(broker.claim(machine, expired.requestId));
+  const last = await broker.request(people, project);
+  assert.equal(last.status, "pending");
+  const ticket = await broker.claim(machine, last.requestId);
+  const result = await answer(ticket);
+  assert.ok(result);
+  await permission.update({ enabled: false });
+  await assert.rejects(broker.finish(machine, ticket, result));
+  await permission.update({ enabled: true });
+  now += 60000;
+  assert.deepEqual(await broker.request(people, project), { status: "offline" });
+  assert.deepEqual(await broker.request(people, query), { status: "ready" });
+  assert.equal((await reader.readGraph(query)).page.commits.length, 100);
+  assert.equal(lab.git(lab.main, "show-ref"), before);
+  assert.equal(lab.git(lab.linked, "status", "--porcelain"), "");
 });

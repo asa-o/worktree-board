@@ -46,6 +46,15 @@ export const timelineRead = place.extend({ cursor: id.nullable() });
 export const graphRead = pointer.extend({ kind: graphKind, placeId: id.nullable(), cursor: id.nullable() })
   .refine(p => (p.kind === "worktreeGraph") === !!p.placeId);
 export type GraphRead = z.infer<typeof graphRead>;
+export const pageRequest = z.strictObject({
+  v: z.literal(3), boardId: id, pc: id, generation: z.int().positive(), epoch: z.int().positive(),
+  query: graphRead, requestId: id, expiresAt: time, lease: id, until: time,
+});
+export type PageRequest = z.infer<typeof pageRequest>;
+export const pageResult = z.strictObject({ root: id, next: id.nullable(), page: graphPage })
+  .refine(p => p.page.more === !!p.next && new TextEncoder().encode(JSON.stringify(p)).length <= pageLimit);
+export type PageResult = z.infer<typeof pageResult>;
+export const pageId = (q: GraphRead) => q.cursor ?? q.version + "_" + (q.placeId ?? "project");
 
 export function valid(s: Listing, d: z.infer<typeof common>, now: number) {
   const prefix = s.slot + "_" + s.epoch + "_snapshot_";

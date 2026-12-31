@@ -38,5 +38,5 @@ if (sharing) {
   writeFileSync(join(cwd, "server.test.mjs"), "import " + JSON.stringify(test) + ";\n");
 }
 execFileSync(process.execPath, [cli, "emulators:exec", "--project", demo, "--only", "auth,firestore",
-  sharing ? "board-node.exe --test --test-concurrency=1 test.cjs server.test.mjs" : "board-node.exe --test test.cjs"],
+  sharing ? "board-node.exe --test --test-reporter=tap --test-concurrency=1 test.cjs server.test.mjs" : "board-node.exe --test test.cjs"],
   { cwd, env, stdio: "inherit", windowsHide: true, timeout: sharing ? 180000 : 90000 });

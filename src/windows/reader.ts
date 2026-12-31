@@ -1,6 +1,6 @@
 import { doc, getDocFromServer, onSnapshot, Timestamp, type Firestore } from "firebase/firestore";
 import { access, type Access, type Snapshot } from "../cloud-contract/windows.ts";
-import { allowedHistory, allowedPage, allowedRows, detail, directory, event, graph, publication, pulse, valid,
+import { allowedHistory, allowedPage, allowedRows, detail, directory, event, graph, pageId, publication, pulse, valid,
   type GraphRead, type Listing, type Publication } from "../cloud-contract/reader.ts";
 import type { Milestone } from "../cloud-contract/progress.ts";
 
@@ -45,7 +45,12 @@ export function observePlaces(source: Documents, boardId: string, clock: () => n
   let state: SharedBoard["state"] = "接続中";
   const stops: (() => void)[] = [];
   const slots = new Map<string, Tracked>(), pulses = new Map<string, Pulse>();
-  const continuations = new Map<string, string>();
+  const continuations = new Map<string, { scope: string; expires: number; root?: string }>();
+  function continuation(cursor: string, key: string) {
+    const link = continuations.get(cursor);
+    if (!link || link.scope !== key || link.expires <= clock()) throw new Error();
+    return link;
+  }
   function clear() {
     epoch++;
     stops.splice(0).forEach(stop => stop());
@@ -94,7 +99,7 @@ export function observePlaces(source: Documents, boardId: string, clock: () => n
     }));
   }
   function invalidate(slot: string) {
-    for (const [key, scope] of continuations) if (scope.startsWith(slot + "/")) continuations.delete(key);
+    for (const [key, link] of continuations) if (link.scope.startsWith(slot + "/")) continuations.delete(key);
   }
   function block(item: Tracked, problem: string) {
     delete item.view;
@@ -163,7 +168,8 @@ export function observePlaces(source: Documents, boardId: string, clock: () => n
     async readTimeline(slot: string, version: string, placeId: string, cursor: string | null): Promise<History> {
       const { item, s, view } = target(slot, version, placeId);
       const key = [slot, version, placeId, "events"].join("/");
-      if (!s.options.includes("timeline") || cursor && continuations.get(cursor) !== key) throw new Error();
+      if (!s.options.includes("timeline")) throw new Error();
+      if (cursor) continuation(cursor, key);
       const items: Milestone[] = [];
       const head = view.heads?.[placeId];
       let next = cursor ?? (head && Date.parse(head.expiresAt) > clock() ? head.id : null);
@@ -176,17 +182,19 @@ export function observePlaces(source: Documents, boardId: string, clock: () => n
         items.push(e.item);
         next = e.previous && Date.parse(e.previous.expiresAt) > clock() ? e.previous.id : null;
       }
-      if (next) continuations.set(next, key);
+      if (next && expiresAt) continuations.set(next, { scope: key, expires: Date.parse(expiresAt) });
       return { items, next, expiresAt };
     },
     async readGraph(q: GraphRead) {
       const { item, s } = target(q.slot, q.version, q.placeId);
       const key = [q.slot, q.version, q.placeId, q.kind].join("/");
-      if (!s.options.includes(q.kind) || q.cursor && continuations.get(q.cursor) !== key) throw new Error();
-      const first = q.version + "_" + (q.placeId ?? "project");
-      const page = graph.parse(await fetchDocument(item, q.version, "pages/" + (q.cursor ?? first)));
-      if (!valid(s, page, clock()) || !allowedPage(s, page, q)) throw new Error();
-      if (page.next) continuations.set(page.next, key);
+      if (!s.options.includes(q.kind)) throw new Error();
+      const previous = q.cursor && continuation(q.cursor, key);
+      const page = graph.parse(await fetchDocument(item, q.version, "pages/" + pageId(q)));
+      if (!valid(s, page, clock()) || !allowedPage(s, page, q) || page.next && page.next === page.cursor ||
+          previous && (previous.root !== page.root || previous.expires <= clock())) throw new Error();
+      if (page.next) continuations.set(page.next, { scope: key, root: page.root,
+        expires: Math.min(previous ? previous.expires : Infinity, Date.parse(page.expiresAt)) });
       return page;
     },
     close() {
