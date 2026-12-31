@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { build } from "esbuild";
@@ -31,5 +32,11 @@ copyFileSync(sharing ? resolve("firebase/windows.rules") : join(import.meta.dirn
 copyFileSync(resolve("src-tauri/runtime/board-node.exe"), join(cwd, "board-node.exe"));
 await build({ entryPoints: [join(import.meta.dirname, sharing ? "sharing.ts" : "sdk.ts")], outfile: join(cwd, "test.cjs"),
   bundle: true, format: "cjs", platform: "node", target: "node24" });
+// 管理 SDK の検査は配布物やクライアントのバンドルに含めず、別の試験プロセスから実行する。
+if (sharing) {
+  const test = pathToFileURL(resolve("test/windows-sharing.emulator.ts")).href;
+  writeFileSync(join(cwd, "server.test.mjs"), "import " + JSON.stringify(test) + ";\n");
+}
 execFileSync(process.execPath, [cli, "emulators:exec", "--project", demo, "--only", "auth,firestore",
-  "board-node.exe --test test.cjs"], { cwd, env, stdio: "inherit", windowsHide: true, timeout: sharing ? 180000 : 90000 });
+  sharing ? "board-node.exe --test --test-concurrency=1 test.cjs server.test.mjs" : "board-node.exe --test test.cjs"],
+  { cwd, env, stdio: "inherit", windowsHide: true, timeout: sharing ? 180000 : 90000 });

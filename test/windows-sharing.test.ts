@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test, type TestContext } from "node:test";
+import { standard } from "../src/cloud-contract/automatic.ts";
+import { decodeSnapshot, type Access } from "../src/cloud-contract/windows.ts";
+import { deliver, openOutbox, pause, prepare, select, type Selection } from "../src/windows/sharing.ts";
+import { createLab } from "../src/probe/lab.ts";
+import { samples } from "./board-fixture.ts";
+
+function fixture(t: TestContext) {
+  const lab = createLab();
+  let db = openOutbox(lab.data);
+  t.after(() => { db.close(); lab.close(); });
+  const target = { boardId: randomUUID(), pc: randomUUID(), generation: 1 };
+  const slot = randomUUID(), { fields, options } = standard(slot);
+  const grant: Access = { ...target, slot, epoch: 1, fields, options };
+  const board = samples(t).confirmed(), item = board.projects[0]!, project = item.id;
+  const config: Selection = { enabled: false, excluded: [], target, automatic: [],
+    slots: [{ grant, stamp: "first", project, manual: null }] };
+  const choose = () => select(board, config, project, "first");
+  const state = () => db.prepare("SELECT * FROM stream").get()!;
+  const now = Date.now();
+  return { board, item, project, config, grant, choose, state, now, db: () => db,
+    prepare: () => prepare(db, board, project, grant, now),
+    restart() { db.close(); db = openOutbox(lab.data); } };
+}
+
+test("T10 オフ・除外・接続先の変更を優先し、手動選択と自動共有の許可を照合する", t => {
+  const f = fixture(t);
+  const { config, grant, choose, item, board, project } = f;
+  assert.equal(choose(), "停止");
+  config.enabled = true;
+  assert.deepEqual(choose(), grant);
+  config.excluded.push(project);
+  assert.equal(choose(), "停止");
+  config.excluded.pop();
+  item.localOnly = true;
+  assert.equal(choose(), "停止");
+  item.localOnly = false;
+  assert.equal(select(board, config, project, "changed"), "接続先の確認");
+  assert.equal(select(board, config, project, null), "接続先の確認");
+  config.target.generation++;
+  assert.equal(choose(), "登録の確認");
+  config.target.generation--;
+  config.automatic = ["text"];
+  assert.equal(choose(), "許可の確認");
+  config.automatic = null;
+  assert.equal(choose(), "停止");
+  config.slots[0]!.manual = { fields: ["title"], options: [] };
+  assert.equal(choose(), "許可の確認");
+  grant.epoch++;
+  grant.fields = ["title"];
+  grant.options = [];
+  assert.deepEqual(choose(), grant);
+  const extra = () => ({ ...config.slots.at(-1)!, project: randomUUID(), grant: { ...grant, slot: randomUUID() } });
+  config.slots.unshift(...Array.from({ length: 15 }, extra));
+  assert.deepEqual(choose(), grant);
+  config.slots.unshift(extra());
+  assert.equal(choose(), "登録上限");
+});
+
+test("T10 機密を含む欄と非共有項目を除き、古い許可と不明な追加項目を再検査で拒否する", t => {
+  const f = fixture(t);
+  const row = f.board.rows.find(r => r.projectId === f.project)!;
+  row.snapshot.branch = "token=sample-only";
+  row.snapshot.subject = "件名は共有しない";
+  row.snapshot.path = "D:/private/sample";
+  const result = f.prepare();
+  assert.ok(typeof result === "object" && result.omitted > 0);
+  const bytes = f.state().body as Uint8Array;
+  assert.doesNotMatch(Buffer.from(bytes).toString(), /token=|private|件名は共有しない|session_|repo_|wt_|task_|"path":|"email":/);
+  const data = decodeSnapshot(bytes, f.grant)!;
+  assert.equal(data.rows.length, 26);
+  assert.equal(data.details?.length, data.rows.length);
+  assert.equal(decodeSnapshot(bytes, { ...f.grant, epoch: 2 }), null);
+  assert.equal(decodeSnapshot(bytes, { ...f.grant, fields: [] }), null);
+  assert.equal(decodeSnapshot(bytes, { ...f.grant, options: [] }), null);
+  assert.equal(decodeSnapshot(Buffer.from(JSON.stringify({ ...data, raw: "非共有" })), f.grant), null);
+  assert.equal(decodeSnapshot(Uint8Array.of(255), f.grant), null);
+  pause(f.db(), f.grant);
+  f.grant.options = [];
+  assert.equal(f.prepare(), "許可の確認");
+  f.grant.epoch++;
+  f.grant.fields = [];
+  assert.ok(typeof f.prepare() === "object");
+  const next = f.db().prepare("SELECT body FROM stream WHERE body IS NOT NULL").get()!.body as Uint8Array;
+  const reduced = decodeSnapshot(next, f.grant)!;
+  assert.equal(reduced.details, null);
+  assert.ok(reduced.rows.every(r => !r.text));
+  assert.notEqual(reduced.rows[0]!.placeId, data.rows[0]!.placeId);
+});
+
+test("T11 応答喪失と再起動後も本文を保持し、同じ通番を再利用せず正しい受領だけを反映する", async t => {
+  const f = fixture(t);
+  f.config.enabled = true;
+  assert.ok(typeof f.prepare() === "object");
+  const { digest, body } = f.state();
+  const written: string[] = [];
+  let confirmed = false;
+  const transport = {
+    async read() { return confirmed ? { generation: 1, digest: String(digest), status: "accepted" } : null; },
+    async create(id: string) {
+      written.push(id);
+      if (written.length === 1) throw new Error("応答喪失");
+      throw Object.assign(new Error(), { code: "permission-denied" });
+    },
+  };
+  const send = (ms: number) => deliver(f.db(), transport, f.grant, f.choose, f.now + ms);
+  assert.equal(await send(0), "再試行待ち");
+  f.restart();
+  assert.equal(f.prepare(), "受領待ち");
+  assert.deepEqual(f.state().body, body);
+  assert.equal(await send(4999), "再試行待ち");
+  assert.equal(await send(5000), "要確認");
+  assert.deepEqual(written, [written[0], written[0]]);
+  assert.equal(await send(15000), "要確認");
+  confirmed = true;
+  assert.equal(await send(35000), "確定");
+  assert.equal(written.length, 2);
+  assert.equal(f.state().body, null);
+  assert.ok(typeof f.prepare() === "object");
+  assert.equal(f.state().seq, 2);
+  assert.equal(await send(60000), "要確認");
+  assert.ok(f.state().body);
+});
+
+test("T11 受領確認中の停止、旧世代の応答と送信待ちの破損を検出する", async t => {
+  const f = fixture(t);
+  f.config.enabled = true;
+  f.prepare();
+  let writes = 0;
+  const transport = { async read() { pause(f.db(), f.grant); return null; }, async create() { writes++; } };
+  assert.equal(await deliver(f.db(), transport, f.grant, f.choose, f.now), "停止");
+  assert.equal(f.state().body, null);
+  f.prepare();
+  const old = { ...transport, async read() {
+    return { generation: 0, digest: String(f.state().digest), status: "accepted" };
+  } };
+  assert.equal(await deliver(f.db(), old, f.grant, f.choose, f.now), "要確認");
+  assert.ok(f.state().body);
+  f.db().exec("UPDATE stream SET held=0,body=X'00',retry=0");
+  assert.equal(await deliver(f.db(), transport, f.grant, f.choose, f.now), "要確認");
+  assert.equal(writes, 0);
+});
+
+test("T10 200行超過で切り捨てず、別枠の送信待ちと場所の世代を分離する", t => {
+  const f = fixture(t);
+  const first = f.board.rows.find(r => r.projectId === f.project)!;
+  const saved = f.board.rows;
+  f.board.rows = Array.from({ length: 201 }, () => first);
+  assert.equal(f.prepare(), "上限超過");
+  assert.equal(f.state(), undefined);
+  f.board.rows = saved;
+  assert.ok(typeof f.prepare() === "object");
+  const before = decodeSnapshot(f.state().body as Uint8Array, f.grant)!;
+  const second = { ...f.grant, slot: randomUUID() };
+  const other = f.board.projects[1]!.id;
+  assert.ok(typeof prepare(f.db(), f.board, other, second, f.now) === "object");
+  pause(f.db(), f.grant);
+  const remaining = f.db().prepare("SELECT body FROM stream WHERE body IS NOT NULL").get()!.body as Uint8Array;
+  assert.ok(decodeSnapshot(remaining, second));
+  first.snapshot.generation = first.snapshot.generation! + 1;
+  assert.ok(typeof f.prepare() === "object");
+  const changed = f.db().prepare("SELECT body FROM stream WHERE seq=2").get()!.body as Uint8Array;
+  const after = decodeSnapshot(changed, f.grant)!;
+  assert.notEqual(after.rows[0]?.placeId, before.rows[0]?.placeId);
+  assert.equal(after.rows[1]?.placeId, before.rows[1]?.placeId);
+});
