@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import os from "node:os";
 import { test, type TestContext } from "node:test";
 import { applyEvents, attachSessions } from "../src/activity/store.ts";
 import type { ActivityEvent } from "../src/contracts.ts";
@@ -7,9 +8,21 @@ import { openBoard } from "../src/git/database.ts";
 import { applyReport } from "../src/progress/store.ts";
 import { standard } from "../src/cloud-contract/automatic.ts";
 import { decodeSnapshot, type Access } from "../src/cloud-contract/windows.ts";
+import { windowsDeviceName } from "../src/windows/enrollment.ts";
 import { deliver, localProjection, openOutbox, pause, prepare, select, type Selection } from "../src/windows/sharing.ts";
 import { createLab } from "../src/probe/lab.ts";
 import { samples } from "./board-fixture.ts";
+
+test("PC の初期表示名には取得できた有効なデバイス名だけを使う", t => {
+  const host = t.mock.method(os, "hostname", () => "  Sample-Desk  ");
+  assert.equal(windowsDeviceName(), "Sample-Desk");
+  for (const invalid of ["", "   ", "a".repeat(41), "D:/架空", "user@example.invalid"]) {
+    host.mock.mockImplementation(() => invalid);
+    assert.equal(windowsDeviceName(), undefined);
+  }
+  host.mock.mockImplementation(() => { throw new Error(); });
+  assert.equal(windowsDeviceName(), undefined);
+});
 
 function fixture(t: TestContext) {
   const lab = createLab();

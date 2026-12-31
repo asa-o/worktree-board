@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Cloud, Pause, RefreshCw } from "lucide-react";
 import { stamp } from "../../board-view/time.ts";
@@ -56,11 +56,13 @@ function Summary({ request, removing = false }: { request: RequestInfo; removing
   </div>;
 }
 
-function Choose({ board, initial, run, busy, editing }: {
+function Choose({ board, initial, deviceName, run, busy, editing }: {
   board: Places; initial: Choices; run: Execute; busy: boolean; editing: (dirty: boolean) => void;
+  deviceName: string | undefined;
 }) {
   const projects = board.projects.filter(p => p.monitoring && !p.localOnly);
-  const [name, rename] = useState(initial?.name ?? "");
+  const nameId = useId();
+  const [name, rename] = useState(initial.name);
   const [text, allowText] = useState(initial?.text ?? false);
   const [history, allowHistory] = useState(initial?.history ?? false);
   const [chosen, select] = useState<Record<string, string>>(() =>
@@ -75,7 +77,12 @@ function Choose({ board, initial, run, busy, editing }: {
     if (!busy && valid && items.length <= 16) run({ action: "save",
       choices: { name: name.trim(), projects: items, text, history } });
   }}>
-    <label>PC の表示名<input placeholder="例　自宅のノート" value={name} onChange={e => rename(e.target.value)} /></label>
+    <div className="share-tools">
+      <label htmlFor={nameId}>PC の表示名</label>
+      {deviceName && <button type="button" className="use-device-name" disabled={busy || name === deviceName}
+        onClick={() => rename(deviceName)}>Windows の名前を使う</button>}
+      <input id={nameId} placeholder="例　自宅のノート" value={name} onChange={e => rename(e.target.value)} />
+    </div>
     <div>
       <h3>共有するプロジェクト<small>{items.length} / 16</small></h3>
       <p>新しいプロジェクトは最初からオンです。共有しないものはチェックを外して保存してください。「この PC のみ」と監視停止中のものは対象外です。</p>
@@ -129,7 +136,7 @@ export function Sharing({ board }: { board: Places }) {
   }, [data, generation]);
   if (error) return <p role="alert">共有設定を取得できません。<button onClick={() => run({ action: "status" })}>再取得</button></p>;
   if (!data) return <p>共有設定を確認中…</p>;
-  const { ready, state, registered, enabled, authorized, draft, busy, message, choices, pending } = data;
+  const { ready, state, registered, enabled, authorized, draft, busy, message, choices, pending, deviceName } = data;
   return <section className="pc-sharing">
     <div className="share-state">
       <h3><Cloud />{choices?.name ?? "この PC"}　{state}</h3>
@@ -151,6 +158,9 @@ export function Sharing({ board }: { board: Places }) {
       {!authorized && !busy && <>
         <p>{registered ? "登録済みの PC です。共有設定と「全 PC」で同じログインを使います。" :
           "所有者の Google アカウントで初回ログインすると、この PC を自動登録します。2台目以降は登録済み PC で承認します。"}</p>
+        {!registered && !draft && !choices && <p>{deviceName
+          ? <>Windows のデバイス名「{deviceName}」を PC の表示名として登録します。</>
+          : "Windows のデバイス名を使えないため、仮の表示名で登録します。"}</p>}
         <p>ログイン状態はこの Windows ユーザーに保存されます。</p>
         <button className="primary" onClick={() => run({ action: "login" })}>Google でログイン</button>
         {message && <button className="link" onClick={() => run({ action: "logout" })}>ログアウト</button>}
@@ -182,7 +192,7 @@ export function Sharing({ board }: { board: Places }) {
             onClick={() => run({ action: "finish" })}><Check />{data.purpose === "remove" ? "解除を再試行" : "登録状況を確認"}</button>
         </footer>
       </> : authorized && registered && choices && <>
-        <Choose key={JSON.stringify(choices)} board={board} initial={choices} run={run} busy={busy} editing={editing} />
+        <Choose key={JSON.stringify(choices)} board={board} initial={choices} deviceName={deviceName} run={run} busy={busy} editing={editing} />
         {removing ? <div className="share-summary"><p>登録を解除するとこの PC の作業を共有一覧から外します。最後の1台は解除できません。</p>
           <button className="secondary" onClick={() => remove(false)}>キャンセル</button>
           <button className="danger" disabled={busy} onClick={() => { remove(false); run({ action: "remove" }); }}>登録を解除する</button>

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
@@ -129,11 +130,15 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     };
   }
   configure(first.env.LOCALAPPDATA, boardId, code);
-  const a = await pc(first, "作業室"), b = await pc(second, "ノート");
+  const host = t.mock.method(os, "hostname", () => "SAMPLE-DESK");
+  const a = await pc(first, "作業室");
+  host.mock.mockImplementation(() => "SAMPLE-NOTE");
+  const b = await pc(second, "ノート");
   const reader = observePlaces(documents(viewer.db), boardId, Date.now, () => {});
   try {
     const login = await a.run({ action: "login" });
     assert.ok(login.authorized && login.registered && !login.enabled, login.message);
+    assert.equal(login.choices?.name, "SAMPLE-DESK");
     assert.equal(login.choices?.projects.length, 1);
     assert.equal(submissions, 0);
     assert.equal((await root.collection("directory").doc("current").get()).get("slots").length, 0);
@@ -151,9 +156,12 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     assert.ok((await b.command({ action: "import", folder, code: key })).ready);
     const request = await b.run({ action: "login" });
     assert.equal(request.draft?.approved, false, request.message);
+    assert.equal(request.draft?.name, "SAMPLE-NOTE");
     assert.ok(!(await b.run({ action: "finish" })).registered);
     const ticket = request.draft!.ticket;
-    assert.equal((await a.run({ action: "refresh" })).pending[0]?.ticket, ticket);
+    const pending = (await a.run({ action: "refresh" })).pending[0];
+    assert.equal(pending?.ticket, ticket);
+    assert.equal(pending?.name, "SAMPLE-NOTE");
     await a.run({ action: "approve", ticket });
     await until(() => b.state().registered && !b.state().busy, () => b.state().message);
     assert.equal(b.state().enabled, false);
@@ -179,8 +187,11 @@ test("T09〜T12 2台の端末で接続設定を移し、本人確認・承認・
     assert.ok((await reader.readGraph(query)).page.commits.length > 0);
     assert.doesNotMatch(JSON.stringify(b.state()), /secret|matchKey|bootstrap|clientId|transferKey/);
     assert.ok(!(await b.run({ action: "pause" })).enabled);
+    host.mock.mockImplementation(() => "RENAMED-PC");
     await b.restart();
     assert.ok(b.state().registered && !b.state().enabled);
+    assert.equal(b.state().deviceName, "RENAMED-PC");
+    assert.equal(b.state().choices?.name, "ノート");
     await b.run({ action: "resume" });
     await b.sent();
     const previous = submissions;

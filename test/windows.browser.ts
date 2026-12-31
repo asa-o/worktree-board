@@ -39,7 +39,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   let generation = "a", sequence = 1, picks = 0;
   const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
-  const sharing: Status = { ready: true, registered: false, enabled: false, state: "共有オフ", busy: false,
+  const sharing: Status = { ready: true, registered: false, enabled: false, state: "共有オフ", busy: false, deviceName: "SAMPLE-DESK",
     authorized: false, first: true, message: "", pending: [], draft: null, choices: null, reports: [] };
   const data = JSON.parse(readFileSync("docs/windows-reader-v3.json", "utf8"));
   const shared: SharedBoard = { now: Date.parse(data.pulse.receivedAt), state: "受信中", slots: [] };
@@ -88,7 +88,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
       const action = (input as unknown as { operation: Operation }).operation;
       if (action.action === "login") {
         sharing.authorized = sharing.registered = true;
-        sharing.choices ??= { name: "作業室", text: false, history: false,
+        sharing.choices ??= { name: sharing.deviceName ?? "PC 123456", text: false, history: false,
           projects: service.list(false).projects.filter(p => p.monitoring && !p.localOnly).map(p => ({ project: p.id, name: p.name })) };
       }
       if (action.action === "approve") sharing.pending = sharing.pending.filter(p => p.ticket !== action.ticket);
@@ -631,8 +631,12 @@ test("T09 初回ログインで端末を登録し、共有オフ・各対象オ�
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
   await page.getByText("別の PC を準備", { exact: true }).waitFor();
+  await page.getByText(/Windows のデバイス名「SAMPLE-DESK」/).waitFor();
   await button("Google でログイン").click();
   await button("保存先を選んで作成").waitFor();
+  const input = page.getByLabel("PC の表示名");
+  assert.equal(await input.inputValue(), "SAMPLE-DESK");
+  await input.fill("作業室");
   assert.equal(sharing.enabled, false);
   assert.equal(await page.locator(".share-choice input:checked").count(), 4);
   await page.locator(".share-choice input[type=checkbox]").first().uncheck();
@@ -653,7 +657,13 @@ test("T09 初回ログインで端末を登録し、共有オフ・各対象オ�
   assert.equal(sharing.choices?.projects.length, 3);
   assert.equal(sharing.choices?.text, false);
   assert.equal(sharing.choices?.history, false);
+  await button("Windows の名前を使う").click();
+  assert.equal(await input.inputValue(), "SAMPLE-DESK");
+  assert.equal(sharing.choices?.name, "作業室");
+  assert.ok(await button("共有をオンにする").isDisabled());
+  await button("共有設定を保存").click();
   await button("共有をオンにする").click();
+  assert.equal(sharing.choices?.name, "SAMPLE-DESK");
   await button("共有をオフにする").click();
   await button("共有をオンにする").waitFor();
   assert.ok(!sharing.enabled && sharing.authorized && sharing.registered);

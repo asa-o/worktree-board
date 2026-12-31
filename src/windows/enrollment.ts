@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import os from "node:os";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -44,15 +45,25 @@ export type Status = {
   ready: boolean; registered: boolean; enabled: boolean; state: string; busy: boolean; authorized: boolean;
   first: boolean; message: string; pending: RequestInfo[]; draft: z.infer<typeof receiptInfo> | null;
   choices: Choices | null; reports: Report[]; transferKey?: string; signingIn?: boolean; limit?: boolean;
+  deviceName?: string;
   purpose?: "device" | "scope" | "remove";
 };
 const empty = (state: string): Status => ({ ready: false, registered: false, enabled: false, state, busy: false,
   authorized: false, first: false, message: "", pending: [], draft: null, choices: null, reports: [] });
 
+export function windowsDeviceName() {
+  try {
+    return alias.safeParse(os.hostname().trim()).data;
+  } catch {
+    return undefined;
+  }
+}
+
 export function sharingController(file: string, source: DatabaseSync, service: BoardService, git: Git,
   authorize: (signal: AbortSignal, interactive: boolean) => Promise<string | undefined>, notify: () => void,
   local = process.env.LOCALAPPDATA!, connect = connection, logout: () => Promise<void> = async () => {}) {
   const shutdown = new AbortController();
+  const deviceName = windowsDeviceName();
   let db: DatabaseSync | undefined;
   let agent: ReturnType<typeof sender> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -111,7 +122,7 @@ export function sharingController(file: string, source: DatabaseSync, service: B
       (enabled ? active?.mapping.length ? "共有準備中" : "共有オン・対象なし" : active ? "共有オフ" : draft ? "承認待ち" : "未登録"),
       busy, signingIn: !!login, authorized: !!info, first: info?.first ?? false, pending: info?.pending ?? [],
       draft: draft?.summary ?? null, ...(draft?.purpose && { purpose: draft.purpose }),
-      choices: value, limit: (value?.projects.length ?? 0) > 16,
+      choices: value, ...(deviceName && { deviceName }), limit: (value?.projects.length ?? 0) > 16,
       message, reports: agent?.reports() ?? [] };
   }
   async function begin(input: Choices, token: string, purpose: "device" | "scope" | "remove", explicit = false) {
@@ -194,7 +205,7 @@ export function sharingController(file: string, source: DatabaseSync, service: B
     }
     if (op.action === "restore" || interactive || op.action === "refresh") {
       if (!active && !draft && (!savedState.removed || interactive)) {
-        const name = savedState.preferences?.name ?? "PC " + randomUUID().slice(0, 6);
+        const name = savedState.preferences?.name ?? deviceName ?? "PC " + randomUUID().slice(0, 6);
         await begin({ name, projects: [], text: false, history: false }, token, "device");
       }
       if (!stopped && savedState.draft?.purpose === "device") {
