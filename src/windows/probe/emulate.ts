@@ -6,6 +6,8 @@ import { build } from "esbuild";
 import { demo } from "../../cloud-contract/environment.ts";
 
 // 実設定も Functions も読まず、新規作成した空の作業領域で Auth と Firestore だけ起動する。
+const sharing = process.argv[2] === "--sharing";
+if (process.argv.length !== (sharing ? 3 : 2)) throw new Error("試験の指定が正しくありません。");
 using folder = mkdtempDisposableSync(join(tmpdir(), "board-sdk-"));
 const cwd = folder.path;
 const cli = join(dirname(process.execPath), "node_modules/firebase-tools/lib/bin/firebase.js");
@@ -25,9 +27,9 @@ writeFileSync(join(cwd, "firebase.json"), JSON.stringify({
     ui: { enabled: false }, singleProjectMode: true,
   },
 }));
-copyFileSync(join(import.meta.dirname, "firestore.rules"), join(cwd, "firestore.rules"));
+copyFileSync(sharing ? resolve("firebase/windows.rules") : join(import.meta.dirname, "firestore.rules"), join(cwd, "firestore.rules"));
 copyFileSync(resolve("src-tauri/runtime/board-node.exe"), join(cwd, "board-node.exe"));
-await build({ entryPoints: [join(import.meta.dirname, "sdk.ts")], outfile: join(cwd, "test.cjs"),
+await build({ entryPoints: [join(import.meta.dirname, sharing ? "sharing.ts" : "sdk.ts")], outfile: join(cwd, "test.cjs"),
   bundle: true, format: "cjs", platform: "node", target: "node24" });
 execFileSync(process.execPath, [cli, "emulators:exec", "--project", demo, "--only", "auth,firestore",
-  "board-node.exe --test test.cjs"], { cwd, env, stdio: "inherit", windowsHide: true, timeout: 90000 });
+  "board-node.exe --test test.cjs"], { cwd, env, stdio: "inherit", windowsHide: true, timeout: sharing ? 180000 : 90000 });

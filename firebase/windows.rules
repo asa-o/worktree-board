@@ -1,0 +1,131 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Windows の隔離試験用。会員・登録・許可・表示データの更新は管理側に限る。
+    match /boardsV3/{boardId} {
+      function board() {
+        return get(/databases/$(database)/documents/boardsV3/$(boardId)).data;
+      }
+      function member(uid) {
+        return get(/databases/$(database)/documents/boardsV3/$(boardId)/members/$(uid)).data;
+      }
+      function machine(pc) {
+        return get(/databases/$(database)/documents/boardsV3/$(boardId)/machines/$(pc)).data;
+      }
+      function grant(slot) {
+        return get(/databases/$(database)/documents/boardsV3/$(boardId)/grants/$(slot)).data;
+      }
+      function current(slot) {
+        return get(/databases/$(database)/documents/boardsV3/$(boardId)/views/$(slot)).data;
+      }
+      function active(item) {
+        return item.enabled == true && item.expiresAt is timestamp && item.expiresAt > request.time;
+      }
+      function connected(provider) {
+        return request.auth != null && request.auth.token.firebase.sign_in_provider == provider
+          && board().v == 3 && board().enabled == true;
+      }
+      function viewer() {
+        return connected('google.com') && request.auth.token.email_verified == true
+          && active(member(request.auth.uid)) && member(request.auth.uid).role in ['owner', 'viewer'];
+      }
+      function registered(pc, generation) {
+        let m = machine(pc);
+        return m.enabled == true && generation is int && generation > 0 && m.generation == generation
+          && active(member(m.ownerUid)) && member(m.ownerUid).role == 'owner';
+      }
+      function sender(pc) {
+        return connected('custom') && request.auth.token.boardId == boardId && request.auth.token.pc == pc
+          && request.auth.uid == machine(pc).uid && registered(pc, request.auth.token.generation);
+      }
+      function permitted(slot, pc, generation, epoch) {
+        let g = grant(slot);
+        return g.enabled == true && g.pc == pc && g.generation == generation
+          && epoch is int && epoch > 0 && g.epoch == epoch;
+      }
+      function fresh(data) {
+        return data.v == 3 && data.expiresAt is timestamp && data.expiresAt > request.time;
+      }
+      function visible(slot, data) {
+        return fresh(data) && registered(data.pc, data.generation)
+          && permitted(slot, data.pc, data.generation, data.epoch);
+      }
+      function sameVersion(slot, data) {
+        let view = current(slot);
+        return visible(slot, view) && data.version == view.version;
+      }
+      function graph(slot, kind) {
+        return kind in ['worktreeGraph', 'projectGraph'] && kind in grant(slot).options;
+      }
+
+      match /directory/current {
+        allow get: if viewer() && resource.data.v == 3 && resource.data.revision == board().revision;
+      }
+      match /pulses/{pc} {
+        allow get: if viewer() && registered(pc, machine(pc).generation)
+          && (resource == null || resource.data.generation == machine(pc).generation);
+        allow create, update: if sender(pc)
+          && request.resource.data.keys().hasOnly(['generation', 'receivedAt'])
+          && request.resource.data.generation is int
+          && request.resource.data.generation == request.auth.token.generation
+          && request.resource.data.receivedAt == request.time;
+      }
+
+      match /machines/{pc}/inbox/{packet} {
+        function payload(data) {
+          return data.body is bytes && data.body.size() > 0 && (
+            (data.kind == 'snapshot' && data.body.size() <= 524288)
+            || (data.kind == 'events' && 'timeline' in grant(data.slot).options && data.body.size() <= 131072)
+            || (graph(data.slot, data.kind) && data.body.size() <= 262144)
+          );
+        }
+        function valid(data) {
+          return data.keys().hasOnly(['v', 'slot', 'generation', 'epoch', 'kind', 'seq', 'receivedAt', 'body'])
+            && data.v == 3 && data.generation is int && data.generation == request.auth.token.generation
+            && data.slot is string && data.slot.matches('[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
+            && data.seq is int && data.seq > 0 && data.seq <= 9007199254740991
+            && data.receivedAt == request.time && permitted(data.slot, pc, data.generation, data.epoch)
+            && payload(data)
+            && packet == data.slot + '_' + string(data.epoch) + '_' + data.kind + '_' + string(data.seq);
+        }
+        allow create: if sender(pc) && valid(request.resource.data);
+      }
+      match /machines/{pc}/receipts/{packet} {
+        // 作成前から自 PC の受領を待ち受ける。失効理由も含むため、許可を外した直後でも読める。
+        allow get: if sender(pc) && (resource == null
+          || (fresh(resource.data) && resource.data.generation == request.auth.token.generation));
+      }
+      match /machines/{pc}/requests/{id} {
+        allow get: if sender(pc) && fresh(resource.data) && resource.data.generation == request.auth.token.generation
+          && permitted(resource.data.slot, pc, resource.data.generation, resource.data.epoch)
+          && graph(resource.data.slot, resource.data.kind);
+      }
+
+      match /views/{slot} {
+        allow get: if viewer() && visible(slot, resource.data);
+        match /details/{version} {
+          allow get: if viewer() && visible(slot, resource.data) && 'detail' in grant(slot).options
+            && version == resource.data.version && sameVersion(slot, resource.data);
+        }
+        match /events/{event} {
+          allow get: if viewer() && visible(slot, resource.data) && 'timeline' in grant(slot).options;
+        }
+        match /pages/{page} {
+          allow get: if viewer() && visible(slot, resource.data) && graph(slot, resource.data.kind)
+            && sameVersion(slot, resource.data);
+        }
+      }
+      match /feeds/{scope}/notices/{notice} {
+        allow get: if viewer() && fresh(resource.data) && registered(resource.data.pc, resource.data.generation)
+          && ((resource.data.slot == null && scope == 'pc_' + resource.data.pc)
+            || (resource.data.slot is string && scope == 'slot_' + resource.data.slot
+              && permitted(resource.data.slot, resource.data.pc, resource.data.generation, resource.data.epoch)));
+      }
+    }
+
+    // 拒否を既定にする。旧版、管理・配信、未知の下位パス、一覧検索は許可しない。
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

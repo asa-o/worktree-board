@@ -2,7 +2,7 @@
 
 [概要](../README.md) ｜ [操作できる画面案](windows-preview.html) ｜ [Firestore と Android の設計](windows-sync.md) ｜ [実装順と受け入れ試験](windows-plan.md)
 
-**[W3 のメモ・保管・削除と復旧](windows-w3.md)まで実装。** [W0 の常駐・配布試作](windows-w0.md)、[W1 の登録・一覧と Git 履歴](windows-w1.md)、[W2 の稼働と進捗](windows-w2.md)に続き、手元の操作を追加した。以下は完成時の設計。Web 版の機能を引き継ぐ Windows 常駐アプリを Tauri 2 で作る。まず Windows だけで監視・操作・複数 PC の閲覧まで成立させる。Android は Kotlin と Jetpack Compose で、共有した情報を見るための別アプリにする。現在の Web 版の起動方法や実データに変更はない。
+**[W3 のメモ・保管・削除と復旧](windows-w3.md)まで実装。** [W4 の共有](windows-w4.md)は隔離試験に着手した。[W0 の常駐・配布試作](windows-w0.md)、[W1 の登録・一覧と Git 履歴](windows-w1.md)、[W2 の稼働と進捗](windows-w2.md)に続き、手元の操作を追加した。以下は完成時の設計。Web 版の機能を引き継ぐ Windows 常駐アプリを Tauri 2 で作る。まず Windows だけで監視・操作・複数 PC の閲覧まで成立させる。Android は Kotlin と Jetpack Compose で、共有した情報を見るための別アプリにする。現在の Web 版の起動方法や実データに変更はない。
 
 ## 毎日の使い方
 

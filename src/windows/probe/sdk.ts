@@ -4,23 +4,14 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import type { Duplex } from "node:stream";
-import { initializeApp, deleteApp } from "firebase/app";
-import { connectAuthEmulator, GoogleAuthProvider, initializeAuth, inMemoryPersistence,
+import { client } from "./client.ts";
+import { GoogleAuthProvider,
   reauthenticateWithCredential, signInWithCredential, signInWithCustomToken, signOut } from "firebase/auth";
-import { collection, connectFirestoreEmulator, disableNetwork, doc, enableNetwork,
-  getDocFromCache, getDocFromServer, getFirestore, onSnapshot, setLogLevel, terminate } from "firebase/firestore";
+import { collection, disableNetwork, doc, enableNetwork,
+  getDocFromCache, getDocFromServer, onSnapshot, setLogLevel } from "firebase/firestore";
 import { checkHosts, auth as authUrl, firestore } from "../../../firebase/test/demo.ts";
 import { demo } from "../../cloud-contract/environment.ts";
 import { desktopLogin } from "./oauth.ts";
-
-function client(name: string) {
-  const app = initializeApp({ apiKey: "demo-only", projectId: demo, appId: "sample" }, name);
-  const auth = initializeAuth(app, { persistence: inMemoryPersistence });
-  connectAuthEmulator(auth, authUrl, { disableWarnings: true });
-  const db = getFirestore(app);
-  connectFirestoreEmulator(db, "127.0.0.1", 18080);
-  return { auth, db, async close() { await terminate(db); await deleteApp(app); } };
-}
 
 async function writeSample(path: string, fields: object) {
   const response = await fetch(firestore + "/" + path, {

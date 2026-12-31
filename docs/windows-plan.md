@@ -2,7 +2,7 @@
 
 [機能 W01〜W13 と構成](windows-app.md) ｜ [Firestore と Android](windows-sync.md) ｜ [現行の試験](implementation-plan.md)
 
-**[W3 の手元の操作と検証記録](windows-w3.md)**　T07・T08 を一時 Git と専用 DB で確認した。稼働・進捗の T05・T06 は [W2](windows-w2.md)、登録・一覧・Git 履歴の T03・T04 は [W1](windows-w1.md)、常駐・配布と認証試験の T01・T02 は [W0](windows-w0.md) を参照。次は W4 の個人用共有。[実際の Google ログイン・再認証と SDK の試験結果](windows-w0.md#試験記録)を確認し、環境依存の未確認項目を区別する。比較基準は Web 版の `3d0df9d`。Web 版を動かしたまま、隔離した環境で進める。
+**[W3 の手元の操作と検証記録](windows-w3.md)**　T07・T08 を一時 Git と専用 DB で確認した。稼働・進捗の T05・T06 は [W2](windows-w2.md)、登録・一覧・Git 履歴の T03・T04 は [W1](windows-w1.md)、常駐・配布と認証試験の T01・T02 は [W0](windows-w0.md) を参照。[W4 の個人用共有](windows-w4.md)は、隔離した環境で T09 の直接アクセス試験を実施した。[実際の Google ログイン・再認証と SDK の試験結果](windows-w0.md#試験記録)を確認し、環境依存の未確認項目を区別する。比較基準は Web 版の `3d0df9d`。Web 版を動かしたまま、隔離した環境で進める。
 
 ## 実装する順番
 
