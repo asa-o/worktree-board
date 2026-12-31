@@ -190,7 +190,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
 
 async function fits(page: Page) {
   await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth &&
-    [...document.querySelectorAll(".panel.list, .reader-notices, aside, dialog[open]")].every(e => e.scrollWidth <= e.clientWidth + 1));
+    [...document.querySelectorAll(".panel.list, .reader-notices, aside, dialog[open], .setting-panel")].every(e => e.scrollWidth <= e.clientWidth + 1));
 }
 
 test("T04 一覧の条件、背景通知、欠番、世代交代、IME、動きの軽減とキーボード操作", async t => {
@@ -577,6 +577,55 @@ test("T14 通知元と未読で絞り、発生時と現在を区別して該当�
   assert.ok(calls.every(c => !["correct_report", "change_question", "change_link"].includes(c.op)));
 });
 
+test("設定内から背景へドラッグしても閉じず、背景のクリックでは閉じる", async t => {
+  const { page } = await sample(t);
+  await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
+  const dialog = page.getByRole("dialog", { name: "プロジェクト設定" });
+  await dialog.getByRole("button", { name: "Google でログイン" }).click();
+  const input = dialog.getByLabel("PC の表示名");
+  await input.fill("編集中の名前");
+  await input.scrollIntoViewIfNeeded();
+  const field = (await input.boundingBox())!;
+  const box = (await dialog.boundingBox())!;
+  const y = field.y + field.height / 2;
+  await page.mouse.move(field.x + field.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 15, y, { steps: 10 });
+  await page.mouse.up();
+  assert.ok(await dialog.isVisible());
+  assert.equal(await input.inputValue(), "編集中の名前");
+  assert.ok(await input.evaluate((e: HTMLInputElement) => e.selectionStart !== e.selectionEnd));
+  await page.mouse.click(box.x - 15, y);
+  await dialog.waitFor({ state: "hidden" });
+});
+
+test("設定の全タブで外枠とタブ位置を保ち、長い本文だけをスクロールする", async t => {
+  const { page } = await sample(t);
+  await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
+  const dialog = page.getByRole("dialog", { name: "プロジェクト設定" });
+  const tabs = dialog.getByRole("group", { name: "設定の種類" });
+  await dialog.getByRole("button", { name: "Google でログイン" }).click();
+  const input = dialog.getByLabel("PC の表示名");
+  await input.waitFor();
+  for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 }, { width: 320, height: 360 }]) {
+    await page.setViewportSize(viewport);
+    const box = (await dialog.boundingBox())!;
+    const top = await tabs.boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= viewport.height);
+    await dialog.getByRole("button", { name: "共有設定を保存" }).scrollIntoViewIfNeeded();
+    assert.deepEqual(await tabs.boundingBox(), top);
+    for (const name of ["登録済み", "保存データ", "連携", "起動と診断", "共有設定"]) {
+      await tabs.getByRole("button", { name, exact: true }).click();
+      if (name === "共有設定") await input.waitFor();
+      await fits(page);
+      assert.deepEqual(await dialog.boundingBox(), box, name);
+      assert.deepEqual(await tabs.boundingBox(), top, name);
+    }
+  }
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+});
+
 test("T09 初回ログインで端末を登録し、共有オフ・各対象オンから個別の除外と全体の切り替えを行う", async t => {
   const { page, sharing } = await sample(t);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -590,7 +639,7 @@ test("T09 初回ログインで端末を登録し、共有オフ・各対象オ�
   await page.getByRole("button", { name: "共有をオンにする", disabled: true }).waitFor();
   await button("共有設定を保存").click();
   await page.getByRole("button", { name: "共有をオンにする", disabled: false }).waitFor();
-  await page.locator(".pc-sharing").evaluate(e => { e.closest("dialog")!.scrollTop = 0; });
+  await page.locator(".setting-panel:not([hidden])").evaluate(e => { e.scrollTop = 0; });
   await button("共有をオンにする").focus();
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 });

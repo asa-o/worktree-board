@@ -72,7 +72,7 @@
 .backup select { max-width: 100%; }
 @media (max-width: 480px) {
   .pc-sharing .share-choice { grid-template-columns: 1fr; }
-  .desktop .setting-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desktop .setting-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .desktop .settings .inactivity { grid-template-columns: 1fr; }
 }
 

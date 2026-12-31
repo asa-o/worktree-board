@@ -374,6 +374,18 @@ dl + h3, section p + h3, section button + h3 { margin-top: 16px; }
 .timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
 .timeline li > svg { position: absolute; left: -10px; background: white; color: var(--teal); width: 19px; height: 19px; }
 .settings { padding: 21px 24px; }
+.project-settings[open] {
+  display: grid;
+  grid-template: auto auto minmax(120px, 1fr) / minmax(0, 1fr);
+  height: min(840px, 94dvh);
+}
+.setting-panel {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  margin: -6px -16px;
+  padding: 6px 16px;
+}
 .settings header, .editing > label { margin-bottom: 16px; }
 .settings footer { justify-content: flex-end; flex-wrap: wrap; }
 .settings .link { margin-right: auto; }

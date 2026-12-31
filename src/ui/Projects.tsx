@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { FolderGit2, FolderOpen, Plus, Settings2, X } from "lucide-react";
 import type { BoardRow, Project, Recheck } from "../board/model.ts";
 
@@ -10,10 +10,17 @@ export interface ProjectActions {
   recheck: (row: BoardRow) => Promise<Recheck>;
 }
 
+function onBackdrop(event: MouseEvent<HTMLDialogElement>) {
+  if (event.target !== event.currentTarget) return false;
+  const r = event.currentTarget.getBoundingClientRect();
+  return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+}
+
 export function Modal({ label, children, close, drawer = false, className = "settings" }: {
   label: string; children: ReactNode; close: () => void; drawer?: boolean; className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -21,10 +28,14 @@ export function Modal({ label, children, close, drawer = false, className = "set
   }, []);
   return <dialog className={drawer ? "drawer" : className} ref={ref} aria-label={label}
     onCancel={event => { event.preventDefault(); close(); }}
+    onPointerDownCapture={event => {
+      pressedBackdrop.current = event.isPrimary && event.button === 0 && onBackdrop(event);
+    }}
+    onPointerCancel={() => { pressedBackdrop.current = false; }}
     onClick={event => {
-      if (event.target !== event.currentTarget) return;
-      const r = event.currentTarget.getBoundingClientRect();
-      if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) close();
+      const dismiss = pressedBackdrop.current && onBackdrop(event);
+      pressedBackdrop.current = false;
+      if (dismiss) close();
     }}>{children}</dialog>;
 }
 
@@ -163,14 +174,14 @@ export function ProjectSettings(options: {
     } catch (error) { setMessage((error as Error).message); }
     finally { setWorking(false); }
   }
-  return <Modal close={close} label="プロジェクト設定">
+  return <Modal close={close} label="プロジェクト設定" className="settings project-settings">
     <header><h2><Settings2 />プロジェクト設定</h2><button className="icon" aria-label="設定を閉じる" onClick={close}><X /></button></header>
     <div className="setting-tabs" role="group" aria-label="設定の種類">
       {["登録済み", ...Object.keys(options.tabs)].map(name => <button key={name} aria-pressed={tab === name}
         disabled={working} onClick={() => { setTab(name); setStopping(false); }}>{name}</button>)}
     </div>
-    {options.tabs[tab]}
-    <div className="editing" hidden={tab !== "登録済み"}>
+    {tab !== "登録済み" && <div key={tab} className="setting-panel">{options.tabs[tab]}</div>}
+    <div className="editing setting-panel" hidden={tab !== "登録済み"}>
       {!active.length ? <div className="no-projects">
         <p>登録中のプロジェクトはありません。</p>
         <button className="secondary" onClick={register}><Plus />プロジェクトを追加</button>
