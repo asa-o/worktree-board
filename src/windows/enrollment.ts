@@ -44,6 +44,9 @@ const saved = z.strictObject({
   removed: z.boolean().optional(),
 });
 type Saved = z.infer<typeof saved>;
+export type LocalDevice = {
+  pc: string; generation: number; name: string; projects: { slot: string; project: string }[];
+};
 export type Status = {
   ready: boolean; registered: boolean; enabled: boolean; state: string; busy: boolean; authorized: boolean;
   first: boolean; message: string; pending: RequestInfo[]; draft: z.infer<typeof receiptInfo> | null;
@@ -372,6 +375,14 @@ export function sharingController(file: string, source: DatabaseSync, service: B
   init();
   return {
     status, forget,
+    // 送信を止めている間も、手元の一覧と同じ端末・プロジェクトを照合できるようにする。
+    device(): LocalDevice | undefined {
+      const active = db && savedState.active;
+      if (!active) return;
+      return { pc: active.proof.pc, generation: active.proof.generation,
+        name: savedState.preferences?.name ?? active.choices.name,
+        projects: active.mapping.map(({ slot }, i) => ({ slot, project: active.choices.projects[i]!.project })) };
+    },
     restore() { void execute({ action: "restore" }); },
     async command(op: Operation): Promise<Status> {
       if (op.action === "import" && !db && !busy) {

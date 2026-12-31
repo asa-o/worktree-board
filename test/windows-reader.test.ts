@@ -5,6 +5,9 @@ import { test } from "node:test";
 import { detail, directory, event, graph, graphRead, noticesRead, publication, pulse, sharedNotice } from "../src/cloud-contract/reader.ts";
 import { freshness } from "../src/windows/freshness.ts";
 import { observePlaces, type Documents } from "../src/windows/reader.ts";
+import { initial } from "../src/ui/view.ts";
+import { localPC, worktrees } from "../src/windows/view/worktrees.ts";
+import { samples } from "./board-fixture.ts";
 
 function fixture() {
   const sample = JSON.parse(readFileSync("docs/windows-reader-v3.json", "utf8"));
@@ -44,6 +47,35 @@ function fixture() {
     respond: (value: unknown) => { response = value; }, local: (value: typeof own) => { own = value; },
     advance: (ms: number) => { now += ms; } };
 }
+
+test("T12 手元に共有枠がない場合も他の PC を表示し、別世代と同名のプロジェクトを混ぜない", t => {
+  const { first, second, reader, advance } = fixture();
+  t.after(reader.close);
+  const local = samples(t).list(false);
+  const device = { pc: first.pc, generation: first.generation + 1, name: first.name, projects: [] };
+  const board = { ...local, device, generation: "a", revision: 1, git: true, node: "24", sqlite: "3" };
+  const select = (pc: string, project = "") => {
+    const { slots, now } = reader.current();
+    return worktrees(board, { ...initial, project, pc }, slots, now);
+  };
+  const all = select("");
+  assert.equal(all.items.length, local.rows.length + 2);
+  assert.equal(all.devices.size, 3);
+  assert.equal(all.remoteProjects.size, 1);
+  const id = [...all.remoteProjects.keys()][0]!;
+  assert.equal(select("", id).items.length, 2);
+  assert.equal(select(first.pc).rows.length, 0);
+  assert.equal(select(first.pc).items.length, 1);
+  assert.equal(select(second.pc).items.length, 1);
+  assert.equal(select(localPC).items.length, local.rows.length);
+  assert.equal(select(localPC, id).items.length, 0);
+  assert.equal(select(second.pc).counts[2], 1);
+  advance(180000);
+  assert.equal(select(second.pc).counts[2], 0);
+  assert.equal(select(second.pc).items.length, 1);
+  device.generation = first.generation;
+  assert.equal(select("").items.length, local.rows.length + 1);
+});
 
 test("T14 目録変更、別の枠、任意カーソル、期限切れの通知を返さない", async () => {
   const f = fixture(), { reader, notice, view } = f;

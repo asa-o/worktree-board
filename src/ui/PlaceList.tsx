@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { fromLocal } from "../board-view/model.ts";
 import { CandidateBar } from "./Cleanup.tsx";
 import { Labels, ListRow, Metric } from "../board-view/List.tsx";
@@ -20,12 +21,13 @@ export function Metrics({ filters, view, filter }: { filters: Filters; view: Vie
   </div>;
 }
 
-export function Controls({ filters, view, filter }: { filters: Filters; view: View; filter: Filter }) {
+export function Controls({ filters, view, filter, children }: { filters: Filters; view: View; filter: Filter; children?: ReactNode }) {
   return <div className="controls">
     <div className="search">
       <Search /><input type="search" id="search" aria-label="検索" placeholder="機能名、次の作業、IDを検索" value={filters.query}
         onChange={e => filter({ query: e.target.value })} />
     </div>
+    {children}
     <select value={filters.source} aria-label="担当" onChange={e => filter({ source: e.target.value as Filters["source"] })}>
       <option value="">全担当</option>{Object.entries(products).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
     </select>
@@ -45,8 +47,8 @@ export function Controls({ filters, view, filter }: { filters: Filters; view: Vi
   </div>;
 }
 
-export function Row({ row, project, selected, choose }: {
-  row: BoardRow; project: Project; selected: boolean; choose: (id: string) => void;
+export function Row({ row, project, selected, choose, pc }: {
+  row: BoardRow; project: Project; selected: boolean; choose: (id: string) => void; pc?: string;
 }) {
   const { snapshot: s, id } = row;
   const task = row.progress?.task;
@@ -61,7 +63,7 @@ export function Row({ row, project, selected, choose }: {
     <span className="change">取得中</span>
   </div>;
   return <ListRow value={value} id={id} selected={selected} choose={() => choose(id)} project={project.name}
-    caption={task && !s.bare ? undefined : titleLabel(row)}>
+    caption={pc ? <span>{pc}{(!task || s.bare) && " · " + titleLabel(row)}</span> : task && !s.bare ? undefined : titleLabel(row)}>
     {s.bare ? <span className="bare">作業ファイルなし</span> : <>
       <ActivityCell row={row} />
       <span className="comparison">
@@ -106,11 +108,11 @@ export function PlaceRows({ view, history, candidates, selected, choose, picked,
   </>;
 }
 
-export function Empty({ board, filters, reset, register }: {
-  board: Board; filters: Filters; reset: () => void; register: () => void;
+export function Empty({ board, filters, reset, register, hasShared }: {
+  board: Board; filters: Filters; reset: () => void; register: () => void; hasShared?: boolean;
 }) {
   if (board.scanning && !board.rows.length) return <div className="empty">Git を走査しています…</div>;
-  if (!filters.history && !board.projects.some(p => p.monitoring)) return <div className="empty">
+  if (!filters.history && !hasShared && !board.projects.some(p => p.monitoring)) return <div className="empty">
     <GitBranch /><h2>プロジェクトを登録しましょう</h2>
     <p>ローカルの Git リポジトリを指定すると、メインと追加のワークツリーを一覧で確認できます。</p>
     <button className="primary" onClick={register}><Plus />プロジェクトを登録</button>

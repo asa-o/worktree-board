@@ -187,7 +187,7 @@ export function Sharing({ board }: { board: Places }) {
     </div>
     {!ready ? state === "未設定" ? <Transfer generation={generation} exporting={false} refresh={() => run({ action: "status" })} /> :
       <p>Windows 用の接続設定と登録情報を確認し、トレイから終了して起動し直してください。</p> : <>
-      <p>この PC の送信は起動するたびにオフになります。オンにすると選んだ対象をトレイでも送信します。オフにしても送信済みの内容と「全 PC」の閲覧は残ります。</p>
+      <p>この PC の送信は起動するたびにオフになります。オンにすると選んだ対象をトレイでも送信します。オフにしても送信済みの内容と全 PC の閲覧は残ります。</p>
       {data.reports.map(r => <div className="share-progress" key={r.project}>
         <b>{choices?.projects.find(p => p.project === r.project)?.name}</b>
         <span>{r.state}{r.omitted > 0 && "・除外 " + r.omitted + "項目"}</span>
@@ -197,7 +197,7 @@ export function Sharing({ board }: { board: Places }) {
       {busy && !draft && <p role="status">{data.signingIn ? <>ブラウザでログインを完了してください。
         <button className="link" onClick={() => run({ action: "cancel" })}>ログインを中止</button></> : "設定を確認しています…"}</p>}
       {!authorized && !busy && <>
-        <p>{registered ? "登録時の Google アカウントを使ってください。共有設定と「全 PC」で同じログインを使います。" :
+        <p>{registered ? "登録時の Google アカウントを使ってください。共有設定と「共有一覧」で同じログインを使います。" :
           "最初の PC は所有者の Google アカウントで登録します。追加 PC は所有者が指定した別アカウントでも申請できます。"}</p>
         {!registered && !draft && !choices && <p>{deviceName
           ? <>Windows のデバイス名「{deviceName}」を PC の表示名として登録します。</>

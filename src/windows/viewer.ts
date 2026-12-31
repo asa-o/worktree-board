@@ -116,7 +116,7 @@ export function viewer(changed: () => void, localRows?: Parameters<typeof observ
     notify();
     if (owner) await owner.logout();
   }
-  return {
+  const api = {
     async graph(query: GraphRead) {
       const active = reader;
       if (!active || !visible || !requestPage) throw new Error();
@@ -130,7 +130,12 @@ export function viewer(changed: () => void, localRows?: Parameters<typeof observ
         return null;
       }
     },
-    authorize: (signal: AbortSignal, interactive: boolean) => current().token(signal, interactive),
+    async authorize(signal: AbortSignal, interactive: boolean) {
+      const token = await current().token(signal, interactive);
+      // 通常表示を開いたまま「共有設定」で再ログインした場合も購読を再開する。
+      if (token && interactive && visible && !session) await api.change("open");
+      return token;
+    },
     logout,
     async change(action: ReaderAction) {
       if (action === "close") { visible = false; pause(); return; }
@@ -163,4 +168,5 @@ export function viewer(changed: () => void, localRows?: Parameters<typeof observ
     },
     async stop() { stop(); await owner?.close(); },
   };
+  return api;
 }

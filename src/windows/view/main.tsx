@@ -2,20 +2,22 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { ArrowLeft, Cloud, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
-import { Brand, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
+import { Brand, Labels, ListInfo, ProjectMark, useMotion, wideScreen } from "../../board-view/List.tsx";
 import { pick } from "../../board-view/model.ts";
 import { reasons } from "../../git/labels.ts";
 import { connection, Diagnostics } from "../../ui/Activity.tsx";
 import { Inspector, InspectorHead } from "../../ui/Detail.tsx";
 import { GitHistory, WorktreeGraph } from "../../ui/GitHistory.tsx";
-import { Controls, Empty, Metrics, PlaceRows, type Filter } from "../../ui/PlaceList.tsx";
+import { Controls, Empty, Metrics, PlaceRows, Row } from "../../ui/PlaceList.tsx";
 import { emptyRegistration, Modal, ProjectSettings, Registration } from "../../ui/Projects.tsx";
-import { clock, initial, loadFilters, select, stamp } from "../../ui/view.ts";
+import { clock, initial, loadFilters, stamp } from "../../ui/view.ts";
 import { Cleanup, type Selection } from "../../ui/Cleanup.tsx";
 import { MemoButton, Memos } from "../../ui/Memos.tsx";
 import { Storage } from "../../ui/Storage.tsx";
 import { Backups } from "./Backups.tsx";
-import { Shared } from "./Shared.tsx";
+import { Shared, SharedInspector, SharedRow, useReader } from "./Shared.tsx";
+import { deviceName } from "./sharedRows.ts";
+import { localPC, worktrees } from "./worktrees.ts";
 import { Sharing } from "./Sharing.tsx";
 import { placeOf } from "./location.ts";
 import type { Place, Places } from "../protocol.ts";
@@ -49,7 +51,7 @@ function Startup({ board }: { board: Places }) {
 }
 
 function App() {
-  const [filters, setFilters] = useState(loadFilters);
+  const [filters, setFilters] = useState(() => ({ ...loadFilters(), history: false, pc: "" }));
   const [graphId, graph] = useState<string | null>(null);
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
@@ -61,37 +63,42 @@ function App() {
   const [draft, setDraft] = useState(emptyRegistration);
   const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
   const previous = useRef(filters);
-  const [all, showAll] = useState(false);
+  const [sharedOnly, setSharedOnly] = useState(false);
   const { board, status, error, refreshing, rescan, retry, reload, shared } = useMonitor(filters.history,
-    () => { showAll(false); if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
+    () => { setSharedOnly(false); if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
   const obscured = !!(dialog || memo || cleanup);
   const prompted = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!board || prompted.current === board.generation) return;
     prompted.current = board.generation;
-    if (board.setup && !obscured && !all) setDialog("sharing");
-  }, [board, obscured, all]);
+    if (board.setup && !obscured && !sharedOnly) setDialog("sharing");
+  }, [board, obscured, sharedOnly]);
   const [registering, setRegistering] = useState(false);
   const unsaved = dirty || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
   useLayoutEffect(() => { void invoke("set_unsaved", { dirty: unsaved }); }, [unsaved]);
   const motion = useMotion(!!board);
-  const view = board && select(board, filters);
+  const inGraph = graphId !== null;
+  const combined = !!board?.device && !filters.history && !inGraph;
+  const reader = useReader(board?.generation ?? "", !!board && (sharedOnly || combined), shared);
+  const stateOfReader = reader.board?.state;
+  const reading = stateOfReader === "受信中" || stateOfReader === "切断";
+  const view = board && worktrees(board, filters, reading ? reader.board!.slots : [], reader.now);
   const candidates = !filters.history && graphId === null && filters.category === "削除候補";
   const picked = candidates && view ? checked.filter(id => view.rows.some(r => r.id === id)) : [];
   useLayoutEffect(() => {
     if (checked.length !== picked.length) check(picked);
   }, [checked, picked]);
-  const visible = !!view?.rows.some(r => r.id === selected);
-  const first = view?.rows.find(r => r.snapshot.integration.reason !== "inspecting")?.id;
+  const visible = !!view?.items.some(r => r.key === selected);
+  const first = view?.items.find(r => !("local" in r) || r.local.snapshot.integration.reason !== "inspecting")?.key;
+  const remote = view?.shared.find(r => r.key === selected);
   const row = graphId === null ? board?.rows.find(r => r.id === selected) : undefined;
   const { detail, error: detailError } = usePlace(board, row);
   const { actions, read, progress, archive, storage } = operations(board, reload, detail?.row);
   const project = row && view?.projects.get(row.projectId);
-  const inGraph = graphId !== null;
   const current = board?.projects.filter(p => p.monitoring) ?? [];
   const graphProject = current.find(p => p.id === graphId) ?? current[0];
   const active = inGraph ? graphProject?.id : filters.project;
-  const filter: Filter = patch => { check([]); setFilters(old => ({ ...old, ...patch })); };
+  const filter = (patch: Partial<typeof filters>) => { check([]); setFilters(old => ({ ...old, ...patch })); };
   const register = () => setDialog("add");
   const dismiss = () => setDialog(null);
   const narrowDetail = !wide && !!selected && !inGraph;
@@ -108,7 +115,11 @@ function App() {
   }, [selected]);
 
   useEffect(() => {
-    try { localStorage.setItem("board.filters", JSON.stringify(filters)); } catch { /* 保存できなくても操作を続ける。 */ }
+    // PC と共有先だけのプロジェクト・比較先は今回の表示に限る。
+    const { pc, ...saved } = filters;
+    if (saved.project.startsWith("shared/")) saved.project = "";
+    if (saved.target && board?.device && !board.rows.some(r => (r.snapshot.target ?? "未設定") === saved.target)) saved.target = "";
+    try { localStorage.setItem("board.filters", JSON.stringify(saved)); } catch { /* 保存できなくても操作を続ける。 */ }
   }, [filters]);
   useLayoutEffect(() => {
     if (!board || inGraph) return;
@@ -117,11 +128,18 @@ function App() {
     choose(pick(selected, visible, first, manual, wide));
   }, [board, filters, first, visible, wide, selected, inGraph]);
   useEffect(() => {
-    if (board && filters.project && !board.projects.some(p => p.id === filters.project && (filters.history || p.monitoring))) filter({ project: "" });
-  }, [board, filters.project, filters.history]);
+    if (!board || !view || inGraph) return;
+    const pending = combined && !reader.error && (!stateOfReader || stateOfReader === "接続中" || stateOfReader === "ログイン中");
+    if (pending) return;
+    const lostPC = !filters.history && filters.pc && !view.devices.has(filters.pc);
+    const lostProject = filters.project && !view.remoteProjects.has(filters.project) &&
+      !board.projects.some(p => p.id === filters.project && (filters.history || p.monitoring));
+    if (lostPC || lostProject) filter({ ...(lostPC && { pc: "" }), ...(lostProject && { project: "" }) });
+    if (selected?.startsWith("shared/") && !remote) { choose(undefined); showTree(false); }
+  }, [board, reader.board, reader.error, filters, inGraph, selected, remote]);
   useLayoutEffect(() => {
-    if (!all && board && narrowDetail && !obscured) document.querySelector<HTMLButtonElement>(".return-list")?.focus({ preventScroll: true });
-  }, [narrowDetail, selected, obscured, board?.generation, all]);
+    if (!sharedOnly && board && narrowDetail && !obscured) document.querySelector<HTMLButtonElement>(".return-list")?.focus({ preventScroll: true });
+  }, [narrowDetail, selected, obscured, board?.generation, sharedOnly]);
 
   function showList(history: boolean) {
     graph(null);
@@ -152,7 +170,11 @@ function App() {
   const projects = !inGraph && filters.history ? board.projects : current;
   const receptionIssue = !!(board.reception.failure || board.reception.overdue) ||
     (["claude", "codex"] as const).some(source => connection(board.reception, source) === "保存失敗");
-  const openAll = () => { dismiss(); showAll(true); };
+  const openShared = () => { dismiss(); setSharedOnly(true); };
+  const localProject = board.projects.find(p => p.id === filters.project)?.id ?? "";
+  const otherPC = combined && !!filters.pc && filters.pc !== localPC;
+  const pcName = (pc: string) => deviceName(view.devices, pc);
+  const pcLabel = combined ? filters.pc && view.devices.has(filters.pc) ? pcName(filters.pc) : "全 PC" : "この PC";
   const navigation = <nav aria-label="ボード">
     <div className="nav-title"><Brand />
       {dialog === "menu" && <button aria-label="メニューを閉じる" onClick={dismiss}><X /></button>}
@@ -174,6 +196,10 @@ function App() {
         <ProjectMark project={p} /><span>{p.name}{!p.monitoring && "（停止）"}</span>
         {!inGraph && <b>{view.projectCounts.get(p.id) ?? 0}</b>}
       </button>)}
+      {combined && [...view.remoteProjects].map(([id, name]) => <button key={id} aria-pressed={active === id}
+        onClick={() => { filter({ project: id }); dismiss(); }}>
+        <ProjectMark project={{ name }} /><span>{name}（共有）</span><b>{view.projectCounts.get(id) ?? 0}</b>
+      </button>)}
     </div>
     <div className="project-actions">
       <button onClick={register}><Plus />プロジェクトを追加</button>
@@ -181,7 +207,7 @@ function App() {
       <button onClick={() => setDialog("diagnosis")}><Radio />連携診断{receptionIssue && "・要確認"}</button>
     </div>
     <div className="device">
-      <button onClick={openAll}><Monitor />全 PC<span>閲覧</span></button>
+      <button onClick={openShared}><Monitor />共有一覧<span>履歴・通知</span></button>
       <button onClick={() => setDialog("sharing")}><Cloud />共有設定<span>{board.sharing ?? "共有オフ"}</span></button>
       <button onClick={() => setDialog("startup")}><Monitor />この PC<span>起動と診断</span></button>
     </div>
@@ -200,7 +226,7 @@ function App() {
     <div className="rail" inert={narrowDetail}>{navigation}</div>
     <div className="compact-bar" inert={narrowDetail}>
       <button aria-label="メニュー" onClick={() => setDialog("menu")}><Menu /><Brand /></button>
-      <button onClick={openAll}>全 PC</button>
+      <button onClick={openShared}>共有一覧</button>
       <button aria-label="プロジェクトを追加" onClick={register}><Plus /></button>
       <button aria-label="プロジェクト設定" onClick={() => setDialog("settings")}><Settings2 /></button>
     </div>
@@ -212,21 +238,35 @@ function App() {
           <div>
             <div className="board-title">
               <h1>{filters.history ? "作業履歴" : "ワークツリー"}</h1>
-              <span className="monitor" role="status" aria-label={state}>{state}</span>
+              {otherPC ? <span className="reader-label">閲覧専用</span> :
+                <span className="monitor" role="status" aria-label={state}>{state}</span>}
             </div>
-            <p>この PC<span className="slash"> / </span>{board.projects.find(p => p.id === filters.project)?.name ?? "全プロジェクト"}</p>
+            <p>{pcLabel}<span className="slash"> / </span>{board.projects.find(p => p.id === filters.project)?.name ??
+              view.remoteProjects.get(filters.project) ?? "全プロジェクト"}</p>
           </div>
           <div className="actions">
-            <small role="status" title={board.observedAt ? stamp(board.observedAt) : ""}>
-              {refreshing ? "Git を走査中…" : board.observedAt ? "最終走査 " + clock(board.observedAt) : "未走査"}
-            </small>
-            <MemoButton open={() => openMemo({ scope: filters.project, board })} />
-            <button className="primary" onClick={rescan} disabled={refreshing || !current.length}>
+            {otherPC ? <small role="status" title={view.latest ? stamp(view.latest) : ""}>
+              {view.latest ? "最終受信 " + clock(view.latest) : "受信待ち"}
+            </small> : <>
+              <small role="status" title={board.observedAt ? stamp(board.observedAt) : ""}>
+                {refreshing ? "Git を走査中…" : board.observedAt ? "最終走査 " + clock(board.observedAt) : "未走査"}
+              </small>
+              <MemoButton open={() => openMemo({ scope: localProject, board })} />
+            </>}
+            <button className="primary" onClick={() => {
+              if (combined && filters.pc !== localPC) reader.action("refresh");
+              if (current.length && !otherPC) void rescan();
+            }} disabled={refreshing || (!current.length && (!combined || filters.pc === localPC))}>
               <RefreshCw className={refreshing ? "spin" : ""} />再取得
             </button>
           </div>
         </div>
         {warning && <p className="notice warning" role="status">{warning}</p>}
+        {combined && (!reading || stateOfReader === "切断") && <p className="notice" role="status">
+          {reader.error ? "他の PC の情報を取得できません。" : stateOfReader === "切断" ? "他の PC は前回の受信内容です。" :
+            !stateOfReader || stateOfReader === "接続中" ? "他の PC に接続中…" : "他の PC を表示できません（" + stateOfReader + "）。"}
+          {" "}<button className="link" onClick={openShared}>共有一覧で確認</button>
+        </p>}
         {receptionIssue && <p className="notice warning" role="status">
           稼働通知の受信状況を確認してください。<button className="link" onClick={() => setDialog("diagnosis")}>連携診断を開く</button>
         </p>}
@@ -234,16 +274,34 @@ function App() {
       </div>
       <div className={selected ? "content selected" : "content"}>
         <div className="panel list" inert={narrowDetail}>
-          <Controls filters={filters} view={view} filter={filter} />
-          <ListInfo {...motion} history={filters.history} count={view.rows.length} total={view.counts[0]!}
+          <Controls filters={filters} view={view} filter={filter}>
+            {combined && <select className="pc-filter" aria-label="PC" value={filters.pc}
+              onChange={e => filter({ pc: e.target.value })}>
+              <option value="">すべての PC</option>
+              {[...view.devices.keys()].map(pc => <option key={pc} value={pc}>{pcName(pc)}</option>)}
+            </select>}
+          </Controls>
+          <ListInfo {...motion} history={filters.history} count={view.items.length} total={view.counts[0]!}
             selected={filters.scope} choose={scope => filter({ scope })} />
-          <PlaceRows view={view} history={filters.history} candidates={candidates} selected={selected} choose={choose}
+          {combined && !candidates ? <>
+            <Labels />
+            <div className="rows" aria-label="作業場所の一覧">
+              {view.items.map(item => "local" in item ?
+                <Row key={item.key} row={item.local} project={view.projects.get(item.local.projectId)!}
+                  pc={pcName(localPC)} selected={item.key === selected} choose={choose} /> :
+                <SharedRow key={item.key} entry={item} name={pcName(item.slot.pc)} selected={item.key === selected}
+                  choose={() => { choose(item.key); showTree(false); }} />)}
+            </div>
+          </> : <PlaceRows view={view} history={filters.history} candidates={candidates} selected={selected} choose={choose}
             picked={picked} check={check} review={() => review({ mode: "candidates", ids: picked, generation: board.generation,
-              places: view.rows.filter(r => picked.includes(r.id)).map(placeOf) })} />
-          {!view.rows.length && <Empty board={board} filters={filters} register={register}
-            reset={() => filter({ ...initial, history: filters.history })} />}
+              places: view.rows.filter(r => picked.includes(r.id)).map(placeOf) })} />}
+          {!view.items.length && <Empty board={board} filters={filters} register={register} hasShared={view.devices.size > 1}
+            reset={() => filter({ ...initial, pc: "", history: filters.history })} />}
         </div>
-        {selected && <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">
+        {selected && (selected.startsWith("shared/") ? <SharedInspector key={selected} entry={remote}
+          generation={board.generation} now={reader.now} name={remote ? pcName(remote.slot.pc) : ""}
+          wide={wide} close={close} included={visible} tree={tree} showTree={showTree} /> :
+        <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">
           {!wide && <button className="return-list" onClick={close}><ArrowLeft />一覧に戻る</button>}
           <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined} memos={project &&
             <MemoButton compact open={() => openMemo({ scope: project.id, board })} />} />
@@ -256,16 +314,16 @@ function App() {
                   review={() => review({ mode: "single", ids: [detail.row.snapshot.worktreeId!], generation: board.generation,
                     places: [{ ...placeOf(detail.row), id: detail.row.snapshot.worktreeId! }],
                     ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
-                  resumed={id => { choose(id); showTree(false); filter({ history: false, category: "すべて" }); }} />
+                  resumed={id => { choose(id); showTree(false); filter({ history: false, pc: "", category: "すべて" }); }} />
               </div>
               {inTree && <WorktreeGraph key={JSON.stringify([snapshot.head, snapshot.branch, snapshot.presence])} snapshot={snapshot} read={read} />}
             </> : <p role="status">詳細を読み込み中…</p>}
-        </aside>}
+        </aside>)}
       </div>
     </main>}
     {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
     {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}
-    {settings && <ProjectSettings projects={board.projects} current={active ?? ""} busy={board.scanning} save={actions.edit}
+    {settings && <ProjectSettings projects={board.projects} current={inGraph ? active ?? "" : localProject} busy={board.scanning} save={actions.edit}
       register={register} close={dismiss} initialTab={dialog === "startup" ? "起動と診断" : dialog === "sharing" ? "共有設定" : "登録済み"}
       tabs={{ 保存データ: <>
         <Storage projects={board.projects} busy={board.scanning} retention={board.retention} inactivityDays={board.inactivityDays}
@@ -283,8 +341,8 @@ function App() {
       reload();
     }} />}
   </div>;
-  return <>{!all && layout}{registration}{memos}<Shared key={board.generation} generation={board.generation}
-    active={all} change={shared} wide={wide} back={() => showAll(false)} /></>;
+  return <>{!sharedOnly && layout}{registration}{memos}<Shared key={board.generation} generation={board.generation}
+    active={sharedOnly} reader={reader} wide={wide} back={() => setSharedOnly(false)} /></>;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);
