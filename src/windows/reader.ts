@@ -1,7 +1,7 @@
 import { doc, getDocFromServer, onSnapshot, Timestamp, type Firestore } from "firebase/firestore";
 import { access, type Access, type Snapshot } from "../cloud-contract/windows.ts";
 import { allowedHistory, allowedPage, allowedRows, detail, directory, event, graph, pageId, publication, pulse, valid,
-  type GraphRead, type Listing, type Publication } from "../cloud-contract/reader.ts";
+  sharedNotice, type SharedNotice, type GraphRead, type Listing, type Publication } from "../cloud-contract/reader.ts";
 import type { Milestone } from "../cloud-contract/progress.ts";
 
 type Local = Pick<Snapshot, "rows" | "details"> | "paused" | undefined;
@@ -184,6 +184,27 @@ export function observePlaces(source: Documents, boardId: string, clock: () => n
       }
       if (next && expiresAt) continuations.set(next, { scope: key, expires: Date.parse(expiresAt) });
       return { items, next, expiresAt };
+    },
+    async readNotices(slot: string, version: string, cursor: string | null) {
+      const { item, s, view } = target(slot, version);
+      const head = view.noticeHead;
+      const key = [slot, version, "notices", head?.id ?? ""].join("/");
+      if (cursor) continuation(cursor, key);
+      let next = cursor ?? (head && Date.parse(head.expiresAt) > clock() ? head.id : null);
+      const items: SharedNotice[] = [];
+      let expires = Infinity;
+      while (next && items.length < 20) {
+        const data = await source.get(path + "/feeds/slot_" + slot + "/notices/" + next);
+        const current = target(slot, version);
+        const value = sharedNotice.parse(data);
+        if (current.item !== item || current.view.noticeHead?.id !== head?.id || value.id !== next ||
+            value.slot !== slot || !valid(s, value, clock()) || items.some(n => n.id === next)) throw new Error();
+        items.push(value);
+        expires = Math.min(expires, Date.parse(value.expiresAt));
+        next = value.previous && Date.parse(value.previous.expiresAt) > clock() ? value.previous.id : null;
+      }
+      if (next) continuations.set(next, { scope: key, expires });
+      return { items, next };
     },
     async readGraph(q: GraphRead) {
       const { item, s } = target(q.slot, q.version, q.placeId);

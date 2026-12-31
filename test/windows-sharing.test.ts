@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { applyEvents, attachSessions } from "../src/activity/store.ts";
+import type { ActivityEvent } from "../src/contracts.ts";
+import { openBoard } from "../src/git/database.ts";
+import { applyReport } from "../src/progress/store.ts";
 import { standard } from "../src/cloud-contract/automatic.ts";
 import { decodeSnapshot, type Access } from "../src/cloud-contract/windows.ts";
 import { deliver, localProjection, openOutbox, pause, prepare, select, type Selection } from "../src/windows/sharing.ts";
@@ -24,6 +28,96 @@ function fixture(t: TestContext) {
     prepare: () => prepare(db, board, project, grant, now),
     restart() { db.close(); db = openOutbox(lab.data); } };
 }
+
+function timeline(t: TestContext) {
+  const f = fixture(t);
+  f.config.enabled = true;
+  const { board, project, grant } = f;
+  const worktreeId = board.rows.find(r => r.projectId === project)!.snapshot.worktreeId!;
+  const source = openBoard(":memory:");
+  t.after(() => source.close());
+  source.prepare("INSERT INTO repositories(id,common_dir,path,name) VALUES (?,'dummy','dummy','sample')").run(project);
+  source.prepare("INSERT INTO worktrees(id,repo_id,admin_dir,identity,path,generation,first_seen,last_seen) VALUES (?,?,'a','b','c',1,'d','e')").run(worktreeId, project);
+  const time = (s: number) => new Date(f.now + 1000 * s).toISOString();
+  let count = 0;
+  function event(kind: ActivityEvent["kind"], at: number) {
+    applyEvents(source, [{ schemaVersion: 1, kind, source: "codex", observedAt: time(at), worktreeId,
+      sessionKey: "session_demo", turnRef: "turn_demo", eventId: `evt_${++count}` }]);
+  }
+  const packet = () => decodeSnapshot(f.state().body as Uint8Array, grant)!;
+  function tick(seconds: number) {
+    const now = f.now + seconds * 1000;
+    attachSessions(source, board.rows, now);
+    assert.equal(typeof prepare(f.db(), board, project, grant, now, source), "object");
+    return packet().signals ?? [];
+  }
+  async function ack() {
+    const transport = {
+      async read() { return { generation: 1, digest: String(f.state().digest), status: "accepted" }; },
+      async create() { assert.fail(); },
+    };
+    assert.equal(await deliver(f.db(), transport, grant, f.choose, f.now), "確定");
+  }
+  event("turn.started", -1);
+  return { f, source, worktreeId, time, event, tick, ack, packet };
+}
+
+test("T14 承認の10秒、再起動後の受領、共有の停止と再開で候補を分離する", async t => {
+  const { f, event, tick, ack, packet } = timeline(t);
+  event("permission.requested", 0);
+  assert.deepEqual(tick(1), []);
+  await ack();
+  event("tool.used", 2);
+  event("permission.requested", 3);
+  event("tool.used", 5);
+  event("permission.requested", 6);
+  assert.deepEqual(tick(15), []);
+  await ack();
+  const list = tick(16);
+  assert.deepEqual(list.map(s => s.kind), ["permission"]);
+  assert.equal(list[0]!.placeId, packet().rows[0]!.placeId);
+  assert.equal(list[0]!.historyOnly, undefined);
+  assert.doesNotMatch(JSON.stringify(list), /turn_|session_|wt_|evt_|req_/);
+  f.restart();
+  assert.deepEqual(packet().signals, list);
+  await ack();
+  assert.deepEqual(tick(17), []);
+  await ack();
+  event("turn.failed", 18);
+  assert.deepEqual(tick(19).map(s => s.kind), ["failed"]);
+  pause(f.db(), f.grant);
+  event("turn.failed", 20);
+  assert.deepEqual(tick(21), []);
+  await ack();
+  assert.deepEqual(tick(22), []);
+});
+
+test("T14 60秒内の失敗と成功は失敗の履歴だけを残し、報告のない完了候補は拒否する", async t => {
+  const { f, source, worktreeId, time, event, tick, ack, packet } = timeline(t);
+  assert.deepEqual(tick(0), []);
+  await ack();
+  event("turn.stopped", 1);
+  assert.deepEqual(tick(59), []);
+  await ack();
+  const head = "a".repeat(40);
+  const base = { turnRef: "turn_demo", worktreeId, head, title: "架空の作業", stage: "testing" };
+  const task = applyReport(source, "codex", { ...base, create: true, requestId: "req_1", expectedRevision: 0,
+    verification: { status: "failed" } }, time(59), head);
+  assert.equal(task.status, "accepted");
+  assert.equal(applyReport(source, "codex", { ...base, taskId: task.taskId, requestId: "req_2", expectedRevision: 1,
+    verification: { status: "passed" } }, time(60), head).status, "accepted");
+  const list = tick(61);
+  assert.deepEqual(list.map(s => s.kind), ["verification_failed"]);
+  assert.ok(list[0]!.historyOnly);
+  assert.notEqual(list[0]!.taskId, task.taskId);
+  const decode = (signals: unknown[]) => decodeSnapshot(Buffer.from(JSON.stringify({ ...packet(), signals })), f.grant);
+  assert.equal(decode([list[0], list[0]]), null);
+  assert.equal(decode([{ ...list[0], kind: "done" }]), null);
+  assert.equal(decode([{ ...list[0], title: "未許可" }]), null);
+  assert.equal(decode([{ ...list[0], taskId: undefined, stage: undefined, revision: undefined, verification: undefined }]), null);
+  await ack();
+  assert.deepEqual(tick(62), []);
+});
 
 test("T12 手元の行も送信時と同じ別 ID と許可項目に限定し、停止・許可世代違いを区別する", t => {
   const f = fixture(t);

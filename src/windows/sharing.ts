@@ -4,12 +4,13 @@ import { DatabaseSync } from "node:sqlite";
 import { Bytes, doc, getDocFromServer, serverTimestamp, setDoc, type Firestore } from "firebase/firestore";
 import type { Board } from "../board/model.ts";
 import { standard, type Extension } from "../cloud-contract/automatic.ts";
-import { limit, type Field } from "../cloud-contract/sync.ts";
+import { checkSignal, limit, signal, type Field } from "../cloud-contract/sync.ts";
 import type { Option } from "../cloud-contract/view.ts";
 import { access, decodeSnapshot, matches, packetId, scope, type Access, type Scope, type Snapshot } from "../cloud-contract/windows.ts";
 import { details } from "../cloud/details.ts";
 import { extract } from "../cloud/extract.ts";
-import { transaction } from "../cloud/state.ts";
+import { collect } from "../cloud/signals.ts";
+import { setupSignals, transaction } from "../cloud/state.ts";
 
 export type Selection = {
   enabled: boolean;
@@ -46,12 +47,15 @@ export function select(board: Board, config: Selection, project: string, stamp: 
 export function openOutbox(directory: string) {
   const db = new DatabaseSync(join(directory, "sharing-v3.sqlite"));
   db.exec(`PRAGMA secure_delete=ON;
+    CREATE TABLE IF NOT EXISTS sender(id INTEGER PRIMARY KEY CHECK(id=1), dropped INTEGER DEFAULT 0, gap INTEGER DEFAULT 0);
+    INSERT OR IGNORE INTO sender(id) VALUES(1);
     CREATE TABLE IF NOT EXISTS stream(
       id TEXT PRIMARY KEY, project TEXT NOT NULL, policy TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0,
       body BLOB, digest TEXT, attempts INTEGER NOT NULL DEFAULT 0, retry INTEGER NOT NULL DEFAULT 0,
       sent INTEGER NOT NULL DEFAULT 0, held INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS alias(
       stream TEXT NOT NULL, local TEXT NOT NULL, external TEXT NOT NULL UNIQUE, PRIMARY KEY(stream,local));`);
+  setupSignals(db);
   return db;
 }
 
@@ -59,17 +63,26 @@ const key = (s: Scope) => [s.boardId, s.pc, s.generation, s.slot, s.epoch].join(
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const policy = (grant: Access) => JSON.stringify([grant.fields.toSorted(), grant.options.toSorted()]);
 
-// 停止時は本文を破棄し、確定済みかもしれない通番は再利用しない。
-export function pause(db: DatabaseSync, s: Scope) {
-  db.prepare("UPDATE stream SET body=NULL,digest=NULL,attempts=0,retry=0,sent=0 WHERE id=?").run(key(s));
+function clearPacket(db: DatabaseSync, id: string) {
+  db.prepare("UPDATE stream SET body=NULL,digest=NULL,attempts=0,retry=0,sent=0 WHERE id=?").run(id);
 }
 
-export function prepare(db: DatabaseSync, board: Board, project: string, grant: Access, now: number) {
+// 停止中の事象を再開時に拾わない。確定済みかもしれない通番は再利用しない。
+function stopStream(db: DatabaseSync, id: string) {
+  clearPacket(db, id);
+  for (const table of ["signal", "delayed", "cursor", "stalled"]) db.prepare("DELETE FROM " + table + " WHERE slot=?").run(id);
+}
+
+export function pause(db: DatabaseSync, s: Scope) {
+  transaction(db, () => stopStream(db, key(s)));
+}
+
+export function prepare(db: DatabaseSync, board: Board, project: string, grant: Access, now: number, source?: DatabaseSync) {
   return transaction(db, () => {
     const approved = access.parse(grant);
     const id = key(approved);
     const item = board.projects.find(p => p.id === project);
-    if (!item?.monitoring || item.localOnly) { pause(db, approved); return "停止"; }
+    if (!item?.monitoring || item.localOnly) { stopStream(db, id); return "停止"; }
     if (board.rows.filter(r => r.projectId === project && !r.archived && r.snapshot.presence !== "ended").length > 200) {
       return "上限超過";
     }
@@ -81,12 +94,21 @@ export function prepare(db: DatabaseSync, board: Board, project: string, grant: 
     const projected = projectRows(db, board, project, approved);
     if (!projected) return "作業場所の確認";
     const { rows, omitted, partial } = projected;
+    if (source) collect(db, source, board, { slot: id, project }, now, projected.identify);
+    const signals = db.prepare("SELECT payload FROM signal WHERE slot=? AND expires>? ORDER BY rowid LIMIT 20")
+      .all(id, now).map(r => checkSignal(signal.parse(JSON.parse(String(r.payload))), rows));
     const seq = Number(state.seq) + 1;
-    const body = Buffer.from(JSON.stringify({
+    const data = {
       ...scope.strip().parse(approved),
       v: 3, kind: "snapshot", seq, capturedAt: new Date(now).toISOString(), quality: partial ? "partial" : "complete",
       rows, details: projected.details,
-    }));
+    };
+    // 大きい一覧に候補を追加できない場合は、未送信分を次回に残す。
+    let body = Buffer.from(JSON.stringify(signals.length ? { ...data, signals } : data));
+    while (body.length > limit && signals.length) {
+      signals.pop();
+      body = Buffer.from(JSON.stringify(signals.length ? { ...data, signals } : data));
+    }
     if (body.length > limit) return "上限超過";
     if (!decodeSnapshot(body, approved)) return "抽出内容の確認";
     db.prepare("UPDATE stream SET seq=?,body=?,digest=?,attempts=0,retry=0 WHERE id=?").run(seq, body, hash(body), id);
@@ -112,7 +134,7 @@ function projectRows(db: DatabaseSync, board: Board, project: string, approved: 
     return external;
   };
   const { rows, omitted, partial } = extract(board, project, approved.fields, identify);
-  return { rows, omitted, partial, details: approved.options.includes("detail") ? details(board, project, rows, identify) : null };
+  return { rows, omitted, partial, identify, details: approved.options.includes("detail") ? details(board, project, rows, identify) : null };
 }
 
 // 目録や PC 名から自 PC を推定しない。送信側で確認した設定と接続先、保存済みの許可をすべて照合する。
@@ -201,7 +223,12 @@ export async function deliver(db: DatabaseSync, target: Target, approved: Access
     }
     if (result.generation !== approved.generation || result.digest !== state.digest ||
         !["accepted", "partial"].includes(result.status)) return hold();
-    pause(db, approved);
+    transaction(db, () => {
+      for (const item of value.signals ?? []) {
+        db.prepare("DELETE FROM signal WHERE slot=? AND json_extract(payload,'$.id')=?").run(id, item.id);
+      }
+      clearPacket(db, id);
+    });
     return result.status === "accepted" ? "確定" : "一部取得失敗";
   } catch (error) {
     if (!active()) return "停止";

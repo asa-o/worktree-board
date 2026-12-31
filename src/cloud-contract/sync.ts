@@ -67,13 +67,14 @@ export const signal = z.strictObject({
   ...task.omit({ reportedAt: true, source: true }).partial().shape,
 }).refine(s => [s.stage, s.verification, s.revision].every(v => (v === undefined) === (s.taskId === undefined)));
 export type Signal = z.infer<typeof signal>;
+export const signals = z.array(signal).max(20).refine(list => unique(list.map(s => s.id)));
 export const health = z.enum(["ok", "pending", "partial", "failed", "oversized"]);
 export type Health = z.infer<typeof health>;
 const common = { v: z.literal(1), deviceId: id, seq: positive, capturedAt: time };
 export const rows = z.array(row).max(200).refine(list => unique(list.map(r => r.placeId)));
 export const packet = z.discriminatedUnion("kind", [
   z.strictObject({ ...common, kind: z.literal("replace"), slotId: id, quality: z.enum(["complete", "partial"]),
-    rows, signals: z.array(signal).max(20).refine(list => unique(list.map(s => s.id))) }),
+    rows, signals }),
   z.strictObject({ ...common, kind: z.literal("pulse"), health: z.record(id, health).refine(m => Object.keys(m).length <= 16) }),
   z.strictObject({ ...common, kind: z.literal("retire"), slotId: id }),
 ]);

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { test, after } from "node:test";
 import { GoogleAuthProvider, signInWithCredential, signInWithCustomToken } from "firebase/auth";
-import { disableNetwork, doc, enableNetwork, getDocFromServer, setLogLevel } from "firebase/firestore";
+import { disableNetwork, doc, enableNetwork, getDocFromServer, setLogLevel, updateDoc } from "firebase/firestore";
 import { checkHosts } from "../firebase/test/demo.ts";
 import { database } from "../firebase/functions/src/core.ts";
 import { commitSnapshot } from "../firebase/functions/src/windows.ts";
@@ -18,6 +18,8 @@ import { decodeSnapshot, packetId, type Access, type Snapshot } from "../src/clo
 import { createLab } from "../src/probe/lab.ts";
 import { client } from "../src/windows/probe/client.ts";
 import { documents, observePlaces } from "../src/windows/reader.ts";
+import { defaults } from "../src/cloud-contract/push.ts";
+import { notification } from "../src/windows/notification.ts";
 import { deliver, destination, openOutbox, prepare } from "../src/windows/sharing.ts";
 import { samples } from "./board-fixture.ts";
 
@@ -26,7 +28,7 @@ setLogLevel("silent");
 const db = database();
 after(() => db.terminate());
 
-test("T10・T11 送信から確定・再起動・受領までを通し、逆順・重複・失効後の受信を検査する", async t => {
+test("T10・T11・T14 送信から確定・再起動・受領までを通し、通知の重複・逆順・失効を検査する", async t => {
   const lab = createLab(), device = client("sender"), viewer = client("reader");
   let queue = openOutbox(lab.data);
   t.after(async () => {
@@ -94,8 +96,15 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   await until(() => reader.current().state === "切断" && !current()?.online);
   assert.equal(current()?.view?.rows.length, 26);
 
-  const older = { ...first, seq: 2 };
-  const newer = { ...first, seq: 4 };
+  const failed = { id: randomUUID(), kind: "failed" as const, source: "codex" as const,
+    placeId: firstPlace, occurredAt: first.capturedAt };
+  const older = { ...first, seq: 2, signals: [{ ...failed, id: randomUUID() }] };
+  const newer = { ...first, seq: 4, signals: [
+    { ...failed, id: randomUUID(), occurredAt: new Date(now - 600000).toISOString() },
+    { ...failed, id: randomUUID(), kind: "verification_failed" as const, taskId: randomUUID(), revision: 1,
+      stage: "testing" as const, verification: "failed" as const },
+    failed,
+  ] };
   await send(older);
   await send(newer);
   assert.equal(await commit(newer), "accepted");
@@ -105,6 +114,33 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   assert.deepEqual((await reader.readTimeline(slot, packetId(newer), firstPlace, null)).items.map(i => i.kind), ["gap", "initial"]);
   await assert.rejects(reader.readDetail(slot, published.version, firstPlace));
   assert.equal((await read()).version, packetId(newer));
+  const notices = () => reader.readNotices(slot, packetId(newer), null);
+  const history = await notices();
+  assert.deepEqual(history.items.map(n => n.historyOnly), [false, true, true]);
+  const n = history.items[0]!;
+  const feed = root.collection("feeds").doc("slot_" + slot).collection("notices");
+  const path = feed.doc(n.id).path;
+  assert.equal(n.signal.id, failed.id);
+  assert.equal(Date.parse(n.expiresAt), (await read()).receivedAt.toMillis() + 14 * 86400000);
+  assert.equal((await read(path)).readAt, null);
+  await assert.rejects(updateDoc(doc(viewer.db, path), { readAt: new Date() }), { code: "permission-denied" });
+  const at = Date.parse(n.createdAt);
+  const prompt = notification(n, current()!, defaults, at);
+  assert.deepEqual(prompt, { id: n.id, title: "Worktree Board", body: "ボードに新しいお知らせがあります。" });
+  assert.equal(notification({ ...n, id: "開発中の作業" }, current()!, defaults, at), undefined);
+  // どの実行時刻でも、日をまたぐ休止時間に入る側のタイムゾーンを選ぶ。
+  const zone = new Date(at).getUTCHours() < 12 ? "UTC" : "Etc/GMT+12";
+  const quiet = { start: "21:00", end: "12:00", zone };
+  assert.equal(notification(n, current()!, { ...defaults, quiet }, at), undefined);
+  assert.equal(notification(n, current()!, null, at), undefined);
+  assert.equal(notification(n, current()!, { ...defaults, devices: [randomUUID()] }, at), undefined);
+  assert.equal(notification(n, current()!, { ...defaults, groups: [randomUUID()] }, at), undefined);
+  assert.equal(notification(n, current()!, { ...defaults, kinds: [] }, at), undefined);
+  assert.equal(notification(n, current()!, defaults, now + 600000), undefined);
+  assert.equal(notification({ ...n, readAt: n.createdAt }, current()!, defaults, at), undefined);
+  assert.equal(notification(n, { ...current()!, online: false }, defaults, at), undefined);
+  assert.equal(notification(n, { ...current()!, epoch: 3 }, defaults, at), undefined);
+  assert.equal(notification(history.items[1]!, current()!, defaults, at), undefined);
   await assert.rejects(read(detail), { code: "permission-denied" });
   await machine.collection("receipts").doc(packetId(newer)).delete();
   const other = { ...newer, rows: [], details: [] };
@@ -112,13 +148,23 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   assert.equal(await commit(other), "conflict");
   assert.equal((await read()).rows.length, 26);
 
-  const partial = { ...other, seq: 5, quality: "partial" as const };
+  const partial = { ...other, seq: 5, quality: "partial" as const,
+    signals: [failed, ...Array.from({ length: 19 }, () => ({ ...failed, id: randomUUID() }))] };
   await send(partial);
   assert.equal(await commit(partial), "partial");
   const kept = await read();
   assert.equal(kept.version, packetId(newer));
   assert.equal(kept.rows.length, 26);
   assert.equal(kept.quality, "partial");
+  await until(() => current()?.view?.quality === "partial");
+  const page = await notices();
+  assert.equal(page.items.length, 20);
+  assert.ok(page.items.slice(0, 19).every(s => s.historyOnly));
+  assert.deepEqual(page.items[19], n);
+  assert.equal(notification(n, current()!, defaults, at), undefined);
+  assert.ok(page.next);
+  assert.deepEqual((await reader.readNotices(slot, packetId(newer), page.next)).items, history.items.slice(1));
+  assert.equal((await feed.get()).size, 22);
 
   const bad = { ...first, seq: 6, raw: "不明な項目" };
   await send(bad);
@@ -130,6 +176,8 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
     .update(root, { revision: 2 }).update(directory, { revision: 2, slots: [] }).commit();
   await until(() => !reader.current().slots.length);
   assert.equal(await commit(late), "rejected");
+  await assert.rejects(read(path), { code: "permission-denied" });
+  await assert.rejects(notices());
   await assert.rejects(read(), { code: "permission-denied" });
   const excess = { ...first, epoch: 3 };
   await assert.rejects(send(excess), /接続先の不一致/);
@@ -138,10 +186,12 @@ test("T10・T11 送信から確定・再起動・受領までを通し、逆順�
   assert.equal(await commit(excess), "rejected");
   assert.equal((await view.get()).get("version"), packetId(newer));
   await assert.rejects(send({ ...first, seq: 8 }), { code: "permission-denied" });
-  const valid = { ...excess, seq: 2, rows: [], details: [] };
+  const valid = { ...excess, seq: 2, rows: [], details: [], signals: [{ ...failed, id: randomUUID() }] };
   await reduced.create(packetId(valid), valid, contents(valid));
   assert.equal(await commit(valid), "accepted");
   assert.equal((await read()).rows.length, 0);
+  assert.equal((await read()).noticeHead, null);
+  assert.equal((await feed.get()).size, 22);
   const revoked = { ...valid, seq: 3 };
   await reduced.create(packetId(revoked), revoked, contents(revoked));
   await machine.update({ enabled: false });

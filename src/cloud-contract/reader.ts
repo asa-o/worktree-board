@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { alias, id, rows, time, unique } from "./sync.ts";
+import { alias, digest, id, rows, signal, time, unique } from "./sync.ts";
 import { allowedEvent, allowedText, milestone, replace2 } from "./progress.ts";
-import { access, type Access } from "./windows.ts";
+import { access, candidates, type Access } from "./windows.ts";
 import { graphKind, graphPage, pageLimit, permitted } from "./graph.ts";
 
 // Firestore の時刻は読み込み境界で UTC のミリ秒表記に統一。ボードと枠の ID はパスから補う。
@@ -28,9 +28,15 @@ const common = z.strictObject({
   v: z.literal(3), pc: id, generation: z.int().positive(), epoch: z.int().positive(), version, expiresAt: time,
 });
 const link = z.strictObject({ id, expiresAt: time });
+const noticeLink = link.extend({ id: digest });
+export const sharedNotice = common.extend({
+  slot: id, id: digest, signal, historyOnly: z.boolean(), createdAt: time, readAt: time.nullable(),
+  previous: noticeLink.nullable(),
+}).refine(n => candidates.safeParse([n.signal]).success);
+export type SharedNotice = z.infer<typeof sharedNotice>;
 export const publication = common.extend({
   quality: z.enum(["complete", "partial"]), rows, capturedAt: time, receivedAt: time, skew: z.boolean(),
-  attemptedAt: time.optional(), heads: z.record(id, link).optional(),
+  attemptedAt: time.optional(), heads: z.record(id, link).optional(), noticeHead: noticeLink.nullable().optional(),
 });
 export type Publication = z.infer<typeof publication>;
 export const detail = common.extend({ details: replace2.shape.details.unwrap() });

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { milestone, type Milestone } from "../../../src/cloud-contract/progress.ts";
 import type { Row } from "../../../src/cloud-contract/sync.ts";
-import { id } from "../../../src/cloud-contract/sync.ts";
+import { checkSignal, id } from "../../../src/cloud-contract/sync.ts";
 import { access, decodeSnapshot, packetId } from "../../../src/cloud-contract/windows.ts";
 import { hash } from "./core.ts";
 
@@ -81,11 +81,30 @@ export async function commitSnapshot(db: Firestore, boardId: string, pc: string,
     const receivedAt = message.receivedAt;
     const common = { v: 3, pc, generation, epoch, version, expiresAt: Timestamp.fromMillis(receivedAt.toMillis() + lifetime) };
     const partial = value.quality === "partial";
+    const skew = Math.abs(receivedAt.toMillis() - capturedAt) >= 120000;
+    const prior = old?.pc === pc && old.generation === generation && old.epoch === epoch &&
+      old.expiresAt instanceof Timestamp && old.expiresAt.toMillis() > now ? old : undefined;
+    // 初回は基準点だけを作る。枠と許可世代を含めた同じ候補は通番が進んでも一度だけ残す。
+    let noticeHead = prior?.noticeHead && Date.parse(prior.noticeHead.expiresAt) > now ? prior.noticeHead : null;
+    if (prior && checkpoint && value.signals?.length) {
+      const feed = board.collection("feeds").doc("slot_" + slot).collection("notices");
+      const refs = value.signals.map(s => feed.doc(hash([boardId, pc, generation, slot, epoch, s.id].join("/"))));
+      const existing = await tx.getAll(...refs);
+      const expires = receivedAt.toMillis() + 14 * 86400000;
+      for (const [i, candidate] of value.signals.entries()) {
+        if (existing[i]!.exists || expires <= now) continue;
+        const ref = refs[i]!, signal = checkSignal(candidate, value.rows);
+        const at = Date.parse(signal.occurredAt);
+        const historyOnly = partial || skew || signal.source === "user" || !!signal.historyOnly ||
+          at > capturedAt || at > now || now - at >= 600000;
+        tx.create(ref, { ...common, slot, id: ref.id, signal, historyOnly, previous: noticeHead,
+          createdAt: Timestamp.fromMillis(now), readAt: null, expiresAt: Timestamp.fromMillis(expires) });
+        noticeHead = { id: ref.id, expiresAt: new Date(expires).toISOString() };
+      }
+    }
     if (!partial) {
       const heads: Record<string, { id: string; expiresAt: string }> = {};
       if (target.options.includes("timeline")) {
-        const prior = old?.pc === pc && old.generation === generation && old.epoch === epoch &&
-          old.expiresAt instanceof Timestamp && old.expiresAt.toMillis() > now ? old : undefined;
         const gap = (checkpoint?.seq ?? 0) + 1 !== value.seq || prior?.quality === "partial";
         for (const row of value.rows) {
           const link = prior?.heads?.[row.placeId];
@@ -102,11 +121,11 @@ export async function commitSnapshot(db: Firestore, boardId: string, pc: string,
         }
       }
       tx.set(view, { ...common, heads, quality: value.quality, rows: value.rows, capturedAt: value.capturedAt, receivedAt,
-        skew: Math.abs(receivedAt.toMillis() - capturedAt) >= 120000 });
+        skew, noticeHead });
       if (value.details) tx.set(view.collection("details").doc(version), { ...common, details: value.details });
     } else if (old?.pc === pc && old.generation === generation && old.epoch === epoch) {
       // 部分取得で成功時刻・表示版・保存期限を進めない。空の一覧で前回の結果を消さない。
-      tx.update(view, { quality: "partial", attemptedAt: receivedAt });
+      tx.update(view, { quality: "partial", attemptedAt: receivedAt, noticeHead });
     }
     const status = partial ? "partial" : "accepted";
     tx.set(cursor, { seq: value.seq, digest, status });

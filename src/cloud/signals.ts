@@ -49,9 +49,9 @@ function delayed(source: DatabaseSync, e: Event): Signal["kind"] | undefined {
 }
 
 // 送信 DB のトランザクション内で、履歴の位置と候補を一緒に進める。
-export function collect(db: DatabaseSync, source: DatabaseSync, board: Board, b: Binding, now: number) {
+export function collect(db: DatabaseSync, source: DatabaseSync, board: Board, b: Pick<Binding, "slot" | "project">,
+  now: number, identify = aliases(db, b.slot)) {
   const slot = b.slot;
-  const identify = aliases(db, slot);
   const rows = board.rows.filter(r => r.projectId === b.project && !r.archived);
   const active = new Map(rows.map(r => [String(r.snapshot.worktreeId), r]));
   function add(cause: string, place: string, data: Trigger) {

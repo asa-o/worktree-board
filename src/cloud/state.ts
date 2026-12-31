@@ -10,6 +10,13 @@ export interface Binding {
   permission?: Permission; warning: string; last: number; fingerprint: string; omitted: number;
 }
 
+export function setupSignals(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS cursor(slot TEXT, kind TEXT, seq INTEGER, anchor TEXT, PRIMARY KEY(slot,kind));
+    CREATE TABLE IF NOT EXISTS delayed(slot TEXT, cause TEXT, event TEXT, due INTEGER, done INTEGER, PRIMARY KEY(slot,cause));
+    CREATE TABLE IF NOT EXISTS stalled(slot TEXT, place TEXT, since TEXT, PRIMARY KEY(slot,place));
+    CREATE TABLE IF NOT EXISTS signal(slot TEXT, cause TEXT, payload TEXT, expires INTEGER, PRIMARY KEY(slot,cause));`);
+}
+
 export function openState(state: string, device: string, create: boolean) {
   const db = new DatabaseSync(join(state, "sync.sqlite"));
   try {
@@ -24,11 +31,8 @@ export function openState(state: string, device: string, create: boolean) {
         CREATE TRIGGER count_alias AFTER INSERT ON aliases BEGIN
           UPDATE binding SET mapped=mapped+1 WHERE slot=NEW.slot;
         END;
-        CREATE TABLE cursor(slot TEXT, kind TEXT, seq INTEGER, anchor TEXT, PRIMARY KEY(slot,kind));
-        CREATE TABLE packet(seq INTEGER PRIMARY KEY, slot TEXT, body TEXT, fingerprint TEXT);
-        CREATE TABLE delayed(slot TEXT, cause TEXT, event TEXT, due INTEGER, done INTEGER, PRIMARY KEY(slot,cause));
-        CREATE TABLE stalled(slot TEXT, place TEXT, since TEXT, PRIMARY KEY(slot,place));
-        CREATE TABLE signal(slot TEXT, cause TEXT, payload TEXT, expires INTEGER, PRIMARY KEY(slot,cause));`);
+        CREATE TABLE packet(seq INTEGER PRIMARY KEY, slot TEXT, body TEXT, fingerprint TEXT);`);
+      setupSignals(db);
       db.prepare("INSERT INTO sender(device) VALUES (?)").run(device);
     }
     if (db.prepare("SELECT device FROM sender").get()?.device !== device) throw new Error();
