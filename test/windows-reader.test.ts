@@ -46,7 +46,7 @@ test("同名の PC とプロジェクトも別に扱い、切断時はその PC 
   b.send();
   const local = samples(t).list(false);
   const device = { pc: randomUUID(), generation: 1, name: first.name, projects: [] };
-  const board = { ...local, device, generation: "a", revision: 1, git: true, node: "24", sqlite: "3" };
+  const board = { ...local, outside: [], device, generation: "a", revision: 1, git: true, node: "24", sqlite: "3" };
   const select = (pc: string, project = "") => {
     const { slots, now } = r.read(0);
     return worktrees(board, { ...initial, project, pc }, slots, now);

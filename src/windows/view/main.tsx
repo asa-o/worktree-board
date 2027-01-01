@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, Network, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
+import { ArrowLeft, FolderSearch, Network, GitBranch, GitGraph, History, LayoutGrid, Menu, Monitor, Plus, Radio, RefreshCw, Settings2, X } from "lucide-react";
 import { Brand, Labels, ListInfo, ProjectMark, wideScreen } from "../../board-view/List.tsx";
 import { pick } from "../../board-view/model.ts";
 import { reasons } from "../../git/labels.ts";
@@ -23,6 +23,7 @@ import { Sharing } from "./Sharing.tsx";
 import { placeOf } from "./location.ts";
 import type { Place, Places } from "../protocol.ts";
 import { Integration } from "./Integration.tsx";
+import { Outside, ongoing } from "./Outside.tsx";
 import { command, memoActions, operations, useMonitor, usePlace } from "./monitor.ts";
 import "../../ui/style.css";
 import "./style.css";
@@ -64,6 +65,9 @@ function App() {
   const [checked, check] = useState<string[]>([]);
   const [cleanup, review] = useState<(Selection & { generation: string; places: Place[] })>();
   const [draft, setDraft] = useState(emptyRegistration);
+  const [outside, showOutside] = useState(false);
+  const [fromFolder, setFolder] = useState("");
+  const [folderDrafts, setFolderDrafts] = useState(new Map<string, typeof emptyRegistration>());
   const wide = useSyncExternalStore(wideScreen.subscribe, wideScreen.matches);
   const previous = useRef(filters);
   const [sharedOnly, setSharedOnly] = useState(false);
@@ -71,7 +75,7 @@ function App() {
     () => { setSharedOnly(false); if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
   const obscured = !!(dialog || memo || cleanup);
   const [registering, setRegistering] = useState(false);
-  const unsaved = dirty || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
+  const unsaved = dirty || folderDrafts.size > 0 || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
   useLayoutEffect(() => { void invoke("set_unsaved", { dirty: unsaved }); }, [unsaved]);
   const inGraph = graphId !== null;
   const combined = !!board?.device && !filters.history && !inGraph;
@@ -87,7 +91,7 @@ function App() {
   const visible = !!view?.items.some(r => r.key === selected);
   const first = view?.items.find(r => !("local" in r) || r.local.snapshot.integration.reason !== "inspecting")?.key;
   const remote = view?.shared.find(r => r.key === selected);
-  const row = graphId === null ? board?.rows.find(r => r.id === selected) : undefined;
+  const row = !outside && graphId === null ? board?.rows.find(r => r.id === selected) : undefined;
   const { detail, error: detailError } = usePlace(board, row);
   const { actions, read, progress, archive, storage } = operations(board, reload, detail?.row);
   const project = row && view?.projects.get(row.projectId);
@@ -95,9 +99,9 @@ function App() {
   const graphProject = current.find(p => p.id === graphId) ?? current[0];
   const active = inGraph ? graphProject?.id : filters.project;
   const filter = (patch: Partial<typeof filters>) => { check([]); setFilters(old => ({ ...old, ...patch })); };
-  const register = () => setDialog("add");
+  const register = () => { setFolder(""); setDialog("add"); };
   const dismiss = () => setDialog(null);
-  const narrowDetail = !wide && !!selected && !inGraph;
+  const narrowDetail = !wide && !!selected && !inGraph && !outside;
   const returnTo = useRef<string | null>(null);
   const close = () => {
     returnTo.current = selected ?? "search";
@@ -138,6 +142,7 @@ function App() {
   }, [narrowDetail, selected, obscured, board?.generation, sharedOnly]);
 
   function showList(history: boolean) {
+    showOutside(false);
     graph(null);
     dismiss();
     if (history !== filters.history) {
@@ -150,8 +155,25 @@ function App() {
     status === "restarting" ? "監視停止・再起動中" : "監視停止";
   const startup = status === "starting" || status === "ready";
   const settings = dialog === "settings" || dialog === "startup" || dialog === "sharing" || dialog === "agents";
-  const registration = dialog === "add" && <Registration initial={draft} actions={actions} onDirty={setRegistering} busy={!board || board.scanning}
-    dismiss={value => { setDraft(value); dismiss(); }} />;
+  const preset = { ...emptyRegistration, path: fromFolder, localOnly: true };
+  const registration = dialog === "add" && <Registration initial={fromFolder ? folderDrafts.get(fromFolder) ?? preset : draft}
+    actions={fromFolder ? { ...actions, add: async project => {
+      await actions.add(project);
+      showOutside(false);
+      choose(undefined);
+      showTree(false);
+      filter({ ...initial, history: false, pc: "" });
+    } } : actions} onDirty={setRegistering} busy={!board || board.scanning}
+    dismiss={value => {
+      if (!fromFolder) setDraft(value);
+      else {
+        const drafts = new Map(folderDrafts);
+        if (Object.values(value).some(Boolean) && JSON.stringify(value) !== JSON.stringify(preset)) drafts.set(fromFolder, value);
+        else drafts.delete(fromFolder);
+        setFolderDrafts(drafts);
+      }
+      dismiss();
+    }} />;
   // 監視の再起動中も同じダイアログを維持し、未保存の本文と編集中の版を失わない。
   const memos = memo && <Memos initial={memo.scope} projects={(board ?? memo.board).projects}
     actions={memoActions((board ?? memo.board).generation)} onDirty={setDirty} close={() => openMemo(undefined)} />;
@@ -176,24 +198,28 @@ function App() {
       {dialog === "menu" && <button aria-label="メニューを閉じる" onClick={dismiss}><X /></button>}
     </div>
     <div>
-      <button aria-pressed={!inGraph && !filters.history} onClick={() => showList(false)}><GitBranch />ワークツリー</button>
+      <button aria-pressed={!outside && !inGraph && !filters.history} onClick={() => showList(false)}><GitBranch />ワークツリー</button>
+      <button aria-pressed={outside} onClick={() => {
+        graph(null); showOutside(true); dismiss();
+      }}><FolderSearch />登録外<b>{board.outside.filter(ongoing).length}</b></button>
       <button aria-pressed={inGraph} onClick={() => {
+        showOutside(false);
         graph(current.find(p => p.id === filters.project)?.id ?? current[0]?.id ?? ""); dismiss();
       }}><GitGraph />Git 履歴</button>
-      <button aria-pressed={!inGraph && filters.history} onClick={() => showList(true)}><History />作業履歴</button>
+      <button aria-pressed={!outside && !inGraph && filters.history} onClick={() => showList(true)}><History />作業履歴</button>
     </div>
     <div>
       <h2>プロジェクト</h2>
-      {!inGraph && <button aria-pressed={!active} onClick={() => { filter({ project: "" }); dismiss(); }}>
+      {!inGraph && <button aria-pressed={!outside && !active} onClick={() => { showOutside(false); filter({ project: "" }); dismiss(); }}>
         <LayoutGrid />すべて<b>{view.all}</b>
       </button>}
-      {projects.map(p => <button key={p.id} aria-pressed={active === p.id} title={p.path}
-        onClick={() => { if (inGraph) graph(p.id); else filter({ project: p.id }); dismiss(); }}>
+      {projects.map(p => <button key={p.id} aria-pressed={!outside && active === p.id} title={p.path}
+        onClick={() => { showOutside(false); if (inGraph) graph(p.id); else filter({ project: p.id }); dismiss(); }}>
         <ProjectMark project={p} /><span>{p.name}{!p.monitoring && "（停止）"}</span>
         {!inGraph && <b>{view.projectCounts.get(p.id) ?? 0}</b>}
       </button>)}
-      {combined && [...view.remoteProjects].map(([id, name]) => <button key={id} aria-pressed={active === id}
-        onClick={() => { filter({ project: id }); dismiss(); }}>
+      {combined && [...view.remoteProjects].map(([id, name]) => <button key={id} aria-pressed={!outside && active === id}
+        onClick={() => { showOutside(false); filter({ project: id }); dismiss(); }}>
         <ProjectMark project={{ name }} /><span>{name}（共有）</span><b>{view.projectCounts.get(id) ?? 0}</b>
       </button>)}
     </div>
@@ -216,8 +242,8 @@ function App() {
   const snapshot = detail?.row.snapshot;
   const canSwitch = project?.monitoring && snapshot && !snapshot.bare && !detail?.row.archived;
   const inTree = !!canSwitch && tree;
-  const layout = <div className="layout desktop" data-motion={filters.history ? "off" : "on"} onKeyDown={e => {
-    if (e.key === "Escape" && !e.nativeEvent.isComposing && !obscured && !inGraph && selected && e.target !== document.getElementById("search")) close();
+  const layout = <div className="layout desktop" data-motion={!outside && filters.history ? "off" : "on"} onKeyDown={e => {
+    if (e.key === "Escape" && !e.nativeEvent.isComposing && !obscured && !outside && !inGraph && selected && e.target !== document.getElementById("search")) close();
   }}>
     <div className="rail" inert={narrowDetail}>{navigation}</div>
     <div className="compact-bar" inert={narrowDetail}>
@@ -226,7 +252,9 @@ function App() {
       <button aria-label="プロジェクトを追加" onClick={register}><Plus /></button>
       <button aria-label="プロジェクト設定" onClick={() => setDialog("settings")}><Settings2 /></button>
     </div>
-    {inGraph ? <GitHistory key={board.generation + graphProject?.id} project={graphProject} wide={wide} read={read}
+    {outside ? <Outside board={board} connect={() => setDialog("agents")} register={path => {
+      setFolder(path); setDialog("add");
+    }} /> : inGraph ? <GitHistory key={board.generation + graphProject?.id} project={graphProject} wide={wide} read={read}
       obscured={obscured} register={register}
       memos={compact => <MemoButton compact={compact} open={() => openMemo({ scope: graphProject?.id ?? "", board })} />} /> : <main>
       <div inert={narrowDetail}>

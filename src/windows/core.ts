@@ -8,7 +8,8 @@ import { reader } from "../git/read.ts";
 import { agentSettings } from "./integration.ts";
 import { backups } from "./backups.ts";
 import { windowsFile } from "./paths.ts";
-import { resolveChat } from "./chats.ts";
+import { resolveChat, resolveSession } from "./chats.ts";
+import { outsideMonitor } from "./outside.ts";
 import { sharingController } from "./enrollment.ts";
 import { envelope, maxRequest, maxResponse, request, version, type Place, type Places } from "./protocol.ts";
 
@@ -82,11 +83,27 @@ async function run() {
   }
   let last = first.value.id;
   let available = await git(process.cwd(), ["--version"]).then(() => true, () => false);
+  let timer: NodeJS.Timeout | undefined;
   try {
     service.watch();
+    const outside = outsideMonitor(file + ".hooks", () => changed(["outside"]));
+    const common = db.prepare("SELECT common_dir FROM repositories WHERE id=?");
+    const latest = db.prepare("SELECT ordinal FROM bindings WHERE source=? AND session_key=? ORDER BY id DESC LIMIT 1");
+    const pollOutside = () => outside.tick(() => {
+      const known = new Set<string>();
+      for (const project of service.list(false).projects) {
+        if (!project.monitoring) continue;
+        known.add(project.path);
+        const path = common.get(project.id)?.common_dir;
+        if (typeof path === "string") known.add(path);
+      }
+      return known;
+    }, n => Number(latest.get(n.source, n.session)?.ordinal) >= n.ordinal);
     send({ id: last, result: { generation } });
     agents.relocateOnStartup();
     started = true;
+    void pollOutside();
+    timer = setInterval(pollOutside, 1000);
     service.changes.on("change", changed);
     service.changes.on("change", sharing.change);
     process.stdout.on("drain", () => {
@@ -141,7 +158,8 @@ async function run() {
             const sharingState = sharing.status();
             result = { ...service.list(args.history ?? false), generation, sequence, revision, git: available,
               node: process.versions.node, sqlite: process.versions.sqlite ?? "不明", sharing: sharingState.state,
-              device: sharing.device(), agentUpdate: agents.startupNotice } satisfies Places;
+              device: sharing.device(), agentUpdate: agents.startupNotice, outside: outside.list(),
+              outsideFailed: outside.failed } satisfies Places;
             break;
           }
           case "rescan":
@@ -151,6 +169,7 @@ async function run() {
           case "add_project":
             await service.configure(null, args.project, false);
             revision++;
+            void pollOutside();
             break;
           case "edit_project":
             if ("worktreeId" in args.patch) {
@@ -239,7 +258,10 @@ async function run() {
             result = checked(args);
             break;
           case "open_chat":
-            result = await bounded(resolveChat(db, checked(args), args.target));
+            if ("outside" in args) {
+              const entry = outside.session(args.outside);
+              result = entry ? await bounded(resolveSession(db, entry.source, entry.session)) : null;
+            } else result = await bounded(resolveChat(db, checked(args), args.target));
             break;
           case "recheck_place":
             checked(args);
@@ -267,6 +289,7 @@ async function run() {
       if (!ok) await once(process.stdout, "drain");
     }
   } finally {
+    clearInterval(timer);
     sharing.close();
     service.changes.removeAllListeners();
     await service.close();

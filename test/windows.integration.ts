@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,12 +10,59 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { parse } from "smol-toml";
 import type { Source } from "../src/contracts.ts";
 import { integration } from "../src/activity/install.ts";
+import { writeCatalog } from "../src/activity/files.ts";
+import { receive } from "../src/activity/receive.ts";
+import { outsideMonitor, saveOutside } from "../src/windows/outside.ts";
 import { applyConnection } from "../src/windows/integration.ts";
 import { placeOf } from "../src/windows/view/location.ts";
 import { gitLab } from "./git-lab.ts";
 import { start } from "./windows-client.ts";
 
 const sampleId = "10000000-0000-4000-8000-000000000001";
+
+test("登録外の承認猶予、古い終了、更新途絶、再開、期限切れを区別し、受信後に一時ファイルを消す", async t => {
+  const lab = gitLab(t);
+  const root = join(lab.data, "hooks");
+  writeCatalog(lab.db, [], root);
+  let changes = 0;
+  const outside = outsideMonitor(root, () => changes++);
+  const now = Date.now();
+  const tick = (ms: number) => outside.tick(() => new Set(), () => false, now + ms);
+  await tick(0);
+  const send = (name: string, ms: number, turn = "new", extra = {}) => receive(root, "codex", {
+    cwd: lab.data, session_id: sampleId, hook_event_name: name, turn_id: turn, prompt: "本文", ...extra,
+  }, new Date(now + ms).toISOString(), saveOutside);
+  await send("UserPromptSubmit", 0);
+  await send("PermissionRequest", 1000);
+  await send("PermissionRequest", 5000);
+  await send("Stop", 6000, "old");
+  const folder = join(root, "outside");
+  assert.equal(readdirSync(folder).length, 3);
+  for (const file of readdirSync(folder)) {
+    assert.doesNotMatch(readFileSync(join(folder, file), "utf8"), /10000000-0000-4000-8000-000000000001|本文|turnRef/);
+  }
+  await tick(7000);
+  assert.equal(outside.list()[0]?.state, "running");
+  assert.deepEqual(readdirSync(folder), []);
+  await tick(10999);
+  assert.equal(changes, 1);
+  await tick(11000);
+  assert.equal(outside.list()[0]?.state, "permission");
+  await tick(605000);
+  assert.equal(outside.list()[0]?.state, "stale");
+  await send("PostToolUse", 606000);
+  await tick(606000);
+  assert.equal(outside.list()[0]?.state, "running");
+  await send("PostToolUse", 607000, "new", { tool_name: "request_user_input_async", tool_use_id: "q" });
+  await tick(607000);
+  assert.ok(outside.list()[0]?.awaitingReply);
+  await send("Stop", 608000);
+  await tick(608000);
+  assert.equal(outside.list()[0]?.state, "awaiting_answer");
+  await tick(608000 + 86400000);
+  assert.deepEqual(outside.list(), []);
+  assert.deepEqual(readdirSync(join(root, "inbox")), []);
+});
 
 function setup(t: TestContext) {
   const lab = gitLab(t);
@@ -41,6 +88,62 @@ function setup(t: TestContext) {
   }
   return { lab, exe, launch, hook, mcp };
 }
+
+test("登録外は両製品の通知だけを受け取り、追加ワークツリーから登録すると通常の監視に切り替わる", async t => {
+  const { lab, launch, hook } = setup(t);
+  const host = launch();
+  try {
+    const { generation } = await host.call("hello");
+    const waitFor = async (count: number) => {
+      for (let i = 0; i < 80; i++) {
+        const board = await host.settled();
+        if (board.outside.length === count) return board;
+        await delay(100);
+      }
+      assert.fail("登録外の一覧が更新されません");
+    };
+    assert.equal(hook("codex", "UserPromptSubmit"), "");
+    assert.equal(hook("claude", "UserPromptSubmit", { cwd: lab.data, turn_id: null }), "");
+    hook("claude", "Stop", { cwd: lab.data, turn_id: null, last_assistant_message: "この本文は残しますか？" });
+    hook("codex", "SessionStart", { cwd: "relative", session_id: "無効" });
+    const initial = await waitFor(2);
+    assert.equal(initial.projects.length, 0);
+    assert.equal(initial.rows.length, 0);
+    assert.equal(initial.reception.invalid, 0);
+    assert.doesNotMatch(JSON.stringify(initial), /10000000-0000-4000-8000-000000000001|本文|session_[0-9a-f]+/);
+    const linked = initial.outside.find(n => n.source === "codex")!;
+    const plain = initial.outside.find(n => n.source === "claude")!;
+    assert.equal(plain.root, null);
+    assert.equal(plain.state, "awaiting_answer");
+    assert.equal(linked.cwd, lab.cwd);
+    assert.equal(linked.root, lab.linked);
+    assert.equal(linked.state, "running");
+    const folder = join(lab.env.CODEX_HOME, "sessions", "2027", "01", "01");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "rollout-sample-" + sampleId + ".jsonl"), "");
+    const chat = { generation, outside: linked.id };
+    assert.deepEqual(await host.call("open_chat", chat), { source: "codex", id: sampleId });
+    await host.call("add_project", { generation, revision: 0, project: { path: lab.data } }, "failed");
+    await host.call("add_project", { generation, revision: 0, project: { path: linked.root, localOnly: true } });
+    const added = await waitFor(1);
+    assert.equal(added.projects.length, 1);
+    assert.ok(added.projects[0]?.localOnly);
+    assert.equal(added.outside[0]?.id, plain.id);
+    assert.equal(await host.call("open_chat", chat), null);
+    assert.ok(added.rows.every(r => !r.sessions.length));
+    assert.match(hook("codex", "UserPromptSubmit", { turn_id: "two" }), /turnRef=/);
+    hook("claude", "UserPromptSubmit", { cwd: lab.main, session_id: "本体" });
+    const nested = join(lab.main, "別のリポジトリ");
+    mkdirSync(nested);
+    lab.git(nested, "init", "--quiet", "--template=");
+    hook("codex", "UserPromptSubmit", { cwd: nested, session_id: "入れ子" });
+    const after = await waitFor(2);
+    assert.ok(after.outside.some(n => n.root === nested));
+    assert.equal(after.rows.filter(r => r.sessions.length === 1).length, 2);
+    await host.call("shutdown");
+    assert.equal((await host.exit)[0], 0);
+  } finally { host.child.kill(); }
+});
 
 test("T05 一時設定の4通りの差分と控え、再確認、別の登録の保護、同梱コマンドの参照", async t => {
   const { lab, exe, launch } = setup(t);

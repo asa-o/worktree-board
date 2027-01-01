@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Board } from "../board/model.ts";
+import type { OutsideSession } from "./outside.ts";
 import { registration, update } from "../board/service.ts";
 import { memoCommand } from "../board/memos.ts";
 import { cleanupApproval } from "../board/removal.ts";
@@ -9,7 +10,7 @@ import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation, type LocalDevice } from "./enrollment.ts";
 
-export const version = 13;
+export const version = 14;
 const chatTarget = z.union([
   z.strictObject({ source, key: z.string().regex(/^[a-f0-9]{8}$/) }),
   z.strictObject({ taskId, revision: z.int().positive() }),
@@ -54,7 +55,10 @@ export const request = z.discriminatedUnion("op", [
     generation, revision, project: repositoryId, patch: update, place: z.strictObject(location).optional(),
   }) }),
   z.strictObject({ ...base, op: z.literal("read_place"), args: z.strictObject({ generation, ...location }) }),
-  z.strictObject({ ...base, op: z.literal("open_chat"), args: z.strictObject({ generation, ...location, target: chatTarget }) }),
+  z.strictObject({ ...base, op: z.literal("open_chat"), args: z.union([
+    z.strictObject({ generation, ...location, target: chatTarget }),
+    z.strictObject({ generation, outside: z.uuid() }),
+  ]) }),
   z.strictObject({ ...base, op: z.literal("recheck_place"), args: z.strictObject({ generation, ...location }) }),
   z.strictObject({ ...base, op: z.literal("list_commits"), args: z.strictObject({ generation, scope, page }) }),
   z.strictObject({ ...base, op: z.literal("preview_integration"), args: z.union([
@@ -117,6 +121,8 @@ export interface Change {
 }
 
 export interface Places extends Board {
+  outside: OutsideSession[];
+  outsideFailed?: boolean;
   agentUpdate?: "updated" | "review" | undefined;
   device?: LocalDevice | undefined;
   sharing?: string;

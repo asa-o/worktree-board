@@ -13,6 +13,8 @@ try {
   // 別の識別子でビルドした直後の本体に限り、稼働中の通常版と並べて試せる。
   if (isolated) {
     if (!process.env.CARGO_TARGET_DIR || target === resolve("src-tauri/target")) throw new Error("試験用の出力先を指定してください。");
+    execFileSync("git", ["init", "--quiet", "--template=", "登録外の試作"],
+      { cwd: lab.root, env: lab.env, windowsHide: true });
     execFileSync(process.execPath, ["node_modules/@tauri-apps/cli/tauri.js", "build", "--no-bundle",
       "--config", JSON.stringify({ identifier: "net.worktree-board.host-test" })], { windowsHide: true, stdio: "inherit" });
   }

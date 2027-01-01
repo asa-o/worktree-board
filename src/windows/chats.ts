@@ -67,9 +67,12 @@ async function claudeSession(path: string) {
 export async function resolveChat(db: DatabaseSync, detail: Detail, target: ChatTarget) {
   const record = binding(db, detail, target);
   if (!record?.session_key || record.source === "user") return null;
-  const product = source.parse(record.source);
+  return resolveSession(db, source.parse(record.source), String(record.session_key));
+}
+
+export async function resolveSession(db: DatabaseSync, product: z.infer<typeof source>, session: string) {
   const salt = String(db.prepare("SELECT salt FROM hook_namespace").get()!.salt);
-  const matches = (id: string) => "session_" + digest(salt, product, id) === record.session_key;
+  const matches = (id: string) => "session_" + digest(salt, product, id) === session;
   if (product === "codex") {
     const root = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "sessions");
     const paths = await files(root, [/^\d{4}$/, /^\d\d$/, /^\d\d$/], /^rollout-.*-[a-f0-9-]{36}\.jsonl$/);

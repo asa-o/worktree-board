@@ -7,6 +7,8 @@ import { activityEvent, turnRef, type ActivityEvent, type Source } from "../cont
 import { digest, directory, loadCatalog, publish, readFile, recordFailure } from "./files.ts";
 import { locate } from "./locate.ts";
 import { asksForAction } from "./action.ts";
+import { localPath } from "../git/storage.ts";
+import { canonical } from "../git/inspect.ts";
 
 const kinds = {
   SessionStart: "session.started", SessionEnd: "session.ended", UserPromptSubmit: "turn.started",
@@ -135,7 +137,10 @@ function numberEvent(event: ActivityEvent, state: z.infer<typeof cursor>, salt: 
   }
 }
 
-export async function receive(root: string, product: Source, raw: unknown, observedAt = new Date().toISOString()) {
+export type OutsideReceiver = (root: string, cwd: string, event: ActivityEvent, blocking: boolean | undefined) => void;
+
+export async function receive(root: string, product: Source, raw: unknown, observedAt = new Date().toISOString(),
+  outside?: OutsideReceiver) {
   const parsed = input.safeParse(raw);
   if (!parsed.success) return;
   const value = parsed.data;
@@ -152,7 +157,14 @@ export async function receive(root: string, product: Source, raw: unknown, obser
     return;
   }
   const place = await locate(catalog, value.cwd).catch(() => undefined);
-  if (!place) return;
+  let cwd: string | undefined;
+  if (!place) {
+    if (!outside || !localPath(value.cwd)) return;
+    try {
+      cwd = canonical(value.cwd);
+      if (!localPath(cwd) || !statSync(cwd).isDirectory()) return;
+    } catch { return; }
+  }
   const salt = catalog.salt;
   const session = (...ids: string[]): ActivityEvent["sessionKey"] => `session_${digest(salt, product, ...ids)}`;
   const parent = session(value.parent_session_id ?? value.session_id);
@@ -161,7 +173,7 @@ export async function receive(root: string, product: Source, raw: unknown, obser
   const occurrence = value.event_id ?? (kind.startsWith("tool.") || kind === "question.waiting" ? value.tool_use_id :
     kind.startsWith("turn.") ? turn : kind.startsWith("child.") ? agent : null);
   const event: ActivityEvent = {
-    schemaVersion: 1, source: product, ...place, sessionKey, kind, observedAt,
+    schemaVersion: 1, source: product, ...(place ?? { worktreeId: "wt_outside" }), sessionKey, kind, observedAt,
     eventId: `evt_${occurrence ? digest(salt, sessionKey, kind, occurrence) : randomUUID()}`,
     ...(child && (parent !== sessionKey ? { parentKey: parent } : { uncertain: "role" as const })),
     ...(turn && { turnRef: `turn_${turn}` as const }),
@@ -175,6 +187,7 @@ export async function receive(root: string, product: Source, raw: unknown, obser
       const state: z.infer<typeof cursor> = statSync(target, { throwIfNoEntry: false }) ? cursor.parse(readFile(target, 2048)) :
         { ordinal: 0, at: "", turn: null, ambiguous: false, lastStart: null };
       const previous = state.turn;
+      const pendingReply = state.question?.blocking === false;
       numberEvent(event, state, salt);
       if (product === "codex") codexQuestion(event, state, previous, value, salt);
       // 通常の Stop と同じイベントID・終了処理を使い、照合できた親の通知だけを区別する。
@@ -184,6 +197,17 @@ export async function receive(root: string, product: Source, raw: unknown, obser
           previous && event.turnRef === previous && asksForAction(value.last_assistant_message)) event.kind = "turn.action";
       const checked = activityEvent.parse(event);
       publish(target, state);
+      if (!place) {
+        // 未登録の場所に報告手順を注入せず、通常の受信箱にも送らない。
+        const oldTurn = previous && checked.turnRef && previous !== checked.turnRef && kind !== "turn.started";
+        if (cwd && !checked.uncertain && !oldTurn) {
+          // Stop でカーソルから質問が消えても、同じ応答に残った非同期の質問は表示する。
+          if (product === "codex" && checked.kind === "turn.stopped" && pendingReply &&
+              previous && previous === checked.turnRef) checked.kind = "turn.question";
+          outside?.(root, cwd, checked, state.question?.blocking);
+        }
+        return;
+      }
       publish(join(folder, randomUUID() + ".ready"), checked);
       return checked;
     } finally {

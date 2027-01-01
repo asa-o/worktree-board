@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { keyword, samples } from "./board-fixture.ts";
 import type { Place } from "../src/windows/protocol.ts";
+import type { OutsideSession } from "../src/windows/outside.ts";
 import { graphSample } from "./graph-fixture.ts";
 import { detail, directory, event, graph, publication, sharedNotice } from "../src/cloud-contract/reader.ts";
 import type { SharedBoard } from "../src/windows/reader.ts";
@@ -39,6 +40,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   let generation = "a", sequence = 1, picks = 0;
   const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
+  const outside: OutsideSession[] = [];
   const agents = { state: "add", result: "saved", automatic: false, update: "" };
   const samplePeer = { pc: "10000000-0000-4000-8000-000000000002", name: "ノート", status: "接続済み",
     fingerprint: "437B2185 D804821A 5ACF1760 8B82A0FE 477FC9C1 6F2034A0 B8095295 618370AC",
@@ -88,7 +90,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     if (op === "open_memo_link") { opened.resolve(input); return; }
     if (op === "set_unsaved") return;
     if (op === "startup_status") return false;
-    if (op === "list_places") return { ...service.list(!!input.history), generation, sequence, git: true, revision: 0, device,
+    if (op === "list_places") return { ...service.list(!!input.history), generation, sequence, git: true, revision: 0, device, outside,
       node: "24", sqlite: "3", sharing: sharing.state, agentUpdate: agents.update };
     if (op === "pick_folder") return picks++ ? "D:/架空/新しい 旅" : null;
     if (op === "rescan") return;
@@ -218,13 +220,61 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   await page.goto("https://tauri.localhost/");
   await page.getByRole("searchbox").waitFor();
   assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
-  return { page, calls, service, emit, change, shared, sharing, agents, opened: opened.promise };
+  return { page, calls, service, emit, change, shared, sharing, agents, outside, opened: opened.promise };
 }
 
 async function fits(page: Page) {
   await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth &&
     [...document.querySelectorAll(".panel.list, .reader-notices, aside, dialog[open], .setting-panel")].every(e => e.scrollWidth <= e.clientWidth + 1));
 }
+
+test("登録外のフォルダを広幅・狭幅で確認し、Git ルートを引き継いで登録する", async t => {
+  const { page, outside, calls, change } = await sample(t);
+  const tab = page.getByRole("button", { name: /^登録外/ });
+  await tab.click();
+  await page.getByText("登録外の通知はまだありません").waitFor();
+  const root = "D:/試作/旅のしおり";
+  const base: OutsideSession = { id: "1", source: "codex", key: "3a2b851e", state: "running", parent: null,
+    cwd: root + "/アプリ", root, at: "2027-01-01T00:21:00.000Z", missingReport: false, kind: "tool.used" };
+  outside.push(base, { ...base, id: "2", source: "claude", key: "a9e10c62", state: "permission", kind: "permission.requested" },
+    { ...base, id: "3", key: "b17a8709", root: null, cwd: "D:/作業メモ/写真の整理", state: "awaiting_answer",
+      kind: "question.waiting", at: "2027-01-01T00:16:00.000Z" },
+    { ...base, id: "4", key: "526a27c3", source: "claude", root: "D:/試作/音声ノート", cwd: "D:/試作/音声ノート",
+      state: "stopped", kind: "turn.stopped", at: "2027-01-01T00:12:00.000Z" });
+  await change("a", 2);
+  await page.getByText("3 フォルダ・4 セッション").waitFor();
+  const register = page.getByRole("button", { name: "プロジェクトに登録" });
+  assert.equal(await register.count(), 2);
+  await page.mouse.move(0, 0);
+  for (const width of [1440, 960, 390, 320]) {
+    await page.setViewportSize({ width, height: 960 });
+    await fits(page);
+    if ((width === 1440 || width === 390) && process.env.BOARD_OUTSIDE_IMAGES === "1") {
+      await page.screenshot({ path: "docs/windows-outside" + (width === 390 ? "-narrow" : "") + ".png" });
+    }
+  }
+  await page.getByLabel("処理中・待ちのみ").check();
+  assert.equal(await register.count(), 1);
+  await page.getByRole("searchbox").fill("写真");
+  assert.equal(await register.count(), 0);
+  await page.getByRole("button", { name: "チャットを開く" }).click();
+  assert.deepEqual(calls.find(c => c.op === "open_chat")?.input, { generation: "a", outside: "3" });
+  await page.getByRole("searchbox").fill("");
+  await register.click();
+  assert.equal(await page.locator("input[name=path]").inputValue(), root);
+  assert.ok(await page.getByLabel(/この PC のみ/).isChecked());
+  await page.locator("input[name=name]").fill("旅行");
+  await page.keyboard.press("Escape");
+  assert.ok(!calls.some(c => c.op === "add_project"));
+  await register.click();
+  await page.getByRole("button", { name: "登録して走査" }).click();
+  await page.getByRole("heading", { name: "ワークツリー" }).waitFor();
+  assert.deepEqual(calls.find(c => c.op === "add_project")?.input,
+    { generation: "a", revision: 0, project: { path: root, name: "旅行", localOnly: true } });
+  await page.getByRole("button", { name: "メニュー", exact: true }).click();
+  await tab.click();
+  await page.getByRole("heading", { name: "登録外" }).waitFor();
+});
 
 test("T04 メインのリモート追跡先と進み・遅れを一覧と詳細に表示する", async t => {
   const { page, service, change } = await sample(t);

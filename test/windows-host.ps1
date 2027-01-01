@@ -159,6 +159,27 @@ try {
     if (!$second.WaitForExit(8000)) { throw '二重起動' }
     Wait-BoardCondition { Test-BoardText '監視中' } 'WebView2 で監視状態を確認できません'
     Wait-BoardCondition { Test-BoardText 'probe' } '一時 Git の作業場所が表示されません'
+    if ($name -eq 'board-host-test') {
+        $outside = Join-Path $PWD '登録外の試作'
+        $node = Join-Path $Directory 'runtime\board-node.exe'
+        $helper = Join-Path $Directory 'runtime\helper.mjs'
+        $notice = @{ session_id = 'outside'; cwd = $outside; hook_event_name = 'UserPromptSubmit' }
+        $guide = $notice | ConvertTo-Json -Compress | & $node $helper hook claude
+        if ($LASTEXITCODE -ne 0 -or $guide) { throw '登録外の開始通知に失敗しました' }
+        Wait-BoardCondition { (Test-BoardText '登録外 1') -or (Test-BoardText '登録外1') } '登録外の件数が更新されません'
+        if (Test-BoardText '登録外 1') { Invoke-BoardButton '登録外 1' } else { Invoke-BoardButton '登録外1' }
+        Wait-BoardCondition { Test-BoardText '登録外の試作' } '登録外の作業が表示されません'
+        Invoke-BoardButton 'プロジェクトに登録'
+        Wait-BoardCondition {
+            $value = [Windows.Automation.PropertyCondition]::new([Windows.Automation.ValuePattern]::ValueProperty, $outside)
+            (Find-BoardWindow).FindFirst([Windows.Automation.TreeScope]::Descendants, $value)
+        } '登録外の Git ルートが自動入力されません'
+        Invoke-BoardButton '登録を閉じる'
+        Wait-BoardCondition { !(Test-BoardText '登録を閉じる') } '登録をキャンセルできません'
+        Invoke-BoardButton 'ワークツリー'
+        Wait-BoardCondition { Test-BoardText 'probe' } '登録済みの一覧に戻れません'
+        Write-Output '登録外の Claude Code の通知を表示し、Git ルートの自動入力を確認'
+    }
     $transform = (Find-BoardWindow).GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern)
     $transform.Resize(971, 662)
     $transform.Move(42, 55)

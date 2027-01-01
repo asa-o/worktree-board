@@ -5,7 +5,7 @@ import { digest } from "./files.ts";
 import { pendingPermission, permissionDelay } from "./permission.ts";
 
 export const silence = 600_000;
-const states = {
+export const activityStates = {
   "session.started": "idle", "session.ended": "ended", "turn.started": "running",
   "turn.stopped": "stopped", "turn.question": "awaiting_answer", "turn.interrupted": "interrupted", "turn.failed": "failed",
   "turn.action": "awaiting_action",
@@ -118,7 +118,7 @@ export function applyEvents(db: DatabaseSync, events: ActivityEvent[], now = new
       // 圧縮などによる SessionStart は、同じ場所で進行中の応答を待機に戻さない。
       const keep = active && !moved && e.kind === "session.started" &&
         (prior.state === "running" || prior.state === "permission");
-      const state = keep ? prior.state : states[kind];
+      const state = keep ? prior.state : activityStates[kind];
       const end = state === "ended" ? e.observedAt : null;
       const turn = keep ? prior.turn_ref : e.turnRef ??
         (active && !moved && !e.kind.endsWith(".started") ? prior.turn_ref : null);
@@ -166,6 +166,15 @@ export function setQuestionHandled(db: DatabaseSync, place: string, id: string, 
       binding.turn_ref!, binding.last_at!, binding.ordinal!, binding.state!).changes === 1;
 }
 
+export function currentActivity(state: Activity, at: string, now: number, question: unknown) {
+  if (["idle", "running", "permission"].includes(state) && now - Date.parse(at) >= silence) state = "stale";
+  const asking = question === "question.asked" || question === "question.waiting";
+  if (asking && (state === "stale" || (state === "running" && question === "question.waiting"))) {
+    state = "awaiting_answer";
+  }
+  return { state, ...(asking && state !== "awaiting_answer" && { awaitingReply: true }) };
+}
+
 export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) {
   const sessions = new Map<string, Session[]>();
   // 終了後は bindings に確定した状態だけを使い、履歴整理後も手動操作を維持する。
@@ -190,17 +199,12 @@ export function attachSessions(db: DatabaseSync, rows: BoardRow[], now: number) 
       const pending = pendingPermission(db, String(record.source), String(record.session_key), record.turn_ref as string | null);
       if (now - Date.parse(pending?.at ?? at) < permissionDelay) state = "running";
     }
-    if (["idle", "running", "permission"].includes(state) && now - Date.parse(at) >= silence) state = "stale";
-    const asking = record.question_kind === "question.asked" || record.question_kind === "question.waiting";
-    if (asking && (state === "stale" || (state === "running" && record.question_kind === "question.waiting"))) {
-      state = "awaiting_answer";
-    }
     values.push({
       source: record.source as Source, key: short(String(record.session_key)),
       parent: record.parent_key ? short(String(record.parent_key)) : null, at,
       missingReport: Boolean(record.missing_report),
       ...(question && { questionId: question }),
-      state, ...(asking && state !== "awaiting_answer" && { awaitingReply: true }),
+      ...currentActivity(state, at, now, record.question_kind),
     });
     sessions.set(id, values);
   }
