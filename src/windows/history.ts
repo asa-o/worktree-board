@@ -26,7 +26,7 @@ export async function historySource(db: DatabaseSync, service: Service, approved
     const registration = latest.projects.find(p => p.id === project);
     const row = db.prepare("SELECT seq,held FROM stream WHERE id=?").get(stream);
     return !!row && row.seq === snapshot.seq && !row.held && isDeepStrictEqual(active, grant) &&
-      !!registration?.monitoring && !registration.localOnly && !latest.scanning && !!observed &&
+      !!registration?.monitoring && !latest.scanning && !!observed &&
       registration.observedAt === observed && clock() < Date.parse(snapshot.capturedAt) + 30 * 86400000;
   };
   if (!valid()) return;

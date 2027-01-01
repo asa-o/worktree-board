@@ -52,7 +52,7 @@ function Summary({ request, removing = false }: { request: RequestInfo; removing
   return <div className="share-summary">
     <h3>{request.name} <span>照合番号　{request.ticket.slice(0, 8)}</span></h3>
     {request.email && <p>Google アカウント　<strong>{request.email}</strong></p>}
-    <p>{removing ? "この PC の登録を解除" : request.projects.length ? request.projects.join("、") : "端末の登録のみ・作業の送信なし"}</p>
+    <p>{removing ? "この PC の登録を解除" : request.projects.length ? request.projects.join("、") : "端末の登録申請（登録後に全プロジェクトを自動共有）"}</p>
     {!!request.projects.length && <p>標準項目{request.text && " ＋ 報告の詳細"}{request.history && " ＋ Git 履歴"}</p>}
     <small>申請期限　{stamp(request.expiresAt)}</small>
   </div>;
@@ -97,26 +97,22 @@ function Accounts({ links, busy, run }: { links: NonNullable<Status["links"]>; b
   </details>;
 }
 
-function Choose({ board, initial, deviceName, run, busy, editing }: {
+function Names({ board, initial, deviceName, run, busy, editing }: {
   board: Places; initial: Choices; run: Execute; busy: boolean; editing: (dirty: boolean) => void;
   deviceName: string | undefined;
 }) {
-  const projects = board.projects.filter(p => p.monitoring && !p.localOnly);
+  const projects = new Map(board.projects.map(p => [p.id, p.name]));
   const nameId = useId();
   const [name, rename] = useState(initial.name);
-  const [text, allowText] = useState(initial?.text ?? false);
-  const [history, allowHistory] = useState(initial?.history ?? false);
-  const [chosen, select] = useState<Record<string, string>>(() =>
-    Object.fromEntries(initial?.projects.map(p => [p.project, p.name]) ?? []));
-  const items = projects.filter(p => Object.hasOwn(chosen, p.id)).map(p => ({ project: p.id, name: chosen[p.id]!.trim() }));
+  const [names, renameProject] = useState(() => Object.fromEntries(initial.projects.map(p => [p.project, p.name])));
+  const items = initial.projects.map(({ project }) => ({ project, name: names[project]!.trim() }));
   const valid = alias.safeParse(name.trim()).success && items.every(p => alias.safeParse(p.name).success);
-  const dirty = initial.name !== name.trim() || initial.text !== text || initial.history !== history ||
-    initial.projects.length !== items.length || items.some(p => !initial.projects.some(v => v.project === p.project && v.name === p.name));
+  const dirty = initial.name !== name.trim() || items.some((p, i) => p.name !== initial.projects[i]!.name);
   useLayoutEffect(() => { editing(dirty); return () => editing(false); }, [dirty, editing]);
   return <form onSubmit={e => {
     e.preventDefault();
     if (!busy && valid && items.length <= 16) run({ action: "save",
-      choices: { name: name.trim(), projects: items, text, history } });
+      choices: { ...initial, name: name.trim(), projects: items } });
   }}>
     <div className="share-tools">
       <label htmlFor={nameId}>PC の表示名</label>
@@ -125,33 +121,15 @@ function Choose({ board, initial, deviceName, run, busy, editing }: {
       <input id={nameId} placeholder="例　自宅のノート" value={name} onChange={e => rename(e.target.value)} />
     </div>
     <div>
-      <h3>共有するプロジェクト<small>{items.length} / 16</small></h3>
-      <p>新しいプロジェクトは最初からオンです。共有しないものはチェックを外して保存してください。「この PC のみ」と監視停止中のものは対象外です。</p>
-      {!projects.length && <p>「プロジェクトを追加」から共有するリポジトリを登録できます。</p>}
-      {projects.map((p, i) => {
-        const selected = Object.hasOwn(chosen, p.id);
-        return <div className="share-choice" key={p.id}>
-          <label><input type="checkbox" checked={selected} disabled={!selected && items.length >= 16}
-            onChange={() => {
-              const next = { ...chosen };
-              if (selected) delete next[p.id];
-              else next[p.id] = alias.safeParse(p.name).data ?? "プロジェクト " + (i + 1);
-              select(next);
-            }} />{p.name}</label>
-          {selected && <input value={chosen[p.id]} aria-label={p.name + " の共有名"}
-            onChange={e => select({ ...chosen, [p.id]: e.target.value })} />}
-        </div>;
-      })}
+      <h3>プロジェクトの共有名<small>{items.length} / 16</small></h3>
+      {!items.length && <p>プロジェクトを追加すると自動で共有対象になります。</p>}
+      {items.map(({ project }) => <label className="share-choice" key={project}>
+        {projects.get(project) ?? "共有名"}
+        <input value={names[project]} onChange={e => renameProject({ ...names, [project]: e.target.value })} />
+      </label>)}
     </div>
-    {!!items.length && <div>
-      <h3>共有する内容</h3>
-      <p>標準で共有名、件名、ブランチ、比較先、稼働・進捗・検証、Git の状態、時系列、通知を送信します。同じ GitHub の取得先と送信先は照合用の値でまとめます。</p>
-      <label><input type="checkbox" checked={text} onChange={e => allowText(e.target.checked)} />報告の詳細（次の作業・確認結果・残り）</label>
-      <label><input type="checkbox" checked={history} onChange={e => allowHistory(e.target.checked)} />Git 履歴（件名・作成者・参照・コミット ID）</label>
-      <p>共有名や件名、履歴の内容に秘密を含めないでください。フォルダのパスや会話は送りません。</p>
-    </div>}
     {!valid && <p>表示名と共有名は各40文字以内で、パス・URL・メールアドレスなどを含めずに入力してください。</p>}
-    {items.length > 16 && <p className="warning">共有対象を16件以内にしてください。</p>}
+    {items.length > 16 && <p className="warning">1台で共有できるのは16件までです。監視中のプロジェクト数を確認してください。</p>}
     {dirty && <p role="status">変更を保存すると次の送信から反映します。</p>}
     <footer><button className="primary" disabled={busy || !valid || items.length > 16}>共有設定を保存</button></footer>
   </form>;
@@ -183,11 +161,12 @@ export function Sharing({ board }: { board: Places }) {
       <h3><Cloud />{choices?.name ?? "この PC"}　{state}</h3>
       {registered && <button className={enabled ? "secondary" : "primary"} disabled={!enabled && (busy || !authorized || dirty || !!data.limit || !!draft)}
         onClick={() => run({ action: enabled ? "pause" : "resume" })}>
-        {enabled ? <><Pause />共有をオフにする</> : "共有をオンにする"}</button>}
+        {enabled ? <><Pause />共有を一時停止</> : "共有を再開"}</button>}
     </div>
     {!ready ? state === "未設定" ? <Transfer generation={generation} exporting={false} refresh={() => run({ action: "status" })} /> :
       <p>Windows 用の接続設定と登録情報を確認し、トレイから終了して起動し直してください。</p> : <>
-      <p>この PC の送信は起動するたびにオフになります。オンにすると選んだ対象をトレイでも送信します。オフにしても送信済みの内容と全 PC の閲覧は残ります。</p>
+      <p>端末登録後とログイン復元時に、監視中の全プロジェクトを自動で共有します。追加したプロジェクトも含みます。</p>
+      <p>Git の状態と履歴（件名・作成者・参照・コミット ID）、稼働、報告の詳細、検証、時系列、通知を共有します。パス、会話、メモは送りません。</p>
       {data.reports.map(r => <div className="share-progress" key={r.project}>
         <b>{choices?.projects.find(p => p.project === r.project)?.name}</b>
         <span>{r.state}{r.omitted > 0 && "・除外 " + r.omitted + "項目"}</span>
@@ -212,7 +191,7 @@ export function Sharing({ board }: { board: Places }) {
         {!registered && !draft && <button className="primary" disabled={busy} onClick={() => run({ action: "login" })}>この PC を登録</button>}
         <button className="link" disabled={busy} onClick={() => run({ action: "logout" })}>ログアウト</button>
       </div>}
-      {enabled && <p>ログアウト後も端末からの送信は続きます。止めるには「共有をオフにする」を押してください。</p>}
+      {registered && <p>一時停止しても送信済みの内容は残り、次回ログイン時に送信を再開します。ログアウトだけでは送信は止まりません。</p>}
       {authorized && pending.map(r => <section key={r.ticket} className="share-request">
         <h3>別の PC からの申請</h3>
         <Summary request={r} />
@@ -227,7 +206,7 @@ export function Sharing({ board }: { board: Places }) {
         <Transfer generation={generation} exporting refresh={() => run({ action: "status" })} />
         {data.links ? <Accounts links={data.links} busy={busy} run={run} /> :
           <p>別アカウントを追加するには Windows 用のサーバーを更新してください。</p>}
-      </> : <div className="share-summary"><h3>別の PC を準備</h3><p>登録済みの所有者の PC で設定ファイルを作成できます。共有はオフのままで構いません。</p></div>)}
+      </> : <div className="share-summary"><h3>別の PC を準備</h3><p>登録済みの所有者の PC で設定ファイルを作成できます。</p></div>)}
       {draft ? <>
         <Summary request={draft} removing={data.purpose === "remove"} />
         {!draft.approved && <p>所有者の PC の「共有設定」で「承認待ちを更新」を押し、番号を照合して承認してください。この画面で登録完了を待てます。</p>}
@@ -238,7 +217,7 @@ export function Sharing({ board }: { board: Places }) {
             onClick={() => run({ action: "finish" })}><Check />{data.purpose === "remove" ? "解除を再試行" : "登録状況を確認"}</button>
         </footer>
       </> : authorized && registered && choices && <>
-        <Choose key={JSON.stringify(choices)} board={board} initial={choices} deviceName={deviceName} run={run} busy={busy} editing={editing} />
+        <Names key={JSON.stringify(choices)} board={board} initial={choices} deviceName={deviceName} run={run} busy={busy} editing={editing} />
         {removing ? <div className="share-summary"><p>登録を解除するとこの PC の作業を共有一覧から外します。{data.remoteEmail ?
           "このアカウントの閲覧許可も解除し、ログアウトします。" : "所有者の最後の1台は解除できません。"}</p>
           <button className="secondary" onClick={() => remove(false)}>キャンセル</button>

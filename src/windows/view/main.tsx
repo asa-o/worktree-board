@@ -154,7 +154,7 @@ function App() {
     status === "restarting" ? "監視停止・再起動中" : "監視停止";
   const startup = status === "starting" || status === "ready";
   const settings = dialog === "settings" || dialog === "startup" || dialog === "sharing";
-  const registration = dialog === "add" && <Registration initial={draft} actions={actions} onDirty={setRegistering} busy={!board || board.scanning}
+  const registration = dialog === "add" && <Registration shareAll initial={draft} actions={actions} onDirty={setRegistering} busy={!board || board.scanning}
     dismiss={value => { setDraft(value); dismiss(); }} />;
   // 監視の再起動中も同じダイアログを維持し、未保存の本文と編集中の版を失わない。
   const memos = memo && <Memos initial={memo.scope} projects={(board ?? memo.board).projects}
@@ -323,7 +323,7 @@ function App() {
     </main>}
     {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
     {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}
-    {settings && <ProjectSettings projects={board.projects} current={inGraph ? active ?? "" : localProject} busy={board.scanning} save={actions.edit}
+    {settings && <ProjectSettings shareAll projects={board.projects} current={inGraph ? active ?? "" : localProject} busy={board.scanning} save={actions.edit}
       register={register} close={dismiss} initialTab={dialog === "startup" ? "起動と診断" : dialog === "sharing" ? "共有設定" : "登録済み"}
       tabs={{ 保存データ: <>
         <Storage projects={board.projects} busy={board.scanning} retention={board.retention} inactivityDays={board.inactivityDays}

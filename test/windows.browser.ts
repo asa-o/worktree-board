@@ -92,9 +92,9 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     if (op === "manage_sharing") {
       const action = (input as unknown as { operation: Operation }).operation;
       if (action.action === "login") {
-        sharing.authorized = sharing.registered = true;
-        sharing.choices ??= { name: sharing.deviceName ?? "PC 123456", text: false, history: false,
-          projects: service.list(false).projects.filter(p => p.monitoring && !p.localOnly).map(p => ({ project: p.id, name: p.name })) };
+        sharing.authorized = sharing.registered = sharing.enabled = true;
+        sharing.choices ??= { name: sharing.deviceName ?? "PC 123456", text: true, history: true,
+          projects: service.list(false).projects.filter(p => p.monitoring).map(p => ({ project: p.id, name: p.name })) };
       }
       if (action.action === "approve") sharing.pending = sharing.pending.filter(p => p.ticket !== action.ticket);
       if (action.action === "invite") sharing.links!.push({ id: "87654321-0000-4000-8000-000000000002",
@@ -312,6 +312,7 @@ test("T01・T04 登録前の入力・キャンセル・監視停止と復帰、�
   await add.click();
   const folder = page.locator("input[name=path]");
   await folder.fill("D:/手入力");
+  assert.equal(await page.getByLabel(/この PC のみ/).count(), 0);
   const pick = page.getByRole("button", { name: "フォルダを選択" });
   await pick.click();
   await pick.waitFor();
@@ -334,6 +335,7 @@ test("T01・T04 登録前の入力・キャンセル・監視停止と復帰、�
   const settings = page.getByRole("button", { name: "プロジェクト設定" });
   await settings.click();
   await page.locator("dialog input[name=target]").fill("develop");
+  assert.equal(await page.getByLabel(/この PC のみ/).count(), 0);
   await page.locator("dialog").getByRole("button", { name: "保存して再取得" }).click();
   await settings.click();
   await page.getByText("登録を解除…").click();
@@ -795,7 +797,7 @@ test("設定の全タブで外枠とタブ位置を保ち、長い本文だけ�
   await dialog.waitFor({ state: "hidden" });
 });
 
-test("T09 初回ログインで端末を登録し、共有オフ・各対象オンから個別の除外と全体の切り替えを行う", async t => {
+test("T09 初回ログインで端末を登録し、全項目を自動共有し、名前の変更と一時停止・再開ができる", async t => {
   const { page, sharing } = await sample(t);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
@@ -806,14 +808,14 @@ test("T09 初回ログインで端末を登録し、共有オフ・各対象オ�
   const input = page.getByLabel("PC の表示名");
   assert.equal(await input.inputValue(), "SAMPLE-DESK");
   await input.fill("作業室");
-  assert.equal(sharing.enabled, false);
-  assert.equal(await page.locator(".share-choice input:checked").count(), 4);
-  await page.locator(".share-choice input[type=checkbox]").first().uncheck();
-  await page.getByRole("button", { name: "共有をオンにする", disabled: true }).waitFor();
+  assert.ok(sharing.enabled);
+  assert.equal(await page.locator(".pc-sharing input[type=checkbox]").count(), 0);
+  assert.equal(await page.locator(".share-choice input").count(), 4);
+  await page.locator(".share-choice input").first().fill("旅の記録");
   await button("共有設定を保存").click();
-  await page.getByRole("button", { name: "共有をオンにする", disabled: false }).waitFor();
+  await page.getByText(/作業室\s*共有中/).waitFor();
   await page.locator(".setting-panel:not([hidden])").evaluate(e => { e.scrollTop = 0; });
-  await button("共有をオンにする").focus();
+  await button("共有を一時停止").focus();
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 });
     await fits(page);
@@ -823,18 +825,19 @@ test("T09 初回ログインで端末を登録し、共有オフ・各対象オ�
       await page.screenshot({ path: "docs/windows-sharing" + (width === 390 ? "-narrow" : "") + ".png" });
     }
   }
-  assert.equal(sharing.choices?.projects.length, 3);
-  assert.equal(sharing.choices?.text, false);
-  assert.equal(sharing.choices?.history, false);
+  assert.equal(sharing.choices?.projects.length, 4);
+  assert.equal(sharing.choices?.projects[0]?.name, "旅の記録");
+  assert.ok(sharing.choices?.text && sharing.choices.history);
+  await button("共有を一時停止").click();
   await button("Windows の名前を使う").click();
   assert.equal(await input.inputValue(), "SAMPLE-DESK");
   assert.equal(sharing.choices?.name, "作業室");
-  assert.ok(await button("共有をオンにする").isDisabled());
+  assert.ok(await button("共有を再開").isDisabled());
   await button("共有設定を保存").click();
-  await button("共有をオンにする").click();
+  await button("共有を再開").click();
   assert.equal(sharing.choices?.name, "SAMPLE-DESK");
-  await button("共有をオフにする").click();
-  await button("共有をオンにする").waitFor();
+  await button("共有を一時停止").click();
+  await button("共有を再開").waitFor();
   assert.ok(!sharing.enabled && sharing.authorized && sharing.registered);
   await fits(page);
 });
@@ -915,8 +918,7 @@ test("T09 別アカウントの受付、申請の照合と解除を広幅・狭�
   await button("承認待ちを更新").click();
   await dialog.getByText(/別アカウントでログイン中/).waitFor();
   for (const name of ["承認待ちを更新", "保存先を選んで作成", "この PC の追加を承認"]) assert.equal(await button(name).count(), 0);
-  await button("共有をオンにする").click();
-  await button("共有をオフにする").waitFor();
+  await button("共有を一時停止").waitFor();
   await fits(page);
 });
 

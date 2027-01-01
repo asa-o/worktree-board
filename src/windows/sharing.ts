@@ -3,9 +3,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Bytes, doc, getDocFromServer, serverTimestamp, setDoc, type Firestore } from "firebase/firestore";
 import type { Board } from "../board/model.ts";
-import { standard, type Extension } from "../cloud-contract/automatic.ts";
-import { checkSignal, limit, signal, type Field } from "../cloud-contract/sync.ts";
-import type { Option } from "../cloud-contract/view.ts";
+import { standard } from "../cloud-contract/automatic.ts";
+import { checkSignal, limit, signal } from "../cloud-contract/sync.ts";
 import { access, decodeSnapshot, matches, packetId, scope, type Access, type Scope, type Snapshot } from "../cloud-contract/windows.ts";
 import { details } from "../cloud/details.ts";
 import { extract } from "../cloud/extract.ts";
@@ -15,19 +14,16 @@ import { setupSignals, transaction } from "../cloud/state.ts";
 export type Selection = {
   enabled: boolean;
   target: Pick<Scope, "boardId" | "pc" | "generation">;
-  automatic: Extension[] | null;
-  excluded: string[];
   slots: {
     project: string;
     stamp: string;
     grant: Access;
-    manual: { fields: Field[]; options: Option[] } | null;
   }[];
 };
 
 export function select(board: Board, config: Selection, project: string, stamp: string | null) {
   const item = board.projects.find(p => p.id === project);
-  if (!config.enabled || !item?.monitoring || item.localOnly || config.excluded.includes(project)) return "停止";
+  if (!config.enabled || !item?.monitoring) return "停止";
   const index = config.slots.findIndex(s => s.project === project);
   const entry = config.slots[index];
   if (!entry || !stamp || entry.stamp !== stamp) return "接続先の確認";
@@ -36,9 +32,8 @@ export function select(board: Board, config: Selection, project: string, stamp: 
   if (!grant || grant.boardId !== config.target.boardId || grant.pc !== config.target.pc ||
       grant.generation !== config.target.generation ||
       config.slots.some((s, i) => i !== index && (s.project === project || s.grant.slot === grant.slot))) return "登録の確認";
-  const wanted = entry.manual ?? (config.automatic && standard(grant.slot, config.automatic));
-  if (!wanted) return "停止";
-  // 許可を縮小した場合も、新しい許可世代と項目を双方で確認するまで送らない。
+  // 全項目の許可に更新されるまでは、旧版の許可で送信しない。
+  const wanted = standard(grant.slot, ["text", "history"]);
   const same = (a: string[], b: string[]) => a.length === b.length && a.every(k => b.includes(k));
   if (!same(grant.fields, wanted.fields) || !same(grant.options, wanted.options)) return "許可の確認";
   return grant;
@@ -82,7 +77,7 @@ export function prepare(db: DatabaseSync, board: Board, project: string, grant: 
     const approved = access.parse(grant);
     const id = key(approved);
     const item = board.projects.find(p => p.id === project);
-    if (!item?.monitoring || item.localOnly) { stopStream(db, id); return "停止"; }
+    if (!item?.monitoring) { stopStream(db, id); return "停止"; }
     if (board.rows.filter(r => r.projectId === project && !r.archived && r.snapshot.presence !== "ended").length > 200) {
       return "上限超過";
     }

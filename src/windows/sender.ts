@@ -42,7 +42,7 @@ export function sender(db: DatabaseSync, source: DatabaseSync, service: Service,
   async function check(s: typeof slots[number]) {
     const p = service.confirmed().projects.find(p => p.id === s.entry.project);
     s.stamp = null;
-    if (p?.monitoring && !p.localOnly) {
+    if (p?.monitoring) {
       try { s.stamp = (await origin(git, p, Buffer.from(matchKey, "base64url"), 1)).stamp; }
       catch { /* 接続先を確認できない間はこの枠だけ保留する。 */ }
     }

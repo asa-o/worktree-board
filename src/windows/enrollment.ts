@@ -37,7 +37,7 @@ export type Operation = z.infer<typeof operation>;
 const profile = z.strictObject({ proof, matchKey: secret, choices,
   mapping: z.array(z.strictObject({ slot: id, stamp: digest })).max(16) });
 const saved = z.strictObject({
-  // 旧版の enabled は読み込みだけ許し、起動時に必ずオフにする。
+  // 旧版の enabled は読み込みだけ許し、現在の設定には使わない。
   active: profile.extend({ result: registration, enabled: z.boolean().optional() }).nullable(),
   draft: profile.extend({ matchKey: secret.nullable(), summary: receiptInfo, purpose: z.enum(["device", "scope", "remove"]).optional() }).nullable(),
   binding: digest, preferences: choices.optional(), excluded: z.array(repositoryId).optional(),
@@ -81,15 +81,15 @@ export function sharingController(file: string, source: DatabaseSync, service: B
   let info: z.infer<typeof adminInfo> | undefined;
   let login: AbortController | undefined;
   let nextPoll = 0, nextSync = 0, session = 0, pauseVersion = 0;
-  const eligible = () => service.confirmed().projects.filter(p => p.monitoring && !p.localOnly);
+  const eligible = () => service.confirmed().projects.filter(p => p.monitoring);
   function selected() {
     const pref = savedState.preferences ?? savedState.active?.choices;
     if (!pref) return null;
-    const projects = eligible().filter(p => !savedState.excluded?.includes(p.id)).map((p, i) => ({
+    const projects = eligible().map((p, i) => ({
       project: p.id, name: pref.projects.find(s => s.project === p.id)?.name ??
         alias.safeParse(p.name).data ?? "プロジェクト " + (i + 1),
     }));
-    return { ...pref, projects };
+    return { name: pref.name, projects, text: true, history: true };
   }
   function save(value: Saved) {
     const blob = dpapi(Buffer.from(JSON.stringify(saved.parse(value))), true);
@@ -115,10 +115,9 @@ export function sharingController(file: string, source: DatabaseSync, service: B
       const grant = result.grants[i]!;
       if (grant.slot !== slot || grant.boardId !== c.boardId || grant.pc !== proof.pc || grant.generation !== proof.generation)
         throw new Error();
-      return { grant, project: chosen.projects[i]!.project, stamp, manual: null };
+      return { grant, project: chosen.projects[i]!.project, stamp };
     });
-    const selection = { slots, enabled: true, target: { boardId: c.boardId, pc: proof.pc, generation: proof.generation },
-      excluded: [], automatic: [...(chosen.text ? ["text" as const] : []), ...(chosen.history ? ["history" as const] : [])] };
+    const selection = { slots, enabled: true, target: { boardId: c.boardId, pc: proof.pc, generation: proof.generation } };
     agent = sender(db!, source, service, git, c.api, { proof, matchKey, revision: result.revision, selection }, notify);
     void agent.tick();
   }
@@ -204,6 +203,12 @@ export function sharingController(file: string, source: DatabaseSync, service: B
     }
     if (!stopped && isDeepStrictEqual(selected(), savedState.active.choices)) start();
   }
+  async function startSharing(token: string, version: number) {
+    if (stopped || !info || version !== pauseVersion || !savedState.active || savedState.draft) return;
+    enabled = true;
+    try { await sync(token); }
+    catch (error) { stopSending(); throw error; }
+  }
   function forget() {
     session++;
     login?.abort();
@@ -238,11 +243,12 @@ export function sharingController(file: string, source: DatabaseSync, service: B
         if (savedState.draft.summary.approved) await finish(token);
         else nextPoll = Date.now() + 5000;
       }
+      if (!enabled && (interactive || op.action === "restore" || !active)) await startSharing(token, version);
       return;
     }
     if (op.action === "finish" && draft) {
       await finish(token);
-      if (!stopped && enabled) await sync(token);
+      if (draft.purpose === "device" || enabled) await startSharing(token, version);
       return;
     }
     if (op.action === "approve" && active && info.pending.some(p => p.ticket === op.ticket)) {
@@ -275,24 +281,18 @@ export function sharingController(file: string, source: DatabaseSync, service: B
       return;
     }
     if (op.action === "save" && !draft) {
-      const input = op.choices;
-      const keys = new Set(eligible().map(p => p.id));
-      if (input.projects.some(p => !keys.has(p.project))) throw new Error();
-      const granted = new Set(input.projects.map(p => p.project));
-      const excluded = [...(savedState.excluded ?? []).filter(id => !keys.has(id)), ...[...keys].filter(id => !granted.has(id))];
-      save({ ...savedState, preferences: input, excluded });
+      // 保存できるのは名前だけ。旧版の除外指定や送信項目で共有範囲を狭めない。
+      const current = selected()!;
+      const names = new Map(op.choices.projects.map(p => [p.project, p.name]));
+      const projects = current.projects.map(p => ({ ...p, name: names.get(p.project) ?? p.name }));
+      const preferences = { ...current, name: op.choices.name, projects };
+      save({ ...savedState, preferences, excluded: [] });
       message = "設定を保存しました。";
       if (enabled) await sync(token, true);
       return;
     }
-    if (op.action === "resume" || op.action === "sync") {
-      if (op.action === "resume") {
-        if (version !== pauseVersion || draft) return;
-        enabled = true;
-      }
-      await sync(token);
-      return;
-    }
+    if (op.action === "resume") return startSharing(token, version);
+    if (op.action === "sync") return sync(token);
     throw new Error();
   }
   function execute(op: Operation | { action: "restore" | "sync" }) {
@@ -301,7 +301,7 @@ export function sharingController(file: string, source: DatabaseSync, service: B
     message = "";
     const work = run(op).catch(e => {
       if (stopped) return;
-      if (op.action === "resume" || op.action === "sync" || op.action === "save") stopSending();
+      if (op.action === "sync" || op.action === "save") stopSending();
       const code = e instanceof RemoteFailure ? e.status : 0;
       if (code === 412 && savedState.draft?.purpose === "remove") save({ ...savedState, draft: null });
       if (code === 410 && savedState.active) {
@@ -357,11 +357,6 @@ export function sharingController(file: string, source: DatabaseSync, service: B
       const { active } = savedState;
       if (active) {
         for (const grant of active.result.grants) pause(db, grant);
-        // 旧版で意図して外したものを更新後に勝手に送らない。
-        if (!savedState.preferences) {
-          const excluded = eligible().filter(p => !active.choices.projects.some(item => item.project === p.id)).map(p => p.id);
-          save({ ...savedState, preferences: active.choices, excluded });
-        }
       }
       timer = setInterval(tick, 2000);
       void execute({ action: "restore" });

@@ -96,7 +96,7 @@
 .use-device-name { color: var(--teal); font-weight: 600; }
 .use-device-name:enabled:hover { text-decoration: underline; }
 .pc-sharing .share-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
-.pc-sharing .share-choice input:not([type=checkbox]) { padding: 7px 10px; }
+.pc-sharing .share-choice input { padding: 7px 10px; }
 .share-request, .share-progress { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
 .share-summary h3 span { font-size: 13px; font-weight: 500; }
 .share-accounts { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }

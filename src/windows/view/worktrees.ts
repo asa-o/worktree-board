@@ -43,7 +43,7 @@ export function worktrees(board: Places, filters: Filters & { pc: string }, slot
     for (const s of slots) {
       if (s.pc === device.pc && s.generation === device.generation) {
         const id = device.projects.find(p => p.slot === s.slot)?.project;
-        if (id && board.projects.some(p => p.id === id && p.monitoring && !p.localOnly)) localGroups.set(s.group, id);
+        if (id && board.projects.some(p => p.id === id && p.monitoring)) localGroups.set(s.group, id);
       } else {
         devices.set(s.pc, s.name);
         remote.push(s);

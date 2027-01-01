@@ -29,11 +29,11 @@ function fixture(t: TestContext) {
   let db = openOutbox(lab.data);
   t.after(() => { db.close(); lab.close(); });
   const target = { boardId: randomUUID(), pc: randomUUID(), generation: 1 };
-  const slot = randomUUID(), { fields, options } = standard(slot);
+  const slot = randomUUID(), { fields, options } = standard(slot, ["text", "history"]);
   const grant: Access = { ...target, slot, epoch: 1, fields, options };
   const board = samples(t).confirmed(), item = board.projects[0]!, project = item.id;
-  const config: Selection = { enabled: false, excluded: [], target, automatic: [],
-    slots: [{ grant, stamp: "first", project, manual: null }] };
+  const config: Selection = { enabled: false, target,
+    slots: [{ grant, stamp: "first", project }] };
   const choose = () => select(board, config, project, "first");
   const state = () => db.prepare("SELECT * FROM stream").get()!;
   const now = Date.now();
@@ -148,38 +148,47 @@ test("T12 手元の行も送信時と同じ別 ID と許可項目に限定し、
   assert.equal(read(), "paused");
 });
 
-test("T10 オフ・除外・接続先の変更を優先し、手動選択と自動共有の許可を照合する", t => {
+test("T10 旧版の除外を引き継がず、監視中かつ全項目の許可が一致する接続先だけに送る", t => {
   const f = fixture(t);
   const { config, grant, choose, item, board, project } = f;
   assert.equal(choose(), "停止");
   config.enabled = true;
   assert.deepEqual(choose(), grant);
-  config.excluded.push(project);
-  assert.equal(choose(), "停止");
-  config.excluded.pop();
   item.localOnly = true;
+  assert.deepEqual(choose(), grant);
+  item.monitoring = false;
   assert.equal(choose(), "停止");
-  item.localOnly = false;
+  item.monitoring = true;
   assert.equal(select(board, config, project, "changed"), "接続先の確認");
   assert.equal(select(board, config, project, null), "接続先の確認");
   config.target.generation++;
   assert.equal(choose(), "登録の確認");
   config.target.generation--;
-  config.automatic = ["text"];
+  const { fields, options } = grant;
+  grant.fields = standard(grant.slot).fields;
   assert.equal(choose(), "許可の確認");
-  config.automatic = null;
-  assert.equal(choose(), "停止");
-  config.slots[0]!.manual = { fields: ["title"], options: [] };
+  grant.fields = fields;
+  grant.options = standard(grant.slot).options;
   assert.equal(choose(), "許可の確認");
-  grant.epoch++;
-  grant.fields = ["title"];
-  grant.options = [];
+  grant.options = options;
   assert.deepEqual(choose(), grant);
   const extra = () => ({ ...config.slots.at(-1)!, project: randomUUID(), grant: { ...grant, slot: randomUUID() } });
   config.slots.unshift(...Array.from({ length: 15 }, extra));
   assert.deepEqual(choose(), grant);
   config.slots.unshift(extra());
   assert.equal(choose(), "登録上限");
+});
+
+test("T10 次の作業、確認結果、残りの作業を同じ一覧で送る", t => {
+  const f = fixture(t);
+  const board = samples(t, true).confirmed();
+  const project = board.rows.find(r => r.progress?.task?.verification?.remaining)!.projectId;
+  assert.equal(typeof prepare(f.db(), board, project, f.grant, f.now), "object");
+  const packet = decodeSnapshot(f.state().body as Uint8Array, f.grant)!;
+  const text = packet.rows.find(r => r.text?.title === "本棚の並び順を記憶")!.text!;
+  assert.equal(text.next, "並び替えの競合を解消し、保存した順序で開くか確認する");
+  assert.equal(text.checked, "並べ替えの単体試験 12件が成功");
+  assert.equal(text.remaining, "端末を再起動した後の表示順");
 });
 
 test("T10 機密を含む欄と非共有項目を除き、古い許可と不明な追加項目を再検査で拒否する", t => {

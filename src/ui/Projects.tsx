@@ -74,7 +74,8 @@ export function Override({ project, row, save, busy }: { project: Project; row: 
 export const emptyRegistration = { path: "", name: "", target: "", localOnly: false };
 type Draft = typeof emptyRegistration;
 
-export function Registration({ busy, initial, dismiss, actions, onDirty }: {
+export function Registration({ busy, initial, dismiss, actions, onDirty, shareAll }: {
+  shareAll?: boolean;
   onDirty?: (value: boolean) => void;
   busy: boolean; actions: ProjectActions;
   initial: Draft; dismiss: (draft: Draft) => void;
@@ -129,8 +130,9 @@ export function Registration({ busy, initial, dismiss, actions, onDirty }: {
         <input name="target" value={draft.target} onChange={e => setDraft({ ...draft, target: e.target.value })} placeholder="例　main、develop" />
       </label>
       <p>比較先を空欄にすると取り込みの判定を保留します。登録後に「プロジェクト設定」で候補から選べます。</p>
-      <label><input type="checkbox" checked={draft.localOnly}
-        onChange={e => setDraft({ ...draft, localOnly: e.target.checked })} /> この PC のみ（自動共有から除外）</label>
+      {shareAll ? <p>共有時は Git 履歴と報告の詳細も送信します。</p> :
+        <label><input type="checkbox" checked={draft.localOnly}
+        onChange={e => setDraft({ ...draft, localOnly: e.target.checked })} /> この PC のみ（自動共有から除外）</label>}
       <small>閉じても、画面を再読み込みするまで入力内容を保持します。</small>
       {message && <p className="warning" role="alert">{message}</p>}
       <footer>
@@ -143,6 +145,7 @@ export function Registration({ busy, initial, dismiss, actions, onDirty }: {
 }
 
 export function ProjectSettings(options: {
+  shareAll?: boolean;
   current: string; register: () => void; projects: Project[]; busy: boolean; close: () => void;
   save: ProjectActions["edit"]; tabs: Record<string, ReactNode>; initialTab?: string;
 }) {
@@ -196,7 +199,7 @@ export function ProjectSettings(options: {
         <code className="project-path">{project.path}</code>
         {stopping ? <p>このプロジェクトの監視を停止し、比較先や旧ID対応表を含む登録設定を削除します。保存済みの記録は履歴に残り、Git と作業ファイルはそのままです。</p> : <>
           <label>表示名<input name="name" required defaultValue={project.name} maxLength={100} /></label>
-          <label><input type="checkbox" name="localOnly" defaultChecked={project.localOnly} /> この PC のみ（共有から除外）</label>
+          {!options.shareAll && <label><input type="checkbox" name="localOnly" defaultChecked={project.localOnly} /> この PC のみ（共有から除外）</label>}
           <Target project={project} value={project.target} label="既定の比較先（ローカルブランチ）" />
           <p>比較先を空欄にすると、このプロジェクトの既定の比較先を解除します。</p>
         </>}

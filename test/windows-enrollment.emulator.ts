@@ -123,9 +123,7 @@ for (const separate of [false, true]) test(`T09〜T12 ${separate ? "別" : "同�
         lab.git(path, "init", "--quiet", "--initial-branch=main", "--template=");
         lab.commit(path, "readme.txt", "追加");
         await service.configure(null, { path, target: "main", localOnly: true });
-        assert.equal(c.status().choices?.projects.length, 1);
-        const extra = service.confirmed().projects.find(p => p.path === path)!;
-        await service.configure(extra.id, { localOnly: false });
+        assert.equal(c.status().choices?.projects.length, 2);
         await until(() => c.status().reports.length === 2 && c.status().reports.every(r => r.state === "確定"), label);
       },
       async restart() {
@@ -146,11 +144,12 @@ for (const separate of [false, true]) test(`T09〜T12 ${separate ? "別" : "同�
   const reader = observePlaces(documents(viewer.db), boardId, Date.now, () => {});
   try {
     const login = await a.run({ action: "login" });
-    assert.ok(login.authorized && login.registered && !login.enabled, login.message);
+    assert.ok(login.authorized && login.registered && login.enabled, login.message);
     assert.equal(login.choices?.name, "SAMPLE-DESK");
     assert.equal(login.choices?.projects.length, 1);
-    assert.equal(submissions, 0);
-    assert.equal((await root.collection("directory").doc("current").get()).get("slots").length, 0);
+    assert.ok(login.choices?.text && login.choices.history);
+    await a.sent();
+    assert.ok(submissions > 0);
     const store = join(first.env.LOCALAPPDATA, "WorktreeBoard/firebase/windows");
     const file = readdirSync(store).find(f => f.endsWith(".dpapi") && f.startsWith("auth-"))!;
     assert.ok(file && !readFileSync(join(store, file)).includes(user.uid));
@@ -186,24 +185,25 @@ for (const separate of [false, true]) test(`T09〜T12 ${separate ? "別" : "同�
     assert.equal(pending?.email, separate ? email : undefined);
     await a.run({ action: "approve", ticket });
     await until(() => b.state().registered && !b.state().busy, () => b.state().message);
-    assert.equal(b.state().enabled, false);
+    assert.ok(b.state().enabled && b.state().choices?.history && b.state().choices?.text);
     if (separate) {
       await assert.rejects(b.command({ action: "export", folder: second.data }));
       assert.equal(b.state().links, undefined);
       assert.ok((await directory()).exists());
     }
-    assert.equal(submissions, 0);
-    assert.equal((await root.collection("directory").doc("current").get()).get("slots").length, 0);
-    await a.run({ action: "resume" });
     await a.sent();
-    await b.run({ action: "save", choices: { ...b.choices, history: true } });
-    await b.run({ action: "resume" });
+    await b.run({ action: "save", choices: b.choices });
     await b.sent();
     const visible = () => reader.current().slots.filter(s => s.online && s.view?.rows.length);
     await until(() => visible().length === 2, () => "2台とも全 PC に表示");
     assert.equal(visible()[0]!.group, visible()[1]!.group);
     assert.notEqual(visible()[0]!.pc, visible()[1]!.pc);
-    assert.equal((await directory()).get("slots").length, 2);
+    const slots = (await directory()).get("slots");
+    assert.equal(slots.length, 2);
+    for (const slot of slots) {
+      for (const k of ["next", "checked", "remaining"]) assert.ok(slot.fields.includes(k));
+      for (const k of ["detail", "timeline", "projectGraph", "worktreeGraph", "subject", "author", "refs", "oid"]) assert.ok(slot.options.includes(k));
+    }
     const desktop = () => visible().find(s => s.name === "作業室")?.view?.version;
     const before = desktop();
     await a.edit();
@@ -217,28 +217,21 @@ for (const separate of [false, true]) test(`T09〜T12 ${separate ? "別" : "同�
     assert.ok(!(await b.run({ action: "pause" })).enabled);
     host.mock.mockImplementation(() => "RENAMED-PC");
     await b.restart();
-    assert.ok(b.state().registered && !b.state().enabled);
+    assert.ok(b.state().registered && b.state().enabled);
     assert.equal(b.state().deviceName, "RENAMED-PC");
     assert.equal(b.state().choices?.name, "ノート");
     assert.deepEqual(b.device(), { pc: notebook.pc, generation: notebook.generation, name: "ノート",
       projects: [{ slot: notebook.slot, project: b.choices.projects[0]!.project }] });
-    await b.run({ action: "resume" });
     await b.sent();
-    const previous = submissions;
     await a.restart();
-    assert.ok(a.state().authorized && !a.state().enabled, a.state().message);
-    assert.equal(submissions, previous);
+    assert.ok(a.state().authorized && a.state().enabled, a.state().message);
+    await a.sent();
     assert.equal(a.prompts(), 1);
     assert.equal(b.prompts(), 1);
+    // 旧版の保存要求でも、空の対象や部分的な許可を反映しない。
     await a.run({ action: "save", choices: { ...a.choices, projects: [] } });
-    await a.run({ action: "resume" });
-    assert.ok(a.state().registered && a.state().enabled);
-    assert.equal(a.state().choices?.projects.length, 0);
-    assert.equal(submissions, previous);
-    await a.restart();
-    assert.equal(a.state().choices?.projects.length, 0);
-    await a.run({ action: "save", choices: a.choices });
-    await a.run({ action: "resume" });
+    assert.equal(a.state().choices?.projects.length, 1);
+    assert.ok(a.state().choices?.text && a.state().choices?.history);
     await a.sent();
     await a.add();
     assert.equal(a.state().choices?.projects.length, 2);
