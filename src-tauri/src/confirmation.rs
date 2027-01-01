@@ -100,6 +100,43 @@ pub async fn open_chat(monitor: State<'_, Monitor>, input: Value) -> Result<(), 
     )
 }
 
+// 画面からパスや実行コマンドを受け取らず、設定本文も画面に渡さない。
+fn editor_command(file: &str) -> Option<std::process::Command> {
+    let path = std::path::Path::new(file);
+    if !path.is_absolute()
+        || !matches!(
+            path.file_name()?.to_str()?,
+            "hooks.json"
+                | "config.toml"
+                | "settings.json"
+                | ".claude.json"
+                | "worktree-board-mcp.json"
+        )
+    {
+        return None;
+    }
+    let system = std::path::PathBuf::from(std::env::var_os("SystemRoot")?).join("System32");
+    let mut editor = std::process::Command::new(system.join("notepad.exe"));
+    editor.arg(path);
+    Some(editor)
+}
+
+#[tauri::command]
+pub async fn open_integration(
+    monitor: State<'_, Monitor>,
+    input: Value,
+) -> Result<(), &'static str> {
+    let file = monitor.call("open_integration", input).await?;
+    let mut editor = file
+        .as_str()
+        .and_then(editor_command)
+        .ok_or("設定ファイルを確認できません。")?;
+    editor
+        .spawn()
+        .map_err(|_| "メモ帳を起動できません。設定ファイルを直接開いてください。")?;
+    Ok(())
+}
+
 fn open_url(url: &str, error: &'static str) -> Result<(), &'static str> {
     let result = unsafe {
         ShellExecuteW(
@@ -218,6 +255,16 @@ pub async fn confirm_cleanup(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn settings_editor() {
+        let file = r"D:\架空の設定 & 連携\config.toml";
+        let editor = editor_command(file).unwrap();
+        assert!(std::path::Path::new(editor.get_program()).ends_with("System32/notepad.exe"));
+        assert_eq!(editor.get_args().collect::<Vec<_>>(), vec![file]);
+        assert!(editor_command("settings.json").is_none());
+        assert!(editor_command(r"D:\架空\other.json").is_none());
+    }
 
     #[test]
     fn desktop_chats() {

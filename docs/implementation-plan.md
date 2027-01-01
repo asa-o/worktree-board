@@ -2,6 +2,8 @@
 
 [概要](../README.md) ｜ [製品仕様](specification.md) ｜ [連携仕様](automation.md) ｜ [保存とGit](architecture.md)
 
+**Windows 版 0.2.2**　インストール先が変わったときの一括更新と任意の起動時更新、メモ帳での設定編集に対応。[対象と検証結果](windows-w2.md#移動後の連携先を更新する)を参照。
+
 **Windows 版 0.2.1**　手元の稼働、作業段階、報告履歴から元のチャットを開く。[照合条件と検証結果](windows-chat.md)を参照。
 
 **Windows 版 0.2.0 は [LAN・VPN 内での直接共有](windows-direct.md)に切り替えた。** 相手別に手動選択または全件の自動共有を設定する。同ページに導入手順、受け入れ条件と検証状況をまとめた。スマホ閲覧は対象外、プッシュ通知は保留。従来の [構成](windows-app.md)、[実装順](windows-plan.md)、[W4](windows-w4.md)、[W5](windows-w5.md)、[W6](windows-w6.md)は旧版の記録。以下は Web 版の計画と実績。

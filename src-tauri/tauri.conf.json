@@ -30,6 +30,7 @@
           "allow-manage-sharing", "allow-change-reader", "allow-read-shared", "allow-read-shared-detail", "allow-read-timeline", "allow-read-notices", "allow-read-graph",
           "allow-edit-project", "allow-read-place", "allow-open-chat", "allow-list-commits", "allow-recheck-place", "allow-pick-folder",
           "allow-preview-integration", "allow-apply-integration", "allow-correct-report", "allow-change-link", "allow-change-question",
+          "allow-auto-relocate", "allow-open-integration",
           "allow-list-memos", "allow-change-memo", "allow-archive-task",
           "allow-archive-place", "allow-set-inactivity", "allow-set-retention",
           "allow-preview-erasure", "allow-erase-records", "allow-list-backups",

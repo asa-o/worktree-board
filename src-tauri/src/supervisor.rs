@@ -11,7 +11,7 @@ use tokio::{
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const VERSION: u64 = 12;
+const VERSION: u64 = 13;
 
 // 最大100か所を一つずつ再検査する間は通常の読み取りの制限時間で子を終了しない。
 fn limit(op: &str) -> Duration {
@@ -192,6 +192,7 @@ impl Pipe {
                     "invalid" if op == "change_memo" => "空白、4,000文字を超える入力、認証情報の形式は保存できません。",
                     "conflict" if op == "erase_records" => "削除する記録が変わりました。件数を確認し直してください。",
                     "conflict" if op == "confirm_cleanup" => "確認が無効になりました。削除内容を確認し直してください。",
+                    "editor" => "設定ファイルを開けません。ファイルの有無とアクセス権を確認し、再確認してください。",
                     "integration" => "連携設定を確認できません。設定先、控え、変更の有無を確認し、差分を再取得してください。",
                     "conflict" if matches!(op, "correct_report" | "change_link" | "change_question") => {
                         "報告の版、作業先端または依頼の状態が変わりました。詳細と判断待ちを確認してください。"

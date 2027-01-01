@@ -38,6 +38,7 @@ board_command!(read_place);
 board_command!(list_commits);
 board_command!(preview_integration);
 board_command!(apply_integration);
+board_command!(auto_relocate);
 board_command!(correct_report);
 board_command!(change_link);
 board_command!(change_question);
@@ -116,6 +117,8 @@ fn main() {
             list_commits,
             preview_integration,
             apply_integration,
+            auto_relocate,
+            confirmation::open_integration,
             correct_report,
             change_link,
             change_question,

@@ -39,7 +39,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   let generation = "a", sequence = 1, picks = 0;
   const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
-  const agents = { state: "add", result: "saved" };
+  const agents = { state: "add", result: "saved", automatic: false, update: "" };
   const samplePeer = { pc: "10000000-0000-4000-8000-000000000002", name: "ノート", status: "接続済み",
     fingerprint: "437B2185 D804821A 5ACF1760 8B82A0FE 477FC9C1 6F2034A0 B8095295 618370AC",
     reports: [], choices: { text: false, history: false, projects: [] },
@@ -89,7 +89,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     if (op === "set_unsaved") return;
     if (op === "startup_status") return false;
     if (op === "list_places") return { ...service.list(!!input.history), generation, sequence, git: true, revision: 0, device,
-      node: "24", sqlite: "3", sharing: sharing.state };
+      node: "24", sqlite: "3", sharing: sharing.state, agentUpdate: agents.update };
     if (op === "pick_folder") return picks++ ? "D:/架空/新しい 旅" : null;
     if (op === "rescan") return;
     assert.equal(input.generation, generation);
@@ -146,12 +146,16 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
       }),
     };
     if (op === "confirm_cleanup") return null;
+    if (op === "open_integration") return;
+    if (op === "auto_relocate" && "enabled" in input) { agents.automatic = !!input.enabled; return; }
     if (op === "preview_integration" && "connect" in input) {
       const entries = ["codex", "claude"].filter(p => input.connect === "all" || input.connect === p)
         .flatMap(product => ["hooks", product === "claude" ? "userMcp" : "mcp"].map(kind => ({
-          product, kind, state: agents.state, file: "D:/架空/設定/" + product + "/" + kind + ".json",
+          product, kind, state: agents.state, editable: agents.state !== "add",
+          file: "D:/架空/設定/" + (product === "codex" ? (kind === "hooks" ? ".codex/hooks.json" : ".codex/config.toml") :
+            kind === "hooks" ? ".claude/settings.json" : ".claude.json"),
         })));
-      return { entries, token: ["add", "switch"].includes(agents.state) ? "group" : undefined };
+      return { entries, automatic: agents.automatic, token: ["add", "switch", "relocate"].includes(agents.state) ? "group" : undefined };
     }
     if (op === "apply_integration" && "token" in input && input.token === "group") {
       if (agents.result === "saved") agents.state = "ready";
@@ -433,6 +437,45 @@ test("T04 200% で長い件名と Git ツリーを読み、幅変更後も詳細
     await fits(page);
     await page.locator(".commit-line").first().waitFor();
   }
+});
+
+test("T05 連携先の更新と起動時の選択、要確認からメモ帳を開いて再確認する", async t => {
+  const { page, calls, agents, change } = await sample(t, 1, "questions");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  agents.update = "review";
+  agents.state = "relocate";
+  await change("a", 2);
+  await button("連携設定を開く").click();
+  await button("すべての連携先を更新").waitFor();
+  const automatic = page.getByLabel("起動時にインストール先の変更を反映する");
+  assert.equal(await automatic.isChecked(), false);
+  await automatic.click();
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>(".auto-relocate input")?.checked);
+  assert.ok(agents.automatic);
+  const row = page.locator(".agent-links details").first();
+  await row.locator("summary").click();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 });
+    await fits(page);
+    if (process.env.BOARD_CONNECT_IMAGES === "1" && width !== 320) {
+      await page.screenshot({ path: width === 1440 ? "docs/windows-relocate.png" : "docs/windows-relocate-narrow.png" });
+    }
+  }
+  await button("すべての連携先を更新").click();
+  await page.locator(".agent-links .ready").nth(3).waitFor();
+  agents.state = "review";
+  await button("再確認").click();
+  await page.locator(".agent-links .review").nth(3).waitFor();
+  await row.locator("summary").click();
+  await button("メモ帳で開く").click();
+  await page.getByText(/編集を保存したら/).waitFor();
+  assert.deepEqual(calls.find(c => c.op === "open_integration")?.input, { generation: "a", product: "codex", kind: "hooks" });
+  await fits(page);
+  agents.state = "ready";
+  await button("再確認").click();
+  await page.locator(".agent-links .ready").nth(3).waitFor();
+  assert.equal(await automatic.isChecked(), true);
+  assert.equal(calls.filter(c => c.op === "apply_integration").length, 1);
 });
 
 test("T05 一括接続の初回と旧版、競合と復元、製品別の設定を確認する", async t => {

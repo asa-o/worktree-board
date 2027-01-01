@@ -115,11 +115,14 @@ export function integration(product: Source, kind: "hooks" | "mcp", file: string
     const saved = read(remove);
     if (saved === null || !remove.startsWith(file + ".wtb-" + signature(saved) + "-")) throw new Error();
     // 一括切替後の解除では、旧版のコマンドを再び有効にしない。
-    original = helper ? legacySettings(product, kind, strip(saved), helper, target) : strip(saved);
+    original = helper ? legacySettings(product, kind, strip(saved), helper, target, true).text : strip(saved);
   }
   const base = strip(initial);
-  const clean = connect && helper ? legacySettings(product, kind, base, helper, target) : base;
+  const { text: clean, moved } = connect && helper ? legacySettings(product, kind, base, helper, target) :
+    { text: base, moved: [] };
   const patch = change(clean, original);
+  const relocationOnly = moved.length > 0 && !patch.changed.length;
+  patch.changed.unshift(...moved);
   const unchanged = original !== undefined && change(original).text === strip(initial);
   const next = (initial.startsWith("\uFEFF") ? "\uFEFF" : "") + (unchanged ? original : patch.text);
   const code = hash(file, prior, next, remove);
@@ -139,7 +142,7 @@ export function integration(product: Source, kind: "hooks" | "mcp", file: string
     }
   }
   return {
-    fingerprint: code, switching: clean !== base,
+    fingerprint: code, switching: clean !== base, relocated: moved.length > 0, relocationOnly,
     current: () => read(file) === prior,
     installed: () => read(file) === next,
     preview: { file, remove: !!remove, changed: patch.changed, review: patch.review, disabled: patch.disabled,

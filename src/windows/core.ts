@@ -85,6 +85,7 @@ async function run() {
   try {
     service.watch();
     send({ id: last, result: { generation } });
+    agents.relocateOnStartup();
     started = true;
     service.changes.on("change", changed);
     service.changes.on("change", sharing.change);
@@ -140,7 +141,7 @@ async function run() {
             const sharingState = sharing.status();
             result = { ...service.list(args.history ?? false), generation, sequence, revision, git: available,
               node: process.versions.node, sqlite: process.versions.sqlite ?? "不明", sharing: sharingState.state,
-              device: sharing.device() } satisfies Places;
+              device: sharing.device(), agentUpdate: agents.startupNotice } satisfies Places;
             break;
           }
           case "rescan":
@@ -165,6 +166,12 @@ async function run() {
             break;
           case "apply_integration":
             result = agents.apply(args.token);
+            break;
+          case "auto_relocate":
+            agents.setAutomatic(args.enabled);
+            break;
+          case "open_integration":
+            result = agents.editorFile(args.product, args.kind);
             break;
           case "correct_report":
             await service.correct(args.taskId, args.report);
@@ -252,7 +259,8 @@ async function run() {
       } catch (e) {
         const error = e instanceof RequestError && e.status === 409 ? (op === "list_commits" ? "history_changed" : "conflict") :
           e instanceof RequestError && e.status === 404 ? "missing" :
-          op === "preview_integration" || op === "apply_integration" ? "integration" :
+          op === "open_integration" ? "editor" :
+          op === "preview_integration" || op === "apply_integration" || op === "auto_relocate" ? "integration" :
           op.endsWith("_backup") || op === "list_backups" ? "backup" : "failed";
         ok = send({ id, error: op === "open_chat" && error === "failed" ? "chat" : error });
       }

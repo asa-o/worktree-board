@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -139,6 +139,126 @@ test("T05 新しい PC で設定フォルダを作り、4項目の追加・二�
     }
     await host.call("shutdown");
     assert.equal((await host.exit)[0], 0);
+  } finally { host.child.kill(); }
+});
+
+test("T05 移動した Windows 版の既存設定だけを一括更新し、控え・自動更新・解除を確認する", async t => {
+  const { lab, launch } = setup(t);
+  const co = lab.env.CODEX_HOME, cl = lab.env.CLAUDE_CONFIG_DIR;
+  const hooks = join(co, "hooks.json"), toml = join(co, "config.toml");
+  const dedicated = join(cl, "worktree-board-mcp.json");
+  writeFileSync(hooks, '{"hooks":{"Stop":[{"hooks":[{"command":"other"}]}]}}');
+  writeFileSync(toml, '\uFEFF# sample-private\r\n[hooks.state.sample]\r\ntrusted_hash = "unchanged"\r\n');
+  let host = launch();
+  try {
+    let { generation } = await host.call("hello");
+    const preview = () => host.call("preview_integration", { generation, connect: "all" });
+    const apply = (token: string) => host.call("apply_integration", { generation, token });
+    const restart = async () => {
+      await host.call("shutdown");
+      await host.exit;
+      host = launch();
+      generation = (await host.call("hello")).generation;
+    };
+    await apply((await preview()).token);
+    writeFileSync(dedicated, readFileSync(join(cl, ".claude.json")));
+    const ready = await preview();
+    assert.equal(ready.automatic, false);
+    assert.equal(ready.entries.length, 5);
+    const files: string[] = ready.entries.map((e: { file: string }) => e.file);
+    const originals = files.map(f => readFileSync(f, "utf8"));
+    const previous = originals.map(s => s.replaceAll("配布 試験", "移動前 試験"));
+    const move = () => files.forEach((f, i) => writeFileSync(f, previous[i]!));
+    move();
+    await restart();
+    const change = await preview();
+    assert.deepEqual(change.entries.map((e: any) => e.state), Array(5).fill("relocate"));
+    assert.doesNotMatch(JSON.stringify(change), /sample-private|移動前/);
+    assert.deepEqual(files.map(f => readFileSync(f, "utf8")), previous);
+    const result = await apply(change.token);
+    assert.equal(result.state, "saved");
+    assert.equal(result.backups.length, 5);
+    for (const [i, f] of files.entries()) {
+      assert.equal(readFileSync(join(dirname(f), result.backups[i]), "utf8"), previous[i]);
+      assert.equal(readFileSync(f, "utf8"), originals[i]);
+    }
+    assert.equal((await preview()).token, undefined);
+    await host.call("auto_relocate", { generation, enabled: true });
+    move();
+    const edited = JSON.parse(previous[0]!);
+    edited.hooks.Stop[1].hooks[0].timeout = 8;
+    writeFileSync(hooks, JSON.stringify(edited));
+    await restart();
+    assert.equal((await preview()).startup, "review");
+    assert.equal((await host.call("list_places")).agentUpdate, "review");
+    assert.equal(readFileSync(toml, "utf8"), previous[1]);
+    assert.equal((await preview()).token, undefined);
+    const duplicate = JSON.parse(previous[0]!);
+    duplicate.hooks.Stop.push(duplicate.hooks.Stop[1]);
+    writeFileSync(hooks, JSON.stringify(duplicate));
+    assert.equal((await preview()).entries[0].state, "review");
+    const partial = JSON.parse(previous[0]!);
+    delete partial.hooks.SessionStart;
+    writeFileSync(hooks, JSON.stringify(partial));
+    await restart();
+    assert.equal((await preview()).startup, "review");
+    assert.equal(readFileSync(hooks, "utf8"), JSON.stringify(partial));
+    writeFileSync(hooks, previous[0]!);
+    for (const invalid of [previous[1]!.replace("helper.mjs", "other/helper.mjs"),
+      previous[1]!.replace('"codex"', '"claude"'), previous[1]! + "enabled = false\r\n"]) {
+      writeFileSync(toml, invalid);
+      assert.equal((await preview()).entries[1].state, "review");
+    }
+    move();
+    await restart();
+    const updated = await preview();
+    assert.equal(updated.automatic, true);
+    assert.equal(updated.startup.state, "saved");
+    assert.equal((await host.call("list_places")).agentUpdate, "updated");
+    assert.equal(updated.startup.backups.length, 5);
+    assert.deepEqual(files.map(f => readFileSync(f, "utf8")), originals);
+    await restart();
+    assert.equal((await preview()).startup, undefined);
+    assert.equal((await host.call("list_places")).agentUpdate, undefined);
+    for (const [i, entry] of ready.entries.entries()) {
+      const undo = await host.call("preview_integration", { generation, product: entry.product, kind: entry.kind,
+        backup: updated.startup.backups[i] });
+      await apply(undo.token);
+      assert.doesNotMatch(readFileSync(entry.file, "utf8"), /helper\.mjs|board-node\.exe/);
+    }
+    assert.match(readFileSync(hooks, "utf8"), /other/);
+    assert.match(readFileSync(toml, "utf8"), /unchanged/);
+    await restart();
+    assert.equal((await preview()).startup, undefined);
+    assert.doesNotMatch(readFileSync(hooks, "utf8"), /board-node/);
+    await host.call("auto_relocate", { generation, enabled: false });
+    await restart();
+    assert.equal((await preview()).automatic, false);
+    await host.call("shutdown");
+    await host.exit;
+  } finally { host.child.kill(); }
+});
+
+test("T05 エディターは壊れた設定にも対応し、任意パス・存在しないファイル・別ファイルへのリンクを拒否する", async t => {
+  const { lab, launch } = setup(t);
+  const host = launch();
+  try {
+    const { generation } = await host.call("hello");
+    const args = { generation, product: "claude", kind: "userMcp" };
+    const file = join(lab.env.CLAUDE_CONFIG_DIR, ".claude.json");
+    await host.call("open_integration", args, "editor");
+    await host.call("open_integration", { ...args, path: file }, "invalid");
+    await host.call("open_integration", { ...args, product: "codex" }, "invalid");
+    writeFileSync(file, '{"sample-private":');
+    assert.equal(await host.call("open_integration", args), file);
+    const result = await host.call("preview_integration", { generation, connect: "claude" });
+    assert.equal(result.entries[1].state, "review");
+    assert.equal(result.entries[1].editable, true);
+    assert.doesNotMatch(JSON.stringify(result), /sample-private/);
+    linkSync(file, join(lab.data, "other.json"));
+    await host.call("open_integration", args, "editor");
+    await host.call("shutdown");
+    await host.exit;
   } finally { host.child.kill(); }
 });
 

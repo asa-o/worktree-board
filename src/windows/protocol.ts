@@ -9,7 +9,7 @@ import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation, type LocalDevice } from "./enrollment.ts";
 
-export const version = 12;
+export const version = 13;
 const chatTarget = z.union([
   z.strictObject({ source, key: z.string().regex(/^[a-f0-9]{8}$/) }),
   z.strictObject({ taskId, revision: z.int().positive() }),
@@ -32,6 +32,8 @@ const page = z.union([
   z.strictObject({ offset: z.int().positive().max(999999900).multipleOf(100), version: z.string().regex(/^[0-9a-f]{64}$/) }),
 ]);
 const empty = z.strictObject({});
+const setting = z.strictObject({ generation, product: source, kind: z.enum(["hooks", "mcp", "userMcp"]) });
+const validSetting = (a: z.infer<typeof setting>) => a.kind !== "userMcp" || a.product === "claude";
 export const request = z.discriminatedUnion("op", [
   z.strictObject({ ...base, op: z.literal("hello"), args: empty }),
   z.strictObject({ ...base, op: z.literal("manage_sharing"), args: z.strictObject({ generation, operation }) }),
@@ -57,10 +59,12 @@ export const request = z.discriminatedUnion("op", [
   z.strictObject({ ...base, op: z.literal("list_commits"), args: z.strictObject({ generation, scope, page }) }),
   z.strictObject({ ...base, op: z.literal("preview_integration"), args: z.union([
     z.strictObject({ generation, connect: z.enum(["all", "codex", "claude"]) }),
-    z.strictObject({ generation, product: source, kind: z.enum(["hooks", "mcp", "userMcp"]),
+    setting.extend({
       backup: z.string().regex(/^[a-z.-]+\.wtb-[0-9a-f]{32}-[0-9a-f-]{36}\.bak$/).optional(),
-    }).refine(a => a.kind !== "userMcp" || a.product === "claude"),
+    }).refine(validSetting),
   ]) }),
+  z.strictObject({ ...base, op: z.literal("open_integration"), args: setting.refine(validSetting) }),
+  z.strictObject({ ...base, op: z.literal("auto_relocate"), args: z.strictObject({ generation, enabled: z.boolean() }) }),
   z.strictObject({ ...base, op: z.literal("apply_integration"), args: z.strictObject({ generation, token: z.uuid() }) }),
   z.strictObject({ ...base, op: z.literal("correct_report"), args: z.strictObject({
     generation, taskId, report: boardReport.refine(r => !r.turnRef && !r.defer && !r.create),
@@ -113,6 +117,7 @@ export interface Change {
 }
 
 export interface Places extends Board {
+  agentUpdate?: "updated" | "review" | undefined;
   device?: LocalDevice | undefined;
   sharing?: string;
   generation: string;

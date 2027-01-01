@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, CheckCircle2, CircleAlert, CirclePlus, Plug, RefreshCw } from "lucide-react";
+import { ArrowRightLeft, CheckCircle2, CircleAlert, CirclePlus, FilePenLine, Plug, RefreshCw } from "lucide-react";
 import type { Source } from "../../contracts.ts";
 import { products } from "../../ui/view.ts";
 import type { Connection, ConnectionResult, Preview } from "../integration.ts";
@@ -7,6 +7,7 @@ import { command } from "./monitor.ts";
 
 const states = {
   ready: ["設定済み", CheckCircle2], add: ["未設定", CirclePlus],
+  relocate: ["更新可能", RefreshCw],
   switch: ["旧版", ArrowRightLeft], review: ["要確認", CircleAlert],
 } as const;
 
@@ -24,6 +25,7 @@ export function Integration({ generation }: { generation: string }) {
   const [refresh, update] = useState(0);
   const [result, setResult] = useState<ConnectionResult>();
   const [problem, setProblem] = useState("");
+  const [editing, setEditing] = useState("");
   const [product, choose] = useState<Source>("codex");
   const [kind, select] = useState<"hooks" | "mcp" | "userMcp">("hooks");
   const [plan, show] = useState<Preview>();
@@ -41,7 +43,30 @@ export function Integration({ generation }: { generation: string }) {
   const rows = connection?.entries ?? [];
   const switching = rows.some(row => row.state === "switch");
   const review = rows.some(row => row.state === "review");
+  const relocating = rows.some(row => row.state === "relocate");
+  const startup = connection?.startup;
+  const outcome = result ?? (startup !== "review" ? startup : undefined);
+  async function automatic(enabled: boolean) {
+    setBusy(true);
+    setProblem("");
+    try {
+      await command("auto_relocate", { generation, enabled });
+      setConnection(current => current && { ...current, automatic: enabled });
+    } catch (e) { setProblem((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function edit(row: Connection["entries"][number]) {
+    setBusy(true);
+    setProblem("");
+    reset();
+    try {
+      await command("open_integration", { generation, product: row.product, kind: row.kind });
+      setEditing(row.file);
+    } catch (e) { setProblem((e as Error).message); }
+    finally { setBusy(false); }
+  }
   function reload() {
+    setEditing("");
     setConnection(undefined);
     update(n => n + 1);
   }
@@ -87,7 +112,7 @@ export function Integration({ generation }: { generation: string }) {
     <div className="connect-heading">
       <h3>この PC の連携</h3>
       <select aria-label="接続する製品" value={scope} disabled={busy} onChange={e => {
-        setScope(e.target.value as typeof scope);
+        setScope(e.target.value as typeof scope); setEditing("");
         setProblem(""); setResult(undefined); setConnection(undefined);
       }}>
         <option value="all">両方の製品</option><option value="codex">Codex のみ</option><option value="claude">Claude Code のみ</option>
@@ -101,29 +126,43 @@ export function Integration({ generation }: { generation: string }) {
         <summary><b>{row.product === "claude" ? "Claude Code" : "Codex"}</b> {name}
           <span className={row.state}><Icon />{state}</span></summary>
         <code>{row.file}</code>
+        {row.editable && <div className="editor-action">
+          <button className="secondary" disabled={busy} onClick={() => void edit(row)}>
+            <FilePenLine />メモ帳で開く
+          </button>
+          {editing === row.file && <p role="status">編集を保存したら「再確認」を押してください。</p>}
+        </div>}
       </details>;
     })}</div> : !problem && <p role="status">設定を確認中…</p>}
     {rows.some(r => r.disabled) && <p className="warning">フックの無効化設定は維持します。製品側で有効にしてください。</p>}
-    {review ? <p className="warning">要確認の設定があります。項目を開いて対象ファイルを確認してください。競合を解消するか、もう一方の製品だけを選択できます。</p> :
+    {review ? <p className="warning">要確認の設定があります。項目を開き、メモ帳で修正してから「再確認」を押してください。もう一方の製品だけを選ぶこともできます。</p> :
       connection?.token && <p>対象の製品を閉じてから実行してください。変更前の控えを各ファイルの隣に保存します。
+        {relocating && "以前のインストール先を現在の場所に更新します。"}
         {switching && "旧版の連携先を Windows 版に変更します。旧版の記録は残ります。"}</p>}
     <div className="connect-actions">
-      {connection?.token && <button className="primary" disabled={busy} onClick={connect}><Plug />
-        {switching ? (scope === "all" ? "すべて Windows 版に切り替える" : "Windows 版に切り替える") :
+      {connection?.token && <button className="primary" disabled={busy || !!editing} onClick={connect}><Plug />
+        {relocating ? (scope === "all" ? "すべての連携先を更新" : "連携先を更新") :
+          switching ? (scope === "all" ? "すべて Windows 版に切り替える" : "Windows 版に切り替える") :
           scope === "all" ? "すべて接続する" : "接続する"}</button>}
-      <button className="secondary" disabled={busy} onClick={() => { setProblem(""); setResult(undefined); reload(); }}><RefreshCw />再確認</button>
+      <button className="secondary" disabled={busy} onClick={() => { reset(); setProblem(""); setResult(undefined); reload(); }}><RefreshCw />再確認</button>
     </div>
     {problem && <p role="alert" className="warning">{problem}</p>}
-    {result && <div className="connect-result">
-      {result.state === "saved" ? <p role="status">連携設定を保存しました。</p> : <div role="alert">
-        <p className="warning"><b>{result.issue?.file ?? "連携設定"} を保存できませんでした。</b>
-          {remedies[result.issue?.reason ?? "failed"]}</p>
-        <p className="warning">{result.state === "restored" ? "変更した設定は元に戻しました。" :
-          "一部を元に戻せませんでした。控えと次のファイルを確認してください。 " + result.failed.join("、")}</p>
+    {outcome && <div className="connect-result">
+      {outcome.state === "saved" ? <p role="status">{result ? "連携設定を保存しました。" : "起動時に連携先を更新しました。"}</p> : <div role="alert">
+        <p className="warning"><b>{outcome.issue?.file ?? "連携設定"} を保存できませんでした。</b>
+          {remedies[outcome.issue?.reason ?? "failed"]}</p>
+        <p className="warning">{outcome.state === "restored" ? "変更した設定は元に戻しました。" :
+          "一部を元に戻せませんでした。控えと次のファイルを確認してください。 " + outcome.failed.join("、")}</p>
       </div>}
-      {!!result.backups.length && <details><summary>変更前の控え（{result.backups.length}件）</summary>
-        {result.backups.map(name => <code key={name}>{name}</code>)}</details>}
+      {!!outcome.backups.length && <details><summary>変更前の控え（{outcome.backups.length}件）</summary>
+        {outcome.backups.map(name => <code key={name}>{name}</code>)}</details>}
     </div>}
+    {startup === "review" && !result && <p className="warning">起動時に自動更新を見送りました。両製品の設定を確認してください。</p>}
+    <div className="auto-relocate">
+      <label><input type="checkbox" checked={connection?.automatic ?? false} disabled={busy || !connection}
+        onChange={e => void automatic(e.target.checked)} />起動時にインストール先の変更を反映する</label>
+      <p>両製品の登録済みの連携先だけを更新し、変更前の控えを残します。Codex でフックの再承認が必要になることがあります。</p>
+    </div>
     <p>設定後は製品を開き直し、フックの信頼状態を確認してください。新しい会話を始めると「連携診断」で最終通知と最終報告を確認できます。</p>
     <h3 className="individual">個別に追加・解除</h3>
     <div className="commands">

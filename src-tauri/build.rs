@@ -15,6 +15,8 @@ fn main() {
         "list_commits",
         "preview_integration",
         "apply_integration",
+        "auto_relocate",
+        "open_integration",
         "correct_report",
         "change_link",
         "change_question",

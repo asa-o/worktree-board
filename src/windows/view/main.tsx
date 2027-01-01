@@ -57,7 +57,8 @@ function App() {
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
   const [chatError, warnChat] = useState("");
-  const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | "sharing" | "diagnosis" | null>(null);
+  const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | "sharing" | "diagnosis" | "agents" | null>(null);
+  const [seenUpdate, setSeenUpdate] = useState("");
   const [memo, openMemo] = useState<{ scope: string; board: Places }>();
   const [dirty, setDirty] = useState(false);
   const [checked, check] = useState<string[]>([]);
@@ -148,7 +149,7 @@ function App() {
   const state = status === "ready" ? "監視中" : status === "starting" ? "起動中" :
     status === "restarting" ? "監視停止・再起動中" : "監視停止";
   const startup = status === "starting" || status === "ready";
-  const settings = dialog === "settings" || dialog === "startup" || dialog === "sharing";
+  const settings = dialog === "settings" || dialog === "startup" || dialog === "sharing" || dialog === "agents";
   const registration = dialog === "add" && <Registration initial={draft} actions={actions} onDirty={setRegistering} busy={!board || board.scanning}
     dismiss={value => { setDraft(value); dismiss(); }} />;
   // 監視の再起動中も同じダイアログを維持し、未保存の本文と編集中の版を失わない。
@@ -257,6 +258,12 @@ function App() {
           </div>
         </div>
         {warning && <p className="notice warning" role="status">{warning}</p>}
+        {board.agentUpdate && seenUpdate !== board.generation && <p className="notice" role="status">
+          {board.agentUpdate === "updated" ? "連携先を更新しました。製品を開き直し、フックの信頼状態を確認してください。" :
+            "連携先を自動更新できませんでした。"}
+          <button className="link" onClick={() => { setSeenUpdate(board.generation); setDialog("agents"); }}>連携設定を開く</button>
+          <button className="link" onClick={() => setSeenUpdate(board.generation)}>閉じる</button>
+        </p>}
         {chatError && <p className="notice warning" role="alert">{chatError} <button className="link" onClick={() => warnChat("")}>閉じる</button></p>}
         {combined && (!reading || stateOfReader === "切断") && <p className="notice" role="status">
           {reader.error ? "他の PC の情報を取得できません。" : stateOfReader === "切断" ? "接続中の PC はありません。取得済みの作業は前回値です。" :
@@ -323,7 +330,8 @@ function App() {
     {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
     {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}
     {settings && <ProjectSettings projects={board.projects} current={inGraph ? active ?? "" : localProject} busy={board.scanning} save={actions.edit}
-      register={register} close={dismiss} initialTab={dialog === "startup" ? "起動と診断" : dialog === "sharing" ? "共有設定" : "登録済み"}
+      register={register} close={dismiss} initialTab={dialog === "agents" ? "連携" :
+        dialog === "startup" ? "起動と診断" : dialog === "sharing" ? "共有設定" : "登録済み"}
       tabs={{ 保存データ: <>
         <Storage projects={board.projects} busy={board.scanning} retention={board.retention} inactivityDays={board.inactivityDays}
           actions={storage} erased={() => { choose(null); filter({ project: "", query: "", target: "" }); }} />

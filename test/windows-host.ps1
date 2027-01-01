@@ -244,6 +244,16 @@ try {
             if ((Get-Content -Raw -LiteralPath (Join-Path $lab $file)) -notmatch 'helper\.mjs') { throw '一括接続の設定に不足があります' }
         }
         Write-Output 'T05 一括接続で両製品のフックと MCP を一時設定に登録'
+        $toggleName = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, '起動時にインストール先の変更を反映する')
+        $toggle = (Find-BoardWindow).FindFirst($scope, $toggleName)
+        $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        $preference = Join-Path $env:LOCALAPPDATA 'net.worktree-board.desktop\board.sqlite.auto-relocate'
+        Wait-BoardCondition { Test-Path -LiteralPath $preference } '起動時の更新を有効にできません'
+        $hooks = Join-Path $env:CODEX_HOME 'hooks.json'
+        $current = [IO.File]::ReadAllText($hooks)
+        $old = $current.Replace('/Worktree Board/runtime/', '/旧フォルダ/runtime/')
+        if ($old -eq $current) { throw '移動前の設定を用意できません' }
+        [IO.File]::WriteAllText($hooks, $old)
     }
     Invoke-BoardButton '設定を閉じる'
     Write-Output 'T05 連携診断と一時設定の差分表示を確認'
@@ -253,6 +263,11 @@ try {
         Wait-BoardCondition { $replacement.HasExited -and @(Find-BoardWorker).Count -eq 1 } '監視が再起動しません'
         if ($timer.Elapsed.TotalSeconds -lt ($delay - 0.1)) { throw '再起動が早すぎます' }
         Wait-BoardCondition { Test-BoardText '監視中' } '監視が戻りません'
+        if ($name -eq 'board-host-test' -and $delay -eq 4) {
+            Wait-BoardCondition { [IO.File]::ReadAllText($hooks) -eq $current } '移動後の連携先に更新できません'
+            Wait-BoardCondition { Test-BoardText '連携設定を開く' } '更新結果の案内がありません'
+            Write-Output 'T05 監視の再起動時に旧フォルダのフックを更新して通知'
+        }
         $replacement = Find-BoardWorker
     }
     $replacement.Kill()

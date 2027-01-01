@@ -78,9 +78,12 @@
 .agent-links b { display: inline-block; width: 8em; color: var(--ink); }
 .agent-links span { float: right; display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 12px; }
 .agent-links svg { width: 14px; height: 14px; }
-.agent-links .add { background: var(--sky); color: var(--blue); }
+.agent-links .relocate, .agent-links .add { background: var(--sky); color: var(--blue); }
 .agent-links .switch, .agent-links .review { background: #fff3db; color: var(--warning); }
 .agent-links .ready { background: var(--mint); color: var(--teal); }
+.editor-action { padding: 0 12px 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.auto-relocate { background: var(--soft); border-radius: 8px; padding: 6px 12px 12px; }
+.auto-relocate p { color: var(--muted); margin-left: 25px; }
 .agent-links code, .connect-result code { display: block; padding: 0 12px 10px; }
 .connect-result { padding: 10px; background: var(--soft); border-radius: 8px; }
 .connect-actions button { white-space: normal; }
