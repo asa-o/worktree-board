@@ -1,12 +1,14 @@
 # Windows・Android と Firestore の接続設計
 
+> Windows 版 0.2.0 は [LAN・VPN 内で PC 同士を直接つなぐ](windows-direct.md)。以下での「直接購読」は旧版の Firestore 接続を指す。
+
 [Windows 版](windows-app.md) ｜ [実装順と受け入れ試験](windows-plan.md) ｜ [現行の共有項目](unified-board-sync.md#permissions)
 
 [同梱 SDK の隔離試験](windows-w0.md#w3-後の-t02-追加確認) ｜ [Windows の実ログイン試験](windows-w0.md#t02windows-の実ログイン試験)
 
 [W4 の実装と検証範囲](windows-w4.md)を参照。「この PC」の正本は各 PC の Git と SQLite。クラウドは許可された観測結果を複数の端末から読むために使う。共有内容からローカルの作業記録やファイルを復元・変更しない。
 
-**Windows の運用経路**　閲覧には Google ログインと Firestore の直接購読を使う。登録・常駐送信・死活・Git ページの追加依頼は [windowsApi](../firebase/functions/src/windows-api.ts) への HTTPS 通信にまとめた。送信時に端末の秘密、世代、帰属、許可を照合し、受信箱への保存と内容の確定を順に行う。応答を失ったら同一の本文を再送して受領結果を得る。端末用カスタムトークンを発行せず、別の作成トリガーや常設のローカルサーバーを必要としない。
+**Windows の運用経路**　閲覧には Google ログインと Firestore の直接購読を使う。登録・常駐送信・死活・Git ページの追加依頼は windowsApi（旧版の`firebase/functions/src/windows-api.ts`） への HTTPS 通信にまとめた。送信時に端末の秘密、世代、帰属、許可を照合し、受信箱への保存と内容の確定を順に行う。応答を失ったら同一の本文を再送して受領結果を得る。端末用カスタムトークンを発行せず、別の作成トリガーや常設のローカルサーバーを必要としない。
 
 0.1.4 は固定所有者1人が、[追加 PC 用の別アカウント](windows-sharing.md#別の-google-アカウントを使う)を指定できる。所有者が承認し、申請した UID と PC が確定した時点で、その UID に全 PC の閲覧許可を発行する。端末は固定所有者に帰属したまま、追加アカウントの UID にも結び付ける。追加側は自分の端末の共有範囲を変更できる。所有者としての管理、他の端末の承認はできない。[受付と失効の条件](windows-w4.md)を参照。
 

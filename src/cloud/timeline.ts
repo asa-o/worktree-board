@@ -4,7 +4,7 @@ import { content, taskAt, type StoredReport } from "../progress/store.ts";
 import { textFields, type Row } from "../cloud-contract/sync.ts";
 import { eventLimit, events, milestone, type Extra, type Milestone } from "../cloud-contract/progress.ts";
 import { aliases, type Binding } from "./state.ts";
-import { hash } from "./credentials.ts";
+import { hash } from "../protected.ts";
 
 export function setupTimeline(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS milestones(seq INTEGER PRIMARY KEY AUTOINCREMENT, slot TEXT, id TEXT UNIQUE, payload TEXT);

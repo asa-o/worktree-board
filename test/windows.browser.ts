@@ -40,8 +40,13 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
   const agents = { state: "add", result: "saved" };
-  const sharing: Status = { ready: true, registered: false, enabled: false, state: "共有オフ", busy: false, deviceName: "SAMPLE-DESK",
-    authorized: false, first: true, message: "", pending: [], draft: null, choices: null, reports: [], links: [] };
+  const samplePeer = { pc: "10000000-0000-4000-8000-000000000002", name: "ノート", status: "接続済み",
+    fingerprint: "437B2185 D804821A 5ACF1760 8B82A0FE 477FC9C1 6F2034A0 B8095295 618370AC",
+    reports: [], choices: { text: false, history: false, projects: [] },
+    endpoint: { role: "listen" as const, local: "192.168.1.10", remote: "192.168.1.20", port: 47821 } };
+  const sharing: Status = { ready: true, active: true, enabled: false, state: "共有オフ", name: "デスク",
+    fingerprint: "8532AB81 96E2CF15 5BEC7102 AD580208 47A5D354 CC345500 B908F8C7 C351BD32",
+    message: "", peers: [samplePeer], addresses: [{ name: "イーサネット", ip: "192.168.1.10" }] };
   const data = JSON.parse(readFileSync("docs/windows-reader-v3.json", "utf8"));
   const shared: SharedBoard = { now: Date.parse(data.pulse.receivedAt), state: "受信中", slots: [] };
   const base = directory.parse(data.directory).slots[0]!;
@@ -69,12 +74,11 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
       row.git.state = "included";
       row.git.reason = "ancestor";
     }
-    shared.slots.push({ ...base, pc, slot, name, view, online: true, source: "共有", problem: "",
+    shared.slots.push({ ...base, pc, slot, group: slot, name, view, online: true, source: "共有", problem: "",
       lastSeen: i === 2 ? "2026-12-30T23:54:00.000Z" : data.pulse.receivedAt });
   }
   const own = shared.slots[0]!;
-  const device = registered ? { pc: own.pc, name: own.name, generation: own.generation,
-    projects: [{ slot: own.slot, project: service.list(false).projects.find(p => p.name === "旅の手帳")!.id }] } : undefined;
+  const device = registered ? { pc: own.pc, name: own.name, generation: own.generation } : undefined;
   if (device) own.source = "共有停止中";
   await page.exposeFunction("sampleCommand", (op: string, input: {
     history?: boolean; id: string; scope?: { head: string }; generation: string;
@@ -85,25 +89,20 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     if (op === "set_unsaved") return;
     if (op === "startup_status") return false;
     if (op === "list_places") return { ...service.list(!!input.history), generation, sequence, git: true, revision: 0, device,
-      node: "24", sqlite: "3" };
+      node: "24", sqlite: "3", sharing: sharing.state };
     if (op === "pick_folder") return picks++ ? "D:/架空/新しい 旅" : null;
     if (op === "rescan") return;
     assert.equal(input.generation, generation);
     if (op === "manage_sharing") {
       const action = (input as unknown as { operation: Operation }).operation;
-      if (action.action === "login") {
-        sharing.authorized = sharing.registered = sharing.enabled = true;
-        sharing.choices ??= { name: sharing.deviceName ?? "PC 123456", text: true, history: true,
-          projects: service.list(false).projects.filter(p => p.monitoring).map(p => ({ project: p.id, name: p.name })) };
-      }
-      if (action.action === "approve") sharing.pending = sharing.pending.filter(p => p.ticket !== action.ticket);
-      if (action.action === "invite") sharing.links!.push({ id: "87654321-0000-4000-8000-000000000002",
-        email: action.email, expiresAt: "2026-12-31T01:00:00.000Z" });
-      if (action.action === "unlink") sharing.links = sharing.links!.filter(a => a.id !== action.id);
-      if (action.action === "export") return { ...sharing, transferKey: "a".repeat(32) };
-      if (action.action === "import") sharing.ready = true;
-      if (action.action === "save") sharing.choices = action.choices;
-      if (action.action === "logout") sharing.authorized = false;
+      if (action.action === "setup") { sharing.ready = true; sharing.name = action.name; }
+      if (action.action === "inspect") return { ...sharing, candidate: { ...samplePeer, token: samplePeer.pc } };
+      if (action.action === "export") return { ...sharing, message: "WorktreeBoard.peer を作成しました。" };
+      if (action.action === "approve") sharing.peers.push({ ...samplePeer, endpoint: action.endpoint });
+      if (action.action === "address") sharing.peers[0]!.endpoint = action.endpoint;
+      if (action.action === "remove") sharing.peers = sharing.peers.filter(p => p.pc !== action.pc);
+      if (action.action === "save") sharing.peers[0]!.choices = action.choices;
+      if (action.action === "connect" || action.action === "disconnect") sharing.active = action.action === "connect";
       if (action.action === "pause" || action.action === "resume") sharing.enabled = action.action === "resume";
       sharing.state = !sharing.ready ? "未設定" : sharing.enabled ? "共有中" : "共有オフ";
       return sharing;
@@ -312,7 +311,7 @@ test("T01・T04 登録前の入力・キャンセル・監視停止と復帰、�
   await add.click();
   const folder = page.locator("input[name=path]");
   await folder.fill("D:/手入力");
-  assert.equal(await page.getByLabel(/この PC のみ/).count(), 0);
+  assert.equal(await page.getByLabel(/この PC のみ/).count(), 1);
   const pick = page.getByRole("button", { name: "フォルダを選択" });
   await pick.click();
   await pick.waitFor();
@@ -335,7 +334,7 @@ test("T01・T04 登録前の入力・キャンセル・監視停止と復帰、�
   const settings = page.getByRole("button", { name: "プロジェクト設定" });
   await settings.click();
   await page.locator("dialog input[name=target]").fill("develop");
-  assert.equal(await page.getByLabel(/この PC のみ/).count(), 0);
+  assert.equal(await page.getByLabel(/この PC のみ/).count(), 1);
   await page.locator("dialog").getByRole("button", { name: "保存して再取得" }).click();
   await settings.click();
   await page.getByText("登録を解除…").click();
@@ -595,9 +594,9 @@ test("通常の一覧に手元と他の PC を一度ずつ表示し、PC・検�
   assert.equal(await page.locator("aside").getByRole("button", { name: /削除|訂正|メモ|履歴へ移す/ }).count(), 0);
   await fits(page);
   if (process.env.BOARD_PC_IMAGES === "1") await page.screenshot({ path: "docs/windows-pcs.png" });
-  const project = page.locator(".rail button").filter({ hasText: "旅の手帳" });
+  const project = page.locator(".rail button").filter({ hasText: "旅の手帳 · ノート" });
   await project.click();
-  assert.equal(await rows.count(), 28);
+  assert.equal(await rows.count(), 1);
   await pc.selectOption({ label: "ノート" });
   assert.equal(await rows.count(), 1);
   assert.match(await rows.first().innerText(), /ノート/);
@@ -752,7 +751,6 @@ test("設定内から背景へドラッグしても閉じず、背景のクリ�
   const { page } = await sample(t);
   await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
   const dialog = page.getByRole("dialog", { name: "プロジェクト設定" });
-  await dialog.getByRole("button", { name: "Google でログイン" }).click();
   const input = dialog.getByLabel("PC の表示名");
   await input.fill("編集中の名前");
   await input.scrollIntoViewIfNeeded();
@@ -775,7 +773,6 @@ test("設定の全タブで外枠とタブ位置を保ち、長い本文だけ�
   await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
   const dialog = page.getByRole("dialog", { name: "プロジェクト設定" });
   const tabs = dialog.getByRole("group", { name: "設定の種類" });
-  await dialog.getByRole("button", { name: "Google でログイン" }).click();
   const input = dialog.getByLabel("PC の表示名");
   await input.waitFor();
   for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 }, { width: 320, height: 360 }]) {
@@ -797,142 +794,117 @@ test("設定の全タブで外枠とタブ位置を保ち、長い本文だけ�
   await dialog.waitFor({ state: "hidden" });
 });
 
-test("T09 初回ログインで端末を登録し、全項目を自動共有し、名前の変更と一時停止・再開ができる", async t => {
-  const { page, sharing } = await sample(t);
+
+test("直接接続で共有先・対象・項目を明示し、送信だけを止められる", async t => {
+  const { page, sharing, change } = await sample(t);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
-  await page.getByText("別の PC を準備", { exact: true }).waitFor();
-  await page.getByText(/Windows のデバイス名「SAMPLE-DESK」/).waitFor();
-  await button("Google でログイン").click();
-  await button("保存先を選んで作成").waitFor();
-  const input = page.getByLabel("PC の表示名");
-  assert.equal(await input.inputValue(), "SAMPLE-DESK");
-  await input.fill("作業室");
-  assert.ok(sharing.enabled);
-  assert.equal(await page.locator(".pc-sharing input[type=checkbox]").count(), 0);
-  assert.equal(await page.locator(".share-choice input").count(), 4);
-  await page.locator(".share-choice input").first().fill("旅の記録");
+  await button("共有をオンにする").waitFor();
+  assert.ok(await button("共有をオンにする").isDisabled());
+  assert.equal(await page.locator(".share-choice input:checked").count(), 0);
+  await page.locator(".share-choice input[type=checkbox]").first().check();
+  assert.ok(await button("共有をオンにする").isDisabled());
   await button("共有設定を保存").click();
-  await page.getByText(/作業室\s*共有中/).waitFor();
-  await page.locator(".setting-panel:not([hidden])").evaluate(e => { e.scrollTop = 0; });
-  await button("共有を一時停止").focus();
+  await page.getByRole("button", { name: "共有をオンにする", disabled: false }).waitFor();
+  assert.equal(sharing.peers[0]!.choices.projects.length, 1);
+  assert.ok(!sharing.peers[0]!.choices.text && !sharing.peers[0]!.choices.history);
+  await button("共有をオンにする").click();
+  await button("共有をオフにする").waitFor();
+  assert.ok(sharing.enabled);
+  await change("a", 2);
+  await page.locator(".rail button").filter({ hasText: "共有中" }).waitFor({ state: "attached" });
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 });
+    await page.locator(".setting-panel:not([hidden])").evaluate(e => { e.scrollTop = 0; });
     await fits(page);
     await page.waitForFunction(() => [...document.querySelectorAll(".pc-sharing, .pc-sharing form")]
       .every(e => e.scrollWidth <= e.clientWidth + 1));
     if (width !== 320 && process.env.BOARD_SHARING_IMAGES === "1") {
-      await page.screenshot({ path: "docs/windows-sharing" + (width === 390 ? "-narrow" : "") + ".png" });
+      await page.screenshot({ path: "docs/windows-direct" + (width === 390 ? "-narrow" : "") + ".png" });
     }
   }
-  assert.equal(sharing.choices?.projects.length, 4);
-  assert.equal(sharing.choices?.projects[0]?.name, "旅の記録");
-  assert.ok(sharing.choices?.text && sharing.choices.history);
-  await button("共有を一時停止").click();
-  await button("Windows の名前を使う").click();
-  assert.equal(await input.inputValue(), "SAMPLE-DESK");
-  assert.equal(sharing.choices?.name, "作業室");
-  assert.ok(await button("共有を再開").isDisabled());
+  await page.getByLabel(/^Git 履歴（件名/).check();
+  await button("共有をオフにする").click();
+  await button("共有をオンにする").waitFor();
+  assert.ok(sharing.active && !sharing.enabled);
+  assert.ok(!sharing.peers[0]!.choices.history);
   await button("共有設定を保存").click();
-  await button("共有を再開").click();
-  assert.equal(sharing.choices?.name, "SAMPLE-DESK");
-  await button("共有を一時停止").click();
-  await button("共有を再開").waitFor();
-  assert.ok(!sharing.enabled && sharing.authorized && sharing.registered);
-  await fits(page);
+  await page.getByRole("button", { name: "共有をオンにする", disabled: false }).waitFor();
+  assert.ok(sharing.peers[0]!.choices.history);
+  await button("直接接続を停止").click();
+  await button("直接接続をオンにする").waitFor();
+  assert.ok(!sharing.active);
 });
 
-test("T09 共有設定で別 PC の申請番号を照合して承認し、転送キーは画面を閉じると消える", async t => {
+test("監視を止めたプロジェクトが残っていても設定を保存し直さずに相手を切り替えられる", async t => {
   const { page, sharing } = await sample(t);
-  const open = () => page.locator(".rail button").filter({ hasText: "共有設定" }).click();
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  sharing.registered = true;
-  sharing.first = false;
-  sharing.pending = [{ name: "ノート", projects: ["音声ノート"], text: false, history: true,
-    ticket: "87654321-0000-4000-8000-000000000001", expiresAt: "2026-12-31T01:00:00Z" }];
-  await open();
-  await button("Google でログイン").click();
-  await page.getByText(/照合番号.*87654321/).waitFor();
-  assert.ok(await button("この PC の追加を承認").isDisabled());
-  await page.getByLabel("申請元の PC と照合しました").check();
-  await button("この PC の追加を承認").click();
-  await button("この PC の追加を承認").waitFor({ state: "hidden" });
-  assert.equal(sharing.pending.length, 0);
-  await button("保存先を選んで作成").click();
-  await button("保存先を選んで作成").click();
-  const key = page.getByLabel(/転送キー（/);
-  assert.equal(await key.inputValue(), "a".repeat(32));
-  await page.keyboard.press("Escape");
-  await open();
-  await button("保存先を選んで作成").waitFor();
-  assert.equal(await key.count(), 0);
-});
-
-test("T09 別アカウントの受付、申請の照合と解除を広幅・狭幅で表示し、追加 PC に承認機能を出さない", async t => {
-  const { page, sharing } = await sample(t);
-  const dialog = page.getByRole("dialog");
-  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
-  const email = "notebook@example.com";
-  const pc = "87654321-0000-4000-8000-000000000003";
+  const peer = sharing.peers[0]!;
+  peer.choices.projects.push({ project: "repo_10000000-0000-4000-8000-000000000003", name: "監視停止中の作業" });
+  sharing.peers.push({ ...peer, pc: "10000000-0000-4000-8000-000000000004", name: "作業室",
+    choices: { automatic: true, text: true, history: true, projects: [] } });
   await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
-  await button("Google でログイン").click();
-  await dialog.getByText(/別の Google アカウントを使う/).click();
-  const input = dialog.getByLabel("追加 PC の Google アカウント");
-  const invite = button("このアドレスの申請を受け付ける");
-  await input.fill("invalid");
-  assert.ok(await invite.isDisabled());
-  await input.fill(email.toUpperCase());
-  await invite.click();
-  await dialog.getByText(email, { exact: true }).waitFor();
-  await input.fill(email);
-  assert.ok(await invite.isDisabled());
-  await button("受け付けを取り消す").click();
-  await dialog.getByText(email, { exact: true }).waitFor({ state: "hidden" });
-  await invite.click();
-  await button("受け付けを取り消す").waitFor();
-  sharing.pending = [{ name: "自宅のノート", email, projects: [], text: false, history: false,
-    ticket: "87654321-0000-4000-8000-000000000001", expiresAt: "2026-12-31T00:35:00.000Z" }];
-  await button("承認待ちを更新").click();
-  await dialog.locator(".share-summary strong").filter({ hasText: email }).waitFor();
-  assert.ok(await button("この PC の追加を承認").isDisabled());
+  await page.locator(".peer-options button").filter({ hasText: "作業室" }).click();
+  assert.ok(await page.getByLabel("「作業室」に全件を自動共有").isChecked());
+  await page.locator(".peer-options button").filter({ hasText: "ノート" }).click();
+  assert.ok(!await page.getByLabel("「ノート」に全件を自動共有").isChecked());
+  assert.equal(peer.choices.projects.length, 1);
+});
+
+test("全件の自動共有は相手を選んで保存したときだけ報告詳細と Git 履歴を含める", async t => {
+  const { page, sharing } = await sample(t);
+  await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
+  const all = page.getByLabel("「ノート」に全件を自動共有");
+  assert.equal(await all.isChecked(), false);
+  await all.check();
+  assert.equal(await page.locator(".share-choice input:checked").count(), 4);
+  assert.ok(await page.getByLabel(/^Git 履歴（件名/).isDisabled());
+  assert.ok(await page.getByLabel(/^報告の詳細（次/).isChecked());
+  assert.ok(!sharing.peers[0]!.choices.automatic);
   for (const width of [1440, 390, 320]) {
-    await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 });
+    await page.setViewportSize({ width, height: 840 });
     await fits(page);
-    await dialog.getByText("別の PC からの申請").evaluate(e => e.scrollIntoView({ block: "start" }));
-    if (width !== 320 && process.env.BOARD_SHARING_IMAGES === "1") {
-      await page.screenshot({ path: "docs/windows-account" + (width === 390 ? "-narrow" : "") + ".png" });
-    }
   }
-  await dialog.getByLabel("申請元の PC と照合しました").check();
-  sharing.links = [{ ...sharing.links![0]!, pc, name: "自宅のノート" }];
-  await button("この PC の追加を承認").click();
-  await button("このアカウントを解除…").click();
-  await button("キャンセル").click();
-  assert.equal(sharing.links.length, 1);
-  await button("このアカウントを解除…").click();
-  await button("閲覧と端末登録を解除する").click();
-  await button("このアカウントを解除…").waitFor({ state: "hidden" });
-  assert.equal(sharing.links.length, 0);
-  sharing.remoteEmail = email;
-  delete sharing.links;
-  await button("承認待ちを更新").click();
-  await dialog.getByText(/別アカウントでログイン中/).waitFor();
-  for (const name of ["承認待ちを更新", "保存先を選んで作成", "この PC の追加を承認"]) assert.equal(await button(name).count(), 0);
-  await button("共有を一時停止").waitFor();
-  await fits(page);
+  await page.getByRole("button", { name: "共有設定を保存" }).click();
+  await page.getByText("変更を保存すると次の送信から反映します。").waitFor({ state: "hidden" });
+  const saved = sharing.peers[0]!.choices;
+  assert.ok(saved.automatic && saved.history && saved.text);
+  assert.equal(saved.projects.length, 4);
 });
 
-test("T09 未設定の PC では転送キーとファイルを取り込んでから本人確認に進む", async t => {
+test("証明書を交換し、ネットワーク・接続先・指紋の確認後に相手を登録・解除する", async t => {
   const { page, sharing } = await sample(t);
-  sharing.ready = false;
-  sharing.state = "未設定";
+  sharing.ready = sharing.active = false;
+  sharing.peers = [];
+  const dialog = page.getByRole("dialog", { name: "プロジェクト設定" });
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
   await page.locator(".rail button").filter({ hasText: "共有設定" }).click();
-  const pick = page.getByRole("button", { name: "フォルダを選んで取り込む" });
-  await page.getByLabel("転送キー").fill("abcd");
-  assert.ok(await pick.isDisabled());
-  await page.getByLabel("転送キー").fill("A".repeat(32));
-  await pick.click();
-  await pick.click();
-  await page.getByRole("button", { name: "Google でログイン" }).waitFor();
-  assert.ok(sharing.ready);
+  await dialog.getByLabel("PC の表示名").fill("作業室");
+  await button("この PC の証明書を作成").click();
+  await button("公開証明書を保存").click();
+  await button("公開証明書を保存").click();
+  await dialog.getByText("WorktreeBoard.peer を作成しました。").waitFor();
+  await button("相手の証明書を読み込む").click();
+  await dialog.getByLabel("使用する LAN・VPN").selectOption("192.168.1.10");
+  const remote = dialog.getByLabel("相手の IPv4 アドレス");
+  await remote.fill("192.168.1.20");
+  assert.ok(await button("この PC を承認").isDisabled());
+  await dialog.getByLabel(/相手の画面と指紋/).check();
+  await remote.fill("203.0.113.40");
+  assert.ok(await button("この PC を承認").isDisabled());
+  await remote.fill("192.168.1.20");
+  await dialog.getByLabel(/相手の画面と指紋/).check();
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: 760 });
+    await fits(page);
+  }
+  await button("この PC を承認").click();
+  await button("共有設定を保存").waitFor();
+  assert.equal(sharing.peers.length, 1);
+  assert.ok(!sharing.active && !sharing.enabled);
+  await button("直接接続をオンにする").click();
+  await dialog.locator("summary").filter({ hasText: "接続先" }).click();
+  await button("登録を解除…").click();
+  await button("ノート の接続と登録を解除").click();
+  await button("共有設定を保存").waitFor({ state: "hidden" });
+  assert.equal(sharing.peers.length, 0);
 });

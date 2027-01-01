@@ -20,7 +20,7 @@ export function SharedNotices({ slots, pcName, ...scope }: Scope & {
   const expired = !!head && Date.parse(head.expiresAt) <= scope.now;
   return <section className="panel reader-notices" aria-label="通知履歴">
     <header>
-      <div><h2>通知履歴</h2><small>保存期間は14日間です。開いても既読や進捗は変わりません。</small></div>
+      <div><h2>通知履歴</h2><small>共有中の記録を最大14日分表示します。開いても既読や進捗は変わりません。</small></div>
       {current && <label>通知元
         <select value={current.slot} onChange={e => change(e.target.value)}>
           {slots.map(s => <option key={s.slot} value={s.slot}>{pcName(s.pc)}　/　{s.project}</option>)}
@@ -28,7 +28,7 @@ export function SharedNotices({ slots, pcName, ...scope }: Scope & {
       </label>}
     </header>
     {!current ? <p>共有されたプロジェクトはありません。</p> :
-      !current.online ? <p role="status">閲覧側の接続が戻ると通知を確認できます。</p> :
+      !current.online ? <p role="status">相手の PC と再接続すると通知を確認できます。</p> :
       !view || Date.parse(view.expiresAt) <= scope.now ? <p>{freshness(current, scope.now)}</p> :
       !head || expired ? <p>{expired ? "通知の保存期限が切れました。" : "この通知元にお知らせはありません。"}</p> :
       <Feed {...scope} slot={current} key={[scope.generation, current.pc, current.generation, view.version, head.id].join("/")} />}

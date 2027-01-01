@@ -22,15 +22,9 @@ Hosting から配信するボードと共有管理の HTML には `<meta name="r
 
 ## Windows 専用の配備
 
-Tauri 版は Web 版と同じ専用プロジェクトの `boardsV3` に新規ボードを作る。Web 版から許可、データ、送信資格を移さない。以下は配備担当 PC の作業。一般の利用 PC に管理用設定をコピーしない。
+Windows 版 0.2.0 から [LAN・VPN の直接接続](windows-direct.md)を使う。Windows 用の OAuth 設定、専用関数、Rules、初期化・配備コマンドは廃止した。以降の Firebase の手順は Web 版だけを対象とする。
 
-1. Windows の現在の利用者に [本番設定](#配備前の確認と一時領域)と [デスクトップ OAuth](windows-w0.md) を用意し、Google Cloud CLI と Firebase CLI の認証先、固定所有者、実行アカウントを確認する。Node と同じ場所の npm と Firebase CLI を使う。
-2. `npm run build:functions` 後に `node firebase/windows-ops.ts check` で対象設定と現在の Rules を照合する。Windows 用または旧版と一致しなければ中止する。
-3. 本番変更の承認を得た上で `node firebase/windows-ops.ts deploy` を実行する。配備対象は `windowsApi` と Firestore Rules。従来の名前空間は引き続き直接アクセスを拒否する。通常の全体配備でもステージ作成時に Windows 用 Rules を採用する。リポジトリ直下の旧設定から直接配備すると Windows の閲覧が止まる。
-4. 新規作成時だけ `node firebase/windows-ops.ts init` を実行する。利用者別の Windows 設定に初回コードを保護して保存する。中断後も準備済みの識別子とコードを再利用する。所有者の有効期限は初期化から365日。期限前に運用側で本人確認と期限の更新が必要。
-5. `node firebase/windows-ops.ts verify` で関数の状態と割り当て、応答ヘッダーの版、認証なしの拒否、Rules、初期化済みの場合はボード・目録・所有者と初回設定を照合する。初回登録はアプリの「共有設定」で行う。
-
-Windows 用 Rules が反映済みで関数だけを更新する場合は、同じ確認と承認を経て手順3で `node firebase/windows-ops.ts update-api` を使い、手順5で照合する。既存ボードの初期化は不要。
+**旧版が稼働中の環境では、全体配備前に移行状況を確認する。** 現在のステージには `windowsApi` がなく、Firestore Rules はクライアントの直接アクセスを拒否する。配備すると旧版の閲覧が止まったり、旧関数の削除を求められたりする。旧版の停止、関数やデータの撤去は個別に判断する。Windows 版のインストールだけでは配備済みのサービスは変わらない。
 
 ## 開発 PC で使う
 

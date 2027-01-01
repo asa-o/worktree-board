@@ -23,21 +23,13 @@ test("C1 配備用の隔離と公開ファイル、異常終了時の整理を�
   write("untouched", { fake: "sample-excluded" });
   await assert.rejects(stage(root, "different", async () => assert.fail()));
   const interruption = new Error("試験用の中断");
-  await stage(root, projectId, async path => {
-    const runtime = JSON.parse(readFileSync(join(path, "functions/package.json"), "utf8"));
-    const entry = readFileSync(join(path, "functions", runtime.main), "utf8");
-    assert.match(entry, /export const windowsApi/);
-    assert.doesNotMatch(entry, /export const (ingest|owner|maintenance)/);
-    assert.equal(readFileSync(join(path, "firestore.rules"), "utf8"), readFileSync("firebase/windows.rules", "utf8"));
-    assert.ok(!readdirSync(path).includes("hosting"));
-    const vars = readFileSync(join(path, "functions/.env." + projectId), "utf8");
-    assert.deepEqual(vars.trim().split("\n").map(v => v.split("=")[0]), ["BOARD_REGION", "BOARD_OWNER_UID", "BOARD_OWNER_SERVICE_ACCOUNT"]);
-  }, true);
+
   await assert.rejects(stage(root, projectId, async path => {
     const cli = JSON.parse(readFileSync(join(path, "firebase.json"), "utf8"));
     assert.equal(cli.hosting.public, "hosting/dist");
     assert.ok(cli.functions.ignore.includes(".env*"));
     assert.equal(cli.functions.source, "functions");
+    assert.equal(readFileSync(join(path, "firestore.rules"), "utf8"), readFileSync("firebase/firestore.rules", "utf8"));
     const items = readdirSync(path, { recursive: true, withFileTypes: true }).filter(f => f.isFile());
     const files = new Set(items.map(f => join(f.parentPath, f.name)));
     const runtime = JSON.parse(readFileSync(join(path, "functions/package.json"), "utf8"));

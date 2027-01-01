@@ -7,11 +7,30 @@ import type { ActivityEvent } from "../src/contracts.ts";
 import { openBoard } from "../src/git/database.ts";
 import { applyReport } from "../src/progress/store.ts";
 import { standard } from "../src/cloud-contract/automatic.ts";
+import { sharedNotice } from "../src/cloud-contract/reader.ts";
 import { decodeSnapshot, type Access } from "../src/cloud-contract/windows.ts";
+import { endpoint } from "../src/windows/connection.ts";
 import { windowsDeviceName } from "../src/windows/enrollment.ts";
-import { deliver, localProjection, openOutbox, pause, prepare, select, type Selection } from "../src/windows/sharing.ts";
-import { createLab } from "../src/probe/lab.ts";
+import { journal } from "../src/windows/journal.ts";
+import { sender } from "../src/windows/sender.ts";
+import { origin } from "../src/cloud/origin.ts";
+import { consume, openOutbox, pause, prepare, select, type Selection } from "../src/windows/sharing.ts";
 import { samples } from "./board-fixture.ts";
+
+test("接続先は LAN・VPN の IPv4 と明示したポートに制限し、名前解決や全待受を許可しない", () => {
+  const item = { local: "192.168.1.10", remote: "192.168.1.20", role: "listen", port: 47821 };
+  for (const ip of ["10.0.1.2", "172.16.0.1", "172.31.100.4", "100.64.1.1", "100.127.2.3"]) {
+    assert.ok(endpoint.safeParse({ ...item, remote: ip }).success);
+  }
+  for (const ip of ["0.0.0.0", "example.invalid", "192.168.1.254:443", "172.32.0.1", "100.128.1.1",
+    "203.0.113.1", "127.0.0.1", "192.168.001.1", "fe80::1", "169.254.1.2", "::"]) {
+    assert.ok(!endpoint.safeParse({ ...item, remote: ip }).success);
+    assert.ok(!endpoint.safeParse({ ...item, local: ip }).success);
+  }
+  for (const patch of [{ remote: item.local }, { port: 443 }, { port: 65536 }, { relay: true }]) {
+    assert.ok(!endpoint.safeParse({ ...item, ...patch }).success);
+  }
+});
 
 test("PC の初期表示名には取得できた有効なデバイス名だけを使う", t => {
   const host = t.mock.method(os, "hostname", () => "  Sample-Desk  ");
@@ -25,21 +44,19 @@ test("PC の初期表示名には取得できた有効なデバイス名だけ�
 });
 
 function fixture(t: TestContext) {
-  const lab = createLab();
-  let db = openOutbox(lab.data);
-  t.after(() => { db.close(); lab.close(); });
+  const db = openOutbox();
+  t.after(() => { db.close(); });
   const target = { boardId: randomUUID(), pc: randomUUID(), generation: 1 };
-  const slot = randomUUID(), { fields, options } = standard(slot, ["text", "history"]);
+  const slot = randomUUID(), { fields, options } = standard(slot);
   const grant: Access = { ...target, slot, epoch: 1, fields, options };
   const board = samples(t).confirmed(), item = board.projects[0]!, project = item.id;
-  const config: Selection = { enabled: false, target,
-    slots: [{ grant, stamp: "first", project }] };
+  const config: Selection = { enabled: false, target, extra: [], slots: [{ grant, stamp: "first", project }] };
   const choose = () => select(board, config, project, "first");
   const state = () => db.prepare("SELECT * FROM stream").get()!;
   const now = Date.now();
   return { board, item, project, config, grant, choose, state, now, db: () => db,
     prepare: () => prepare(db, board, project, grant, now),
-    restart() { db.close(); db = openOutbox(lab.data); } };
+  };
 }
 
 function timeline(t: TestContext) {
@@ -65,17 +82,71 @@ function timeline(t: TestContext) {
     return packet().signals ?? [];
   }
   async function ack() {
-    const transport = {
-      async read() { return { generation: 1, digest: String(f.state().digest), status: "accepted" }; },
-      async create() { assert.fail(); },
-    };
-    assert.equal(await deliver(f.db(), transport, grant, f.choose, f.now), "確定");
+    consume(f.db(), packet());
   }
   event("turn.started", -1);
   return { f, source, worktreeId, time, event, tick, ack, packet };
 }
 
-test("T14 承認の10秒、再起動後の受領、共有の停止と再開で候補を分離する", async t => {
+test("送信元の時系列に欠落を示し、同じ通知候補を複数回記録しない", async t => {
+  const { f, event, tick, ack, packet } = timeline(t);
+  const log = journal();
+  tick(0);
+  const place = packet().rows[0]!.placeId;
+  log.update(packet(), f.now);
+  assert.equal(log.head(), null);
+  await ack();
+  event("turn.failed", 1);
+  tick(2);
+  const failure = packet();
+  log.missing();
+  log.update(failure, f.now + 2000);
+  log.update(failure, f.now + 2000);
+  assert.equal(log.events(place, null).items[0]?.kind, "gap");
+  const notices = log.notices(null);
+  assert.equal(notices.items.length, 1);
+  const notice = sharedNotice.parse(notices.items[0]);
+  assert.equal(notice.signal.kind, "failed");
+  assert.equal(log.head()?.id, notice.id);
+  assert.throws(() => log.events(place, randomUUID()));
+  log.update({ ...failure, signals: [] }, f.now + 15 * 86400000);
+  assert.equal(log.head(), null);
+});
+
+test("Git 履歴だけ取得できない場合も一覧を共有し、監視停止で公開を取り消す", async t => {
+  const { f, source } = timeline(t);
+  const key = Buffer.alloc(32);
+  const git = async () => "";
+  const { stamp } = await origin(git, f.item, key, 1);
+  const failed = async () => { throw new Error("履歴を取得できません"); };
+  const messages: string[] = [];
+  const publish = sender(source, { confirmed: () => f.board, historyVersions: failed, commits: failed, worktreeCommits: failed },
+    git, f.grant.pc, f.grant.boardId, key, { history: true, text: false,
+      projects: [{ slot: f.grant.slot, project: f.project, name: "旅の手帳", stamp }] },
+    () => ({ send(m) { messages.push(m.kind === "catalog" ? "目録" + m.slots.length : m.kind); }, read: failed }));
+  t.after(() => publish.stop());
+  await publish.tick();
+  assert.deepEqual(messages, ["目録1", "snapshot"]);
+  assert.match(publish.reports()[0]!, /Git 履歴は取得保留/);
+  f.item.monitoring = false;
+  publish.change();
+  assert.equal(messages.at(-1), "目録0");
+});
+
+test("履歴の準備中に再取得が割り込んでも未反映の通知を次の一覧に残す", async t => {
+  const { f, event, tick, ack, packet } = timeline(t);
+  tick(0);
+  await ack();
+  event("turn.failed", 1);
+  const signals = tick(2);
+  assert.equal(signals.length, 1);
+  consume(f.db(), packet(), false);
+  assert.deepEqual(tick(3), signals);
+  await ack();
+  assert.deepEqual(tick(4), []);
+});
+
+test("T14 承認の10秒、候補の取り込み、共有の停止と再開で候補を分離する", async t => {
   const { f, event, tick, ack, packet } = timeline(t);
   event("permission.requested", 0);
   assert.deepEqual(tick(1), []);
@@ -91,7 +162,6 @@ test("T14 承認の10秒、再起動後の受領、共有の停止と再開で�
   assert.equal(list[0]!.placeId, packet().rows[0]!.placeId);
   assert.equal(list[0]!.historyOnly, undefined);
   assert.doesNotMatch(JSON.stringify(list), /turn_|session_|wt_|evt_|req_/);
-  f.restart();
   assert.deepEqual(packet().signals, list);
   await ack();
   assert.deepEqual(tick(17), []);
@@ -132,63 +202,33 @@ test("T14 60秒内の失敗と成功は失敗の履歴だけを残し、報告�
   assert.deepEqual(tick(62), []);
 });
 
-test("T12 手元の行も送信時と同じ別 ID と許可項目に限定し、停止・許可世代違いを区別する", t => {
-  const f = fixture(t);
-  const { config, grant, board } = f;
-  config.enabled = true;
-  const read = () => localProjection(f.db(), board, config, grant, "first");
-  assert.equal(read(), undefined);
-  assert.equal(typeof f.prepare(), "object");
-  const body = decodeSnapshot(f.state().body as Uint8Array, grant)!;
-  assert.deepEqual(read(), { rows: body.rows, details: body.details });
-  assert.equal(localProjection(f.db(), board, config, { ...grant, epoch: 2 }, "first"), undefined);
-  assert.equal(localProjection(f.db(), board, config, { ...grant, fields: [] }, "first"), undefined);
-  assert.equal(localProjection(f.db(), board, config, grant, "changed"), "paused");
-  config.enabled = false;
-  assert.equal(read(), "paused");
-});
-
-test("T10 旧版の除外を引き継がず、監視中かつ全項目の許可が一致する接続先だけに送る", t => {
+test("T10 オフ・除外・接続先の変更を優先し、共有相手の許可を照合する", t => {
   const f = fixture(t);
   const { config, grant, choose, item, board, project } = f;
   assert.equal(choose(), "停止");
   config.enabled = true;
   assert.deepEqual(choose(), grant);
-  item.localOnly = true;
-  assert.deepEqual(choose(), grant);
   item.monitoring = false;
   assert.equal(choose(), "停止");
   item.monitoring = true;
+  item.localOnly = true;
+  assert.equal(choose(), "停止");
+  item.localOnly = false;
   assert.equal(select(board, config, project, "changed"), "接続先の確認");
   assert.equal(select(board, config, project, null), "接続先の確認");
   config.target.generation++;
   assert.equal(choose(), "登録の確認");
   config.target.generation--;
-  const { fields, options } = grant;
-  grant.fields = standard(grant.slot).fields;
+  config.extra = ["text"];
   assert.equal(choose(), "許可の確認");
-  grant.fields = fields;
-  grant.options = standard(grant.slot).options;
-  assert.equal(choose(), "許可の確認");
-  grant.options = options;
+  grant.epoch++;
+  grant.fields = standard(grant.slot, config.extra).fields;
   assert.deepEqual(choose(), grant);
   const extra = () => ({ ...config.slots.at(-1)!, project: randomUUID(), grant: { ...grant, slot: randomUUID() } });
   config.slots.unshift(...Array.from({ length: 15 }, extra));
   assert.deepEqual(choose(), grant);
   config.slots.unshift(extra());
   assert.equal(choose(), "登録上限");
-});
-
-test("T10 次の作業、確認結果、残りの作業を同じ一覧で送る", t => {
-  const f = fixture(t);
-  const board = samples(t, true).confirmed();
-  const project = board.rows.find(r => r.progress?.task?.verification?.remaining)!.projectId;
-  assert.equal(typeof prepare(f.db(), board, project, f.grant, f.now), "object");
-  const packet = decodeSnapshot(f.state().body as Uint8Array, f.grant)!;
-  const text = packet.rows.find(r => r.text?.title === "本棚の並び順を記憶")!.text!;
-  assert.equal(text.next, "並び替えの競合を解消し、保存した順序で開くか確認する");
-  assert.equal(text.checked, "並べ替えの単体試験 12件が成功");
-  assert.equal(text.remaining, "端末を再起動した後の表示順");
 });
 
 test("T10 機密を含む欄と非共有項目を除き、古い許可と不明な追加項目を再検査で拒否する", t => {
@@ -220,59 +260,6 @@ test("T10 機密を含む欄と非共有項目を除き、古い許可と不明�
   assert.equal(reduced.details, null);
   assert.ok(reduced.rows.every(r => !r.text));
   assert.notEqual(reduced.rows[0]!.placeId, data.rows[0]!.placeId);
-});
-
-test("T11 応答喪失と再起動後も本文を保持し、同じ通番を再利用せず正しい受領だけを反映する", async t => {
-  const f = fixture(t);
-  f.config.enabled = true;
-  assert.ok(typeof f.prepare() === "object");
-  const { digest, body } = f.state();
-  const written: string[] = [];
-  let confirmed = false;
-  const transport = {
-    async read() { return confirmed ? { generation: 1, digest: String(digest), status: "accepted" } : null; },
-    async create(id: string) {
-      written.push(id);
-      if (written.length === 1) throw new Error("応答喪失");
-      throw Object.assign(new Error(), { code: "permission-denied" });
-    },
-  };
-  const send = (ms: number) => deliver(f.db(), transport, f.grant, f.choose, f.now + ms);
-  assert.equal(await send(0), "再試行待ち");
-  f.restart();
-  assert.equal(f.prepare(), "受領待ち");
-  assert.deepEqual(f.state().body, body);
-  assert.equal(await send(4999), "再試行待ち");
-  assert.equal(await send(5000), "要確認");
-  assert.deepEqual(written, [written[0], written[0]]);
-  assert.equal(await send(15000), "要確認");
-  confirmed = true;
-  assert.equal(await send(35000), "確定");
-  assert.equal(written.length, 2);
-  assert.equal(f.state().body, null);
-  assert.ok(typeof f.prepare() === "object");
-  assert.equal(f.state().seq, 2);
-  assert.equal(await send(60000), "要確認");
-  assert.ok(f.state().body);
-});
-
-test("T11 受領確認中の停止、旧世代の応答と送信待ちの破損を検出する", async t => {
-  const f = fixture(t);
-  f.config.enabled = true;
-  f.prepare();
-  let writes = 0;
-  const transport = { async read() { pause(f.db(), f.grant); return null; }, async create() { writes++; } };
-  assert.equal(await deliver(f.db(), transport, f.grant, f.choose, f.now), "停止");
-  assert.equal(f.state().body, null);
-  f.prepare();
-  const old = { ...transport, async read() {
-    return { generation: 0, digest: String(f.state().digest), status: "accepted" };
-  } };
-  assert.equal(await deliver(f.db(), old, f.grant, f.choose, f.now), "要確認");
-  assert.ok(f.state().body);
-  f.db().exec("UPDATE stream SET held=0,body=X'00',retry=0");
-  assert.equal(await deliver(f.db(), transport, f.grant, f.choose, f.now), "要確認");
-  assert.equal(writes, 0);
 });
 
 test("T10 200行超過で切り捨てず、別枠の送信待ちと場所の世代を分離する", t => {

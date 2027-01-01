@@ -3,31 +3,23 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathS
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createInterface } from "node:readline/promises";
-import { deploySettings, server } from "./config.ts";
-import { savedTarget, web } from "../src/cloud-contract/environment.ts";
+import { deploySettings } from "./config.ts";
 import { databasePath } from "../src/git/storage.ts";
 import { buildWeb } from "./web.ts";
 
 const source = [
   "firebase.json", "firestore.indexes.json", "firestore.rules", "functions/package.json", "functions/package-lock.json",
-  ...["windows", "windows-registration", "windows-api", "windows-history", "windows-entry"].map(k => "functions/lib/firebase/functions/src/" + k + ".js"),
-  ...["reader", "windows", "windows-registration"].map(k => "functions/lib/src/cloud-contract/" + k + ".js"),
   ...["automatic", "connect", "personal", "graphs", "timeline", "management", "viewers", "core", "delivery", "http", "index", "ingest", "maintenance", "notices", "owner", "snapshots", "subscriptions", "transport"]
     .map(k => "functions/lib/firebase/functions/src/" + k + ".js"),
   ...["contracts", "git/labels", "cloud-contract/environment", "cloud-contract/notices", "cloud-contract/owner",
     "cloud-contract/automatic", "cloud-contract/connect", "cloud-contract/personal", "cloud-contract/graph", "cloud-contract/progress", "cloud-contract/view", "cloud-contract/viewers", "cloud-contract/push", "cloud-contract/sync"].map(k => "functions/lib/src/" + k + ".js"),
 ];
 
-export async function stage(root: string, project: string, inspect: (path: string) => Promise<void>, windowsOnly = false) {
+export async function stage(root: string, project: string, inspect: (path: string) => Promise<void>) {
   const config = (name: string) => JSON.parse(
     readFileSync(join(root, "production", "firebase-" + name + ".json"), "utf8").replace(/^\uFEFF/, ""),
   );
-  // Windows の追加時は既存 Web 版のドメイン移行や Hosting の再生成を伴わない。
-  const values = windowsOnly ? undefined : deploySettings(project, config("target"), config("web"), config("server"));
-  const target = savedTarget.parse(config("target")), accounts = server.parse(config("server"));
-  if (project !== target.projectId || project !== web.parse(config("web")).projectId ||
-      !accounts.serviceAccounts.owner.endsWith("@" + project + ".iam.gserviceaccount.com") ||
-      windowsOnly && !accounts.ownerUid) throw new Error("対象プロジェクトと固定所有者を確認してください");
+  const values = deploySettings(project, config("target"), config("web"), config("server"));
   const dir = resolve(root, "staging");
   databasePath(join(dir, "probe"), [], false);
   const parent = realpathSync.native(dir);
@@ -40,18 +32,9 @@ export async function stage(root: string, project: string, inspect: (path: strin
       mkdirSync(dirname(join(path, item)), { recursive: true });
       copyFileSync(file, join(path, item));
     }
-    const env = Object.entries(values?.env ?? {
-      BOARD_REGION: target.region, BOARD_OWNER_UID: accounts.ownerUid,
-      BOARD_OWNER_SERVICE_ACCOUNT: accounts.serviceAccounts.owner,
-    }).map(([k, v]) => k + "=" + v).join("\n") + "\n";
-    copyFileSync(resolve("firebase/windows.rules"), join(path, "firestore.rules"));
+    const env = Object.entries(values.env).map(([k, v]) => k + "=" + v).join("\n") + "\n";
     writeFileSync(join(path, "functions", ".env." + project), env, { flag: "wx" });
-    if (values) await buildWeb(join(path, "hosting/dist"), values.client);
-    else {
-      // 専用の入口だけを検出させる。既存関数の環境変数と Hosting は同梱しない。
-      copyFileSync(resolve("firebase/functions/lib/firebase/functions/src/windows-entry.js"),
-        join(path, "functions/lib/firebase/functions/src/index.js"));
-    }
+    await buildWeb(join(path, "hosting/dist"), values.client);
     await inspect(path);
   } finally {
     if (existsSync(path) && dirname(path) === parent && basename(path) === name && realpathSync.native(path) === path) {

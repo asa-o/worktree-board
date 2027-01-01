@@ -1,410 +1,383 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { directory, readFile } from "../activity/files.ts";
 import type { BoardService } from "../board/service.ts";
-import { dpapi, hash, identity } from "../cloud/credentials.ts";
+import { dpapi, identity as fileId } from "../protected.ts";
 import { origin } from "../cloud/origin.ts";
-import { transaction } from "../cloud/state.ts";
 import { alias, digest, id, unique } from "../cloud-contract/sync.ts";
-import { ack, adminInfo, proof, receiptInfo, registration, secret, type Links, type Proof, type RequestInfo } from "../cloud-contract/windows-registration.ts";
-import { viewerEmail } from "../cloud-contract/viewers.ts";
-import type { Access } from "../cloud-contract/windows.ts";
 import { repositoryId } from "../contracts.ts";
 import type { Git } from "../git/read.ts";
-import { databasePath } from "../git/storage.ts";
-import { configured, connection, exportConnection, importConnection, RemoteFailure, type Connection } from "./connection.ts";
-import { openOutbox, pause } from "./sharing.ts";
-import { sender, type Report } from "./sender.ts";
+import { databasePath, localPath } from "../git/storage.ts";
+import { certificate, endpoint, generate, identity, inspect, link, resolveRoute, route, type Endpoint } from "./connection.ts";
+import { channel, type Channel, type Update } from "./direct.ts";
+import { reader } from "./reader.ts";
+import { sender } from "./sender.ts";
 
-const choices = z.strictObject({ name: alias, text: z.boolean(), history: z.boolean(),
-  projects: z.array(z.strictObject({ project: repositoryId, name: alias })).max(16),
-}).refine(v => unique(v.projects.map(s => s.project)));
-type Choices = z.infer<typeof choices>;
+const project = z.strictObject({ project: repositoryId, name: alias });
+const choices = z.strictObject({ automatic: z.literal(true).optional(), text: z.boolean(), history: z.boolean(),
+  projects: z.array(project).max(16).refine(ps => unique(ps.map(p => p.project))) });
+const folder = z.string().min(1).max(4096);
 export const operation = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.enum(["status", "login", "refresh", "cancel", "finish", "pause", "resume", "discard", "logout", "remove"]) }),
-  z.strictObject({ action: z.literal("save"), choices }),
-  z.strictObject({ action: z.literal("approve"), ticket: id }),
-  z.strictObject({ action: z.literal("invite"), email: viewerEmail }),
-  z.strictObject({ action: z.literal("unlink"), id, pc: id.nullable() }),
-  z.strictObject({ action: z.literal("export"), folder: z.string().min(1).max(4096) }),
-  z.strictObject({ action: z.literal("import"), folder: z.string().min(1).max(4096), code: z.string().regex(/^[a-f0-9]{32}$/) }),
+  z.strictObject({ action: z.enum(["status", "connect", "disconnect", "pause", "resume", "refresh"]) }),
+  z.strictObject({ action: z.literal("setup"), name: alias }),
+  z.strictObject({ action: z.enum(["export", "inspect"]), folder }),
+  z.strictObject({ action: z.literal("approve"), token: id, endpoint }),
+  z.strictObject({ action: z.literal("address"), pc: id, endpoint }),
+  z.strictObject({ action: z.literal("remove"), pc: id }),
+  z.strictObject({ action: z.literal("save"), pc: id, choices }),
 ]);
 export type Operation = z.infer<typeof operation>;
-const profile = z.strictObject({ proof, matchKey: secret, choices,
-  mapping: z.array(z.strictObject({ slot: id, stamp: digest })).max(16) });
-const saved = z.strictObject({
-  // 旧版の enabled は読み込みだけ許し、現在の設定には使わない。
-  active: profile.extend({ result: registration, enabled: z.boolean().optional() }).nullable(),
-  draft: profile.extend({ matchKey: secret.nullable(), summary: receiptInfo, purpose: z.enum(["device", "scope", "remove"]).optional() }).nullable(),
-  binding: digest, preferences: choices.optional(), excluded: z.array(repositoryId).optional(),
-  removed: z.boolean().optional(),
-});
-type Saved = z.infer<typeof saved>;
+export type Choices = z.infer<typeof choices>;
+const card = certificate.extend({ v: z.literal(1), name: alias });
+const peer = card.extend({ endpoint, route, choices: choices.extend({
+  projects: z.array(project.extend({ slot: id, stamp: digest })).max(16),
+}) });
+type Peer = z.infer<typeof peer>;
+const profile = z.strictObject({ v: z.literal(1), owner: identity, name: alias, file: z.string(),
+  active: z.boolean(), matchKey: digest, peers: z.array(peer).max(8).refine(ps => unique(ps.map(p => p.pc))) });
+type Profile = z.infer<typeof profile>;
 export type LocalDevice = {
-  pc: string; generation: number; name: string; projects: { slot: string; project: string }[];
+  pc: string; generation: number; name: string;
+};
+type Fingerprint = { name: string; fingerprint: string };
+export type PeerStatus = Fingerprint & {
+  pc: string; endpoint: Endpoint; choices: Choices; status: string; reports: string[];
 };
 export type Status = {
-  ready: boolean; registered: boolean; enabled: boolean; state: string; busy: boolean; authorized: boolean;
-  first: boolean; message: string; pending: RequestInfo[]; draft: z.infer<typeof receiptInfo> | null;
-  choices: Choices | null; reports: Report[]; transferKey?: string; signingIn?: boolean; limit?: boolean;
-  deviceName?: string;
-  links?: Links;
-  remoteEmail?: string;
-  purpose?: "device" | "scope" | "remove";
+  ready: boolean; active: boolean; enabled: boolean; state: string; name: string; fingerprint: string;
+  automaticOnly?: boolean;
+  message: string; peers: PeerStatus[]; addresses: { name: string; ip: string }[];
+  candidate?: Fingerprint & { token: string };
 };
-const empty = (state: string): Status => ({ ready: false, registered: false, enabled: false, state, busy: false,
-  authorized: false, first: false, message: "", pending: [], draft: null, choices: null, reports: [] });
-
 export function windowsDeviceName() {
-  try {
-    return alias.safeParse(os.hostname().trim()).data;
-  } catch {
-    return undefined;
-  }
+  try { return alias.safeParse(os.hostname().trim()).data; } catch { return undefined; }
 }
 
-export function sharingController(file: string, source: DatabaseSync, service: BoardService, git: Git,
-  authorize: (signal: AbortSignal, interactive: boolean) => Promise<string | undefined>, notify: () => void,
-  local = process.env.LOCALAPPDATA!, connect = connection, logout: () => Promise<void> = async () => {}) {
-  const shutdown = new AbortController();
-  const deviceName = windowsDeviceName();
-  let db: DatabaseSync | undefined;
-  let agent: ReturnType<typeof sender> | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let savedState: Saved;
-  let c: Connection;
-  let error = "未設定", busy = false, stopped = false, message = "", enabled = false;
-  let info: z.infer<typeof adminInfo> | undefined;
-  let login: AbortController | undefined;
-  let nextPoll = 0, nextSync = 0, session = 0, pauseVersion = 0;
-  const eligible = () => service.confirmed().projects.filter(p => p.monitoring);
-  function selected() {
-    const pref = savedState.preferences ?? savedState.active?.choices;
-    if (!pref) return null;
-    const projects = eligible().map((p, i) => ({
-      project: p.id, name: pref.projects.find(s => s.project === p.id)?.name ??
-        alias.safeParse(p.name).data ?? "プロジェクト " + (i + 1),
-    }));
-    return { name: pref.name, projects, text: true, history: true };
+function addresses() {
+  try {
+    return Object.entries(os.networkInterfaces()).flatMap(([name, list]) =>
+      (list ?? []).flatMap(a => !a.internal && a.family === "IPv4" && endpoint.shape.local.safeParse(a.address).success
+        ? [{ name, ip: a.address }] : []));
+  } catch { return []; }
+}
+const publicFile = "WorktreeBoard.peer";
+function cardPath(folder: string) {
+  if (!localPath(folder)) throw new Error();
+  return databasePath(join(directory(folder), publicFile), [], true);
+}
+function fingerprint(person: z.infer<typeof certificate>) {
+  return inspect(person).fingerprint256.replaceAll(":", "").match(/.{8}/g)!.join(" ");
+}
+
+type Session = {
+  peer: Peer; state: string; retry: number; close?: (() => void) | undefined;
+  channel?: Channel | undefined; publisher?: ReturnType<typeof sender> | undefined;
+  updating?: boolean; retryProjects?: number; problem?: string;
+};
+
+export function sharingController(file: string, source: DatabaseSync, service: BoardService, git: Git, notify: () => void) {
+  const path = join(dirname(file), "direct-v1.dpapi");
+  const fallback = windowsDeviceName() ?? "この PC";
+  let config: Profile | undefined, error = "", stopped = false;
+  // 起動時は明示的に自動共有を許可した相手に限る。手動の相手を巻き込まない。
+  let mode: "automatic" | "all" | "paused" = "automatic";
+  const selected = (p: Peer) => !!p.choices.automatic || !!p.choices.projects.length;
+  const sending = (p: Peer) => !stopped && !!config?.active &&
+    (mode === "all" ? selected(p) : mode === "automatic" && !!p.choices.automatic);
+  const enabled = () => !!config?.peers.some(sending);
+  const eligible = () => service.confirmed().projects.filter(p => p.monitoring && !p.localOnly);
+  let candidate: { token: string; until: number; card: z.infer<typeof card> } | undefined;
+  const sessions = new Map<string, Session>();
+  let debounce: NodeJS.Timeout | undefined;
+  function changed() {
+    if (!debounce && !stopped) debounce = setTimeout(() => { debounce = undefined; notify(); }, 60);
   }
-  function save(value: Saved) {
-    const blob = dpapi(Buffer.from(JSON.stringify(saved.parse(value))), true);
-    transaction(db!, () => {
-      db!.prepare("INSERT OR REPLACE INTO enrollment(id,config) VALUES(1,?)").run(blob);
-    });
-    savedState = value;
+  const shared = reader(() => !!config?.active, changed, reconnect);
+  function save(next: Profile) {
+    databasePath(path, [], false);
+    const data = dpapi(Buffer.from(JSON.stringify(profile.parse(next))), true);
+    const temp = path + "." + randomUUID() + ".tmp";
+    writeFileSync(temp, data, { flag: "wx", flush: true });
+    renameSync(temp, path);
+    config = next;
+    changed();
   }
-  function stopSending() {
-    pauseVersion++;
-    enabled = false;
-    agent?.stop(true);
-    agent = undefined;
-    notify();
+  function sendEmpty(s: Session) {
+    s.channel?.send({ kind: "catalog", pc: config!.owner.pc, recipient: s.peer.pc, slots: [] });
   }
-  function start() {
-    const active = savedState.active;
-    if (!enabled || !active || agent || !active.mapping.length) return;
-    const { choices: chosen, matchKey, mapping, result, proof } = active;
-    if (result.grants.length !== mapping.length || chosen.projects.length !== mapping.length ||
-        proof.pc !== result.pc || proof.generation !== result.generation) throw new Error();
-    const slots = mapping.map(({ slot, stamp }, i) => {
-      const grant = result.grants[i]!;
-      if (grant.slot !== slot || grant.boardId !== c.boardId || grant.pc !== proof.pc || grant.generation !== proof.generation)
-        throw new Error();
-      return { grant, project: chosen.projects[i]!.project, stamp };
-    });
-    const selection = { slots, enabled: true, target: { boardId: c.boardId, pc: proof.pc, generation: proof.generation } };
-    agent = sender(db!, source, service, git, c.api, { proof, matchKey, revision: result.revision, selection }, notify);
-    void agent.tick();
+  function updatePeer(s: Session, updated: Peer) {
+    save({ ...config!, peers: config!.peers.map(p => p.pc === updated.pc ? updated : p) });
+    s.peer = updated;
   }
-  function status(): Status {
-    if (!db) return empty(error);
-    const { active, draft } = savedState;
-    const value = selected();
-    return { ready: true, registered: !!active, enabled, state: agent?.status() ??
-      (enabled ? active?.mapping.length ? "共有準備中" : "共有オン・対象なし" : active ? "共有オフ" : draft ? "承認待ち" : "未登録"),
-      busy, signingIn: !!login, authorized: !!info, first: info?.first ?? false, pending: info?.pending ?? [],
-      ...(info?.links && { links: info.links }), ...(info?.remoteEmail && { remoteEmail: info.remoteEmail }),
-      draft: draft?.summary ?? null, ...(draft?.purpose && { purpose: draft.purpose }),
-      choices: value, ...(deviceName && { deviceName }), limit: (value?.projects.length ?? 0) > 16,
-      message, reports: agent?.reports() ?? [] };
-  }
-  async function getInfo(token: string, proof?: Proof) {
-    const request = { op: "info" as const, ...(proof && { proof }) };
-    try { return adminInfo.parse(await c.api({ ...request, accounts: true }, token)); }
-    catch (error) {
-      // 先にアプリだけを更新した場合は、従来の所有者用の操作を維持する。
-      if (!(error instanceof RemoteFailure) || error.status !== 400) throw error;
-      return adminInfo.parse(await c.api(request, token));
-    }
-  }
-  async function begin(input: Choices, token: string, purpose: "device" | "scope" | "remove", explicit = false) {
-    const { active, draft } = savedState;
-    if (!info || draft || (purpose === "device") === !!active) throw new Error();
-    const credential = active?.proof ?? { pc: randomUUID(), generation: 1, secret: randomBytes(32).toString("base64url") };
-    const matchKey = info.matchKey;
-    const slots = [], mapping = [];
-    for (const entry of input.projects) {
-      const p = eligible().find(v => v.id === entry.project);
-      if (!p || !matchKey) throw new Error();
-      const location = await origin(git, p, Buffer.from(matchKey, "base64url"), mapping.length + 1);
-      const before = active?.mapping[active.choices.projects.findIndex(s => s.project === entry.project)];
-      if (before && before.stamp !== location.stamp && !explicit) throw new RemoteFailure(422);
-      const slot = before?.stamp === location.stamp ? before.slot : randomUUID();
-      slots.push({ slot, project: entry.name, match: location.match });
-      mapping.push({ slot, stamp: location.stamp });
-    }
-    if (stopped || !info || purpose === "scope" && (!enabled || !isDeepStrictEqual(input, selected()))) return;
-    const code = info.first ? secret.parse(dpapi(readFileSync(join(c.base, "bootstrap.dpapi")), false).toString()) : undefined;
-    const ticket = randomUUID();
-    const summary = receiptInfo.parse(await c.api({ op: "begin", ticket, keepDevice: purpose !== "remove",
-      plan: { slots, pc: credential.pc, digest: hash(credential.secret), name: input.name, text: input.text, history: input.history },
-      ...(active && { proof: active.proof }), ...(code && { code }) }, token));
-    if (stopped || summary.ticket !== ticket) return;
-    save({ ...savedState, draft: { purpose, choices: input, mapping, proof: credential, matchKey, summary } });
-  }
-  async function finish(token: string) {
-    const { draft } = savedState;
-    if (!draft || !info) throw new Error();
-    const result = registration.parse(await c.api({ op: "finish", proof: draft.proof, ticket: draft.summary.ticket }, token));
-    if (stopped) return;
-    const { summary, purpose, ...profile } = draft;
-    if (result.grants.length !== profile.mapping.length || result.pc !== profile.proof.pc) throw new Error();
-    const removed = purpose === "remove" || !purpose && !result.grants.length;
-    if (purpose === "device") {
-      // 別アカウントには端末の確定後、証明を提示して初めて照合用の値を渡す。
-      const epoch = session;
-      const updated = await getInfo(token, draft.proof);
-      if (stopped || !info || session !== epoch) return;
-      info = updated;
-    }
-    const active = removed ? null : { ...profile, matchKey: secret.parse(profile.matchKey ?? info?.matchKey), result };
-    save({ ...savedState, active, draft: null, removed, preferences: savedState.preferences ?? profile.choices });
-    if (info) info.first = false;
-    if (removed && info?.remoteEmail) { forget(); await logout(); }
-    message = removed ? "端末登録を解除しました。" : purpose === "scope" ? "共有設定を反映しました。" : "端末登録が完了しました。";
-  }
-  async function sync(token: string, explicit = false) {
-    if (!enabled || !savedState.active) return;
-    if (savedState.draft?.purpose === "scope") await finish(token);
-    if (!enabled || stopped || savedState.draft) return;
-    const input = selected()!;
-    if (input.projects.length > 16) throw new RemoteFailure(429);
-    if (explicit || !isDeepStrictEqual(input, savedState.active.choices)) {
-      agent?.stop(true);
-      agent = undefined;
-      await begin(input, token, "scope", explicit);
-      if (stopped || !enabled || !savedState.draft) return;
-      await finish(token);
-    }
-    if (!stopped && isDeepStrictEqual(selected(), savedState.active.choices)) start();
-  }
-  async function startSharing(token: string, version: number) {
-    if (stopped || !info || version !== pauseVersion || !savedState.active || savedState.draft) return;
-    enabled = true;
-    try { await sync(token); }
-    catch (error) { stopSending(); throw error; }
-  }
-  function forget() {
-    session++;
-    login?.abort();
-    info = undefined;
-    if (!stopped) notify();
-  }
-  async function run(op: Operation | { action: "restore" | "sync" }) {
-    const { active, draft } = savedState;
-    if (op.action === "logout") { forget(); await logout(); return; }
-    if (op.action === "discard") { save({ ...savedState, draft: null }); return; }
-    const interactive = op.action === "login";
-    const epoch = session;
-    const version = pauseVersion;
-    if (interactive) login = new AbortController();
-    const signal = AbortSignal.any([shutdown.signal, ...(login ? [login.signal] : []), AbortSignal.timeout(300000)]);
-    const token = await authorize(signal, interactive);
-    signal.throwIfAborted();
-    if (epoch !== session || op.action === "resume" && version !== pauseVersion) return;
-    if (!token) { forget(); return; }
-    if (!info || interactive || op.action === "refresh" || op.action === "export") {
-      const result = await getInfo(token, active?.proof);
-      signal.throwIfAborted();
-      if (epoch !== session) return;
-      info = result;
-    }
-    if (op.action === "restore" || interactive || op.action === "refresh") {
-      if (!active && !draft && (!savedState.removed || interactive)) {
-        const name = savedState.preferences?.name ?? deviceName ?? "PC " + randomUUID().slice(0, 6);
-        await begin({ name, projects: [], text: false, history: false }, token, "device");
-      }
-      if (!stopped && savedState.draft?.purpose === "device") {
-        if (savedState.draft.summary.approved) await finish(token);
-        else nextPoll = Date.now() + 5000;
-      }
-      if (!enabled && (interactive || op.action === "restore" || !active)) await startSharing(token, version);
+  // 自動共有では追加・監視停止も反映する。既存の接続先の照合値は自動で更新しない。
+  async function reconcile(s: Session) {
+    const peer = s.peer;
+    if (!peer.choices.automatic || !sending(peer) || s.updating || Date.now() < (s.retryProjects ?? 0)) return;
+    const targets = eligible();
+    const previous = new Map(peer.choices.projects.map(p => [p.project, p]));
+    if (targets.length === previous.size && targets.every(p => previous.has(p.id))) {
+      if (!s.publisher && targets.length) publish(s);
+      else s.problem = "";
       return;
     }
-    if (op.action === "finish" && draft) {
-      await finish(token);
-      if (draft.purpose === "device" || enabled) await startSharing(token, version);
+    s.publisher?.stop();
+    s.publisher = undefined;
+    if (targets.length > 16) {
+      s.problem = "監視対象が16件を超えたため、この相手への自動共有を停止しています。";
       return;
     }
-    if (op.action === "approve" && active && info.pending.some(p => p.ticket === op.ticket)) {
-      const email = info.pending.find(p => p.ticket === op.ticket)?.email;
-      ack.parse(await c.api({ op: "approve", ticket: op.ticket, proof: active.proof, ...(email && { email }) }, token));
-      if (info) info.pending = info.pending.filter(p => p.ticket !== op.ticket);
-      message = "承認しました。追加した PC で登録が完了します。";
-      return;
-    }
-    if (!active) throw new Error();
-    if (op.action === "export") {
-      if (info.remoteEmail) throw new RemoteFailure(403);
-      return exportConnection(local, op.folder);
-    }
-    if ((op.action === "invite" || op.action === "unlink") && info.links) {
-      const change = op.action === "invite" ? { op: "invite" as const, email: op.email } :
-        { op: "unlink" as const, id: op.id, pc: op.pc };
-      ack.parse(await c.api({ ...change, proof: active.proof }, token));
-      const updated = await getInfo(token, active.proof);
-      if (stopped || epoch !== session) return;
-      info = updated;
-      message = op.action === "invite" ? "申請を受け付けます。追加 PC で指定したアカウントにログインしてください。" :
-        op.pc ? "別アカウントの閲覧と端末の送信を解除しました。" : "申請の受け付けを取り消しました。";
-      return;
-    }
-    if (op.action === "remove") {
-      stopSending();
-      await begin({ ...active.choices, projects: [] }, token, "remove");
-      if (!stopped) await finish(token);
-      return;
-    }
-    if (op.action === "save" && !draft) {
-      // 保存できるのは名前だけ。旧版の除外指定や送信項目で共有範囲を狭めない。
-      const current = selected()!;
-      const names = new Map(op.choices.projects.map(p => [p.project, p.name]));
-      const projects = current.projects.map(p => ({ ...p, name: names.get(p.project) ?? p.name }));
-      const preferences = { ...current, name: op.choices.name, projects };
-      save({ ...savedState, preferences, excluded: [] });
-      message = "設定を保存しました。";
-      if (enabled) await sync(token, true);
-      return;
-    }
-    if (op.action === "resume") return startSharing(token, version);
-    if (op.action === "sync") return sync(token);
-    throw new Error();
-  }
-  function execute(op: Operation | { action: "restore" | "sync" }) {
-    if (busy || !db || stopped) return;
-    busy = true;
-    message = "";
-    const work = run(op).catch(e => {
-      if (stopped) return;
-      if (op.action === "sync" || op.action === "save") stopSending();
-      const code = e instanceof RemoteFailure ? e.status : 0;
-      if (code === 412 && savedState.draft?.purpose === "remove") save({ ...savedState, draft: null });
-      if (code === 410 && savedState.active) {
-        stopSending();
-        save({ ...savedState, active: null, draft: null, removed: true });
-        forget();
-      }
-      if (code === 401 || code === 428 || code === 403 && ["restore", "login", "refresh", "finish"].includes(op.action)) forget();
-      message = code === 409 && op.action === "invite" ? "所有者または追加済みのアカウントです。承認待ちを更新してください。" :
-        code === 409 && op.action === "unlink" ? "受付状況が変わりました。承認待ちを更新して確認してください。" :
-        code === 409 ? "登録済みの PC からの承認を待っています。" :
-        code === 410 ? "この PC の登録は解除されました。再登録には所有者の許可が必要です。" :
-        code === 412 ? "最後の承認元です。解除するには所有者の別の PC を先に登録してください。" :
-        code === 422 ? "接続先が変わりました。Git の取得・送信先を確認して設定を保存してください。" :
-        code === 429 && op.action === "invite" ? "別アカウントの受け付けと登録は合計50件までです。" :
-        code === 429 ? "共有対象の件数や承認待ちの件数を確認してください。" :
-        code === 401 || code === 428 ? "ログインが失効しました。もう一度ログインしてください。" :
-        code === 403 ? "指定した Google アカウント、PC の許可と期限を確認してください。別のアカウントを選ぶにはログアウトしてください。" :
-        "操作できません。接続とログインを確認して再試行してください。";
-    }).finally(() => { busy = false; login = undefined; if (!stopped) notify(); });
-    return work;
-  }
-  function tick() {
-    if (stopped || !db) return;
-    const now = Date.now();
-    const { active, draft } = savedState;
-    if (!busy && info && draft?.purpose === "device" && !draft.summary.approved && now >= nextPoll &&
-        now < Date.parse(draft.summary.expiresAt)) {
-      nextPoll = now + 5000;
-      void execute({ action: "finish" });
-    }
-    if (!busy && enabled && active && info && !draft && now >= nextSync &&
-        !service.confirmed().scanning && !isDeepStrictEqual(selected(), active.choices)) {
-      nextSync = now + 10000;
-      void execute({ action: "sync" });
-    }
-    void agent?.tick();
-  }
-  function init() {
-    if (!configured(local)) return;
+    s.updating = true;
+    const current = () => sessions.get(peer.pc) === s && s.peer === peer && sending(peer);
     try {
-      error = "接続設定を確認";
-      c = connect(local, shutdown.signal);
-      const folder = dirname(file);
-      databasePath(join(folder, "sharing-v3.sqlite"), [], false);
-      db = openOutbox(folder);
-      db.exec("CREATE TABLE IF NOT EXISTS enrollment(id INTEGER PRIMARY KEY CHECK(id=1), config BLOB NOT NULL)");
-      const blob = db.prepare("SELECT config FROM enrollment WHERE id=1").get()?.config;
-      const binding = hash(JSON.stringify([identity(file), c.projectId, c.region, c.boardId]));
-      savedState = blob instanceof Uint8Array ? saved.parse(JSON.parse(dpapi(Buffer.from(blob), false).toString())) :
-        { active: null, draft: null, binding };
-      if (savedState.binding !== binding) throw new Error();
-      const { active } = savedState;
-      if (active) {
-        for (const grant of active.result.grants) pause(db, grant);
+      const projects: Peer["choices"]["projects"] = [];
+      for (const [i, p] of targets.entries()) {
+        const old = previous.get(p.id);
+        if (old) { projects.push(old); continue; }
+        const { stamp } = await origin(git, p, Buffer.from(config!.matchKey, "hex"), i + 1);
+        if (!current()) return;
+        projects.push({ project: p.id, name: alias.safeParse(p.name).data ?? "プロジェクト " + (i + 1),
+          stamp, slot: randomUUID() });
       }
-      timer = setInterval(tick, 2000);
-      void execute({ action: "restore" });
+      const latest = eligible();
+      if (!current() || latest.length !== projects.length || latest.some((p, i) => p.id !== projects[i]!.project)) return;
+      updatePeer(s, { ...peer, choices: { ...peer.choices, projects } });
+      publish(s);
     } catch {
-      clearInterval(timer);
-      db?.close();
-      db = undefined;
-      error = "接続設定・登録情報を確認";
+      if (current()) {
+        s.problem = "自動共有の対象と保存先を確認してください。";
+        s.retryProjects = Date.now() + 30000;
+      }
+    } finally { s.updating = false; }
+  }
+  function publish(s: Session) {
+    s.publisher?.stop();
+    s.publisher = undefined;
+    s.problem = "";
+    s.retryProjects = 0;
+    if (!config || !sending(s.peer)) { sendEmpty(s); return; }
+    if (s.peer.choices.automatic) {
+      const targets = eligible();
+      if (targets.length !== s.peer.choices.projects.length ||
+          targets.some(p => !s.peer.choices.projects.some(item => item.project === p.id))) {
+        sendEmpty(s);
+        void reconcile(s);
+        return;
+      }
+    }
+    if (!s.peer.choices.projects.length) { sendEmpty(s); return; }
+    s.publisher = sender(source, service, git, config.owner.pc, s.peer.pc,
+      Buffer.from(config.matchKey, "hex"), s.peer.choices, () => s.channel);
+    s.publisher.refresh();
+  }
+  function start(s: Session) {
+    if (stopped || !config?.active || s.close) return;
+    const local = config.owner.pc, p = s.peer;
+    s.state = "接続中";
+    changed();
+    try {
+      s.close = link(config.owner, p, p.endpoint, p.route,
+        state => { s.state = state; changed(); },
+        socket => {
+          let accept: (data: Update) => void;
+          const connection = channel(socket, data => accept(data), () => s.publisher?.refresh(),
+            async query => s.publisher?.answer(query));
+          s.channel = connection;
+          accept = shared.connect(p.pc, p.name, local, connection);
+          s.state = "接続済み";
+          if (s.publisher) s.publisher.refresh();
+          else sendEmpty(s);
+          changed();
+        },
+        reason => {
+          s.close = undefined;
+          s.channel = undefined;
+          shared.disconnect(p.pc);
+          s.retry = Date.now() + 5000;
+          s.state = reason;
+          changed();
+        });
+    } catch {
+      s.retry = Date.now() + 30000;
+      s.state = "証明書を確認";
     }
   }
-  init();
-  return {
-    status, forget,
-    // 送信を止めている間も、手元の一覧と同じ端末・プロジェクトを照合できるようにする。
-    device(): LocalDevice | undefined {
-      const active = db && savedState.active;
-      if (!active) return;
-      return { pc: active.proof.pc, generation: active.proof.generation,
-        name: savedState.preferences?.name ?? active.choices.name,
-        projects: active.mapping.map(({ slot }, i) => ({ slot, project: active.choices.projects[i]!.project })) };
-    },
-    restore() { void execute({ action: "restore" }); },
-    async command(op: Operation): Promise<Status> {
-      if (op.action === "import" && !db && !busy) {
-        importConnection(local, op.folder, op.code);
-        init();
-        notify();
+  function reconnect() {
+    for (const s of sessions.values()) if (!s.close) start(s);
+  }
+  function closeSession(s: Session) {
+    s.publisher?.stop();
+    s.publisher = undefined;
+    s.close?.();
+    shared.disconnect(s.peer.pc, true);
+    s.state = "停止中";
+  }
+  function register(p: Peer) {
+    const s: Session = { peer: p, retry: 0, state: "停止中" };
+    sessions.set(p.pc, s);
+    publish(s);
+    start(s);
+  }
+  function pause() {
+    mode = "paused";
+    sessions.forEach(publish);
+    changed();
+  }
+  try {
+    if (existsSync(path)) {
+      databasePath(path, [], true);
+      if (statSync(path).size > 512 * 1024) throw new Error();
+      const stored = profile.parse(JSON.parse(dpapi(readFileSync(path), false).toString()));
+      if (stored.file !== fileId(file)) throw new Error();
+      inspect(stored.owner);
+      config = stored;
+      stored.peers.forEach(register);
+    }
+  } catch { error = "直接接続の設定または証明書を確認してください。手元の作業は使えます。"; }
+  const timer = setInterval(() => {
+    for (const s of sessions.values()) {
+      if (Date.now() >= s.retry && !s.close) start(s);
+      void reconcile(s);
+      void s.publisher?.tick();
+    }
+  }, 1000);
+  function state() {
+    return error ? "要確認" : !config ? "未設定" : !config.active ? "接続オフ" : enabled() ? "共有中" : "共有オフ";
+  }
+  function status(message = ""): Status {
+    const peers: PeerStatus[] = Array.from(sessions.values(), s => {
+      const p = s.peer;
+      return { pc: p.pc, endpoint: p.endpoint, name: p.name, fingerprint: newFingerprint(p),
+        choices: choices.parse({ ...p.choices, projects: p.choices.projects.map(({ project, name }) => ({ project, name })) }),
+        status: s.state, reports: s.problem ? [s.problem] : s.publisher?.reports() ?? [] };
+    });
+    return { ready: !!config, active: !!config?.active, enabled: enabled(), automaticOnly: mode === "automatic",
+      state: state(), message: message || error,
+      name: config?.name ?? fallback, fingerprint: config ? newFingerprint(config.owner) : "", peers, addresses: addresses() };
+  }
+  function newFingerprint(c: z.infer<typeof certificate>) {
+    try { return fingerprint(c); } catch { return "証明書の期限を確認してください"; }
+  }
+  function bind(target: Endpoint, pc: string) {
+    if (target.role === "listen" && config!.peers.some(p => p.pc !== pc && p.endpoint.role === "listen" &&
+      p.endpoint.local === target.local && p.endpoint.port === target.port)) throw new Error();
+    return resolveRoute(target);
+  }
+  async function command(op: Operation): Promise<Status> {
+    if (op.action === "status") return status();
+    if (op.action === "pause") { pause(); return status(); }
+    try {
+      if (op.action === "setup") {
+        if (error) return status();
+        if (!config) {
+          if (existsSync(path)) throw new Error();
+          save({ v: 1, file: fileId(file), name: op.name, owner: generate(), matchKey: randomBytes(32).toString("hex"),
+            active: false, peers: [] });
+        } else save({ ...config, name: op.name });
+        return status("この PC の表示名と証明書を保存しました。");
+      }
+      if (!config || stopped) throw new Error();
+      const { owner, peers } = config;
+      if (op.action === "export") {
+        const data = { v: 1, name: config.name, pc: owner.pc, der: owner.der };
+        writeFileSync(cardPath(op.folder), JSON.stringify(card.parse(data)), { flag: "wx", flush: true });
+        return status("WorktreeBoard.peer を作成しました。");
+      }
+      if (op.action === "inspect") {
+        candidate = undefined;
+        const item = card.parse(readFile(cardPath(op.folder), 8192));
+        if (item.pc === owner.pc || peers.some(s => s.pc === item.pc) || peers.length >= 8) {
+          return status("自分自身や登録済みの PC は追加できません。登録上限は8台です。");
+        }
+        const value = fingerprint(item);
+        candidate = { token: randomUUID(), until: Date.now() + 300000, card: item };
+        return { ...status(), candidate: { token: candidate.token, name: item.name, fingerprint: value } };
+      }
+      if (op.action === "approve") {
+        if (!candidate || op.token !== candidate.token || candidate.until <= Date.now()) return status("もう一度証明書を読み込んでください。");
+        const item = candidate.card;
+        inspect(item);
+        const p = { ...item, endpoint: op.endpoint, route: bind(op.endpoint, item.pc),
+          choices: { text: false, history: false, projects: [] } };
+        save({ ...config, peers: [...peers, p] });
+        candidate = undefined;
+        register(p);
+        return status("PC を登録しました。共有対象を選択してください。");
+      }
+      if (op.action === "connect" || op.action === "disconnect") {
+        const active = op.action === "connect";
+        if (!active) {
+          mode = "automatic";
+          config.active = false;
+          sessions.forEach(closeSession);
+          changed();
+        }
+        save({ ...config, active });
+        if (active) { sessions.forEach(publish); reconnect(); }
         return status();
       }
-      if (op.action === "status" || !db) return status();
-      if (op.action === "pause") { stopSending(); return status(); }
-      if (op.action === "cancel") { login?.abort(); return status(); }
-      if (busy) return status();
-      const work = execute(op);
-      if (op.action === "export") {
-        const transferKey = await work;
-        if (!transferKey) throw new Error();
-        return { ...status(), transferKey };
+      if (op.action === "refresh") { reconnect(); return status(); }
+      if (op.action === "resume") {
+        if (!config.active || !peers.some(selected)) throw new Error();
+        mode = "all";
+        for (const s of sessions.values()) if (!s.publisher) publish(s);
+        changed();
+        return status();
       }
-      return status();
+      if (!("pc" in op)) throw new Error();
+      const s = sessions.get(op.pc);
+      if (!s) throw new Error();
+      const rest = peers.filter(p => p.pc !== op.pc);
+      if (op.action === "remove") {
+        save({ ...config, peers: rest });
+        closeSession(s);
+        sessions.delete(op.pc);
+        if (!rest.some(selected)) mode = "automatic";
+        return status("登録を解除しました。");
+      }
+      if (op.action === "address") {
+        const updated = { ...s.peer, endpoint: op.endpoint, route: bind(op.endpoint, op.pc) };
+        save({ ...config, peers: [...rest, updated] });
+        closeSession(s);
+        register(updated);
+        return status("接続先を更新しました。");
+      }
+      const projects = [];
+      if (op.choices.automatic && (!op.choices.text || !op.choices.history ||
+          op.choices.projects.length !== eligible().length)) throw new Error();
+      for (const item of op.choices.projects) {
+        const local = service.confirmed().projects.find(p => p.id === item.project && p.monitoring && !p.localOnly);
+        if (!local) throw new Error();
+        const { stamp } = await origin(git, local, Buffer.from(config.matchKey, "hex"), 1);
+        projects.push({ ...item, stamp, slot: randomUUID() });
+      }
+      const updated = { ...s.peer, choices: { ...op.choices, projects } };
+      updatePeer(s, updated);
+      if (!config.peers.some(selected)) mode = "automatic";
+      publish(s);
+      return status("共有対象を保存しました。");
+    } catch {
+      if (op.action === "disconnect") return status("接続を停止しましたが、保存できません。再起動前に設定を確認してください。");
+      return status(op.action === "address" || op.action === "approve" ?
+        "接続経路を確認できません。LAN・VPN、両方の IP と待受ポートの重複を確認してください。" :
+        op.action === "export" || op.action === "inspect" ? "ファイルと保存先を確認してください。既存ファイルには上書きしません。" :
+        "設定を更新できません。対象と保存先を確認してください。");
+    }
+  }
+  return {
+    reader: shared, command, status: () => ({ state: state() }),
+    device(): LocalDevice | undefined {
+      if (config?.active) return { pc: config.owner.pc, name: config.name, generation: 1 };
     },
-    local(grant: Access) {
-      if (db && savedState.active && !enabled &&
-          savedState.active.result.grants.some(g => g.slot === grant.slot && g.pc === grant.pc &&
-            g.boardId === grant.boardId && g.generation === grant.generation && g.epoch === grant.epoch)) return "paused" as const;
-      return agent?.local(grant);
+    change(ids?: string[]) {
+      for (const s of sessions.values()) {
+        void reconcile(s);
+        s.publisher?.change(ids);
+      }
     },
-    change(ids?: string[]) { agent?.change(ids); },
-    close() { stopped = true; shutdown.abort(); login?.abort(); clearInterval(timer); agent?.stop(false); db?.close(); db = undefined; },
+    close() { stopped = true; clearTimeout(debounce); clearInterval(timer); sessions.forEach(closeSession); },
   };
 }

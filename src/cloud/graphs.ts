@@ -1,48 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BoardService } from "../board/service.ts";
-import type { CommitPage } from "../git/graph.ts";
 import { endpoint } from "../cloud-contract/environment.ts";
-import { graphCommit, job, pageLimit, permitted, submission, type GraphCommit, type GraphPage, type Job,
-  type Submission } from "../cloud-contract/graph.ts";
-import type { Permission } from "../cloud-contract/view.ts";
+import { job, permitted, submission, type Submission } from "../cloud-contract/graph.ts";
+import { encodePage } from "./encode-page.ts";
+export { encodePage };
 import { aliases, bindings, transaction, type Binding } from "./state.ts";
 import { identity, type Credentials } from "./credentials.ts";
 
 type Service = Pick<BoardService, "confirmed" | "historyVersions" | "commits" | "worktreeCommits">;
 const versionKey = (place: string, version: string) => "version:" + place + ":" + version;
-
-export function encodePage(input: CommitPage, grant: Permission, target: Pick<Job, "slotId" | "kind">, identify: (key: string) => string,
-  limit = pageLimit - 1024): GraphPage | undefined {
-  if (!permitted(grant, target)) return;
-  const page: GraphPage = { commits: [], more: input.more, shallow: input.shallow, omitted: 0 };
-  const alias = (raw: string) => identify("commit:" + raw);
-  let bytes = 128;
-  for (const c of input.commits) {
-    const value: GraphCommit = { id: alias(c.id), parents: c.parents.map(alias), committedAt: c.committedAt };
-    if (grant.options.includes("oid")) value.oid = c.id;
-    for (const k of ["subject", "author"] as const) {
-      if (!grant.options.includes(k) || !c[k]) continue;
-      if (graphCommit.shape[k].safeParse(c[k]).success) value[k] = c[k];
-      else page.omitted++;
-    }
-    if (grant.options.includes("refs") && target.kind === "projectGraph") {
-      value.refs = c.refs.filter(ref => {
-        if (graphCommit.shape.refs.safeParse([ref]).success) return true;
-        page.omitted++;
-        return false;
-      });
-    }
-    bytes += Buffer.byteLength(JSON.stringify(value)) + 1;
-    if (bytes > limit || page.commits.length >= 100 || !graphCommit.safeParse(value).success) {
-      if (!page.commits.length) return;
-      page.more = true;
-      break;
-    }
-    page.commits.push(value);
-  }
-  return page;
-}
 
 function active(db: DatabaseSync, slot: string) {
   return bindings(db).find(b => b.slot === slot && b.status === "active" && b.last &&

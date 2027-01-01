@@ -1,5 +1,7 @@
 # Windows 版 Worktree Board の設計
 
+> Windows 版 0.2.0 の共有は [LAN・VPN 内の直接通信](windows-direct.md)へ切り替えた。以下の Firebase 連携と Android 閲覧は旧計画。
+
 [概要](../README.md) ｜ [操作できる画面案](windows-preview.html) ｜ [Firestore と Android の設計](windows-sync.md) ｜ [実装順と受け入れ試験](windows-plan.md)
 
 **[端末登録と複数 PC の使い方](windows-sharing.md)**　[W4 の共有](windows-w4.md)を本番に配備し、常駐送信、[W5 の全 PC 閲覧](windows-w5.md)、[W6 の通知履歴](windows-w6.md)を接続した。初回の Google ログインで Windows のデバイス名を表示名として自動登録し、ログイン状態を保持する。PC の送信は毎回オフで起動し、各プロジェクトは初期設定でオンにする。手元の機能は [W0 の常駐・配布試作](windows-w0.md)、[W1 の登録・一覧と Git 履歴](windows-w1.md)、[W2 の稼働と進捗](windows-w2.md)、[W3 のメモ・保管・削除と復旧](windows-w3.md)を参照。

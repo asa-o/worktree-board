@@ -73,7 +73,7 @@ export function SharedGraph({ generation, slot, now, placeId = null, other, upda
   }}>
     {valid && <small>{stamp(page.at)} 取得 · {commits.length}件{page.page.shallow && " · 浅い履歴"}
       {!!page.page.omitted && " · 共有から除外 " + page.page.omitted + "項目"}</small>}
-    {!slot.online ? <p>閲覧側が切断中です。</p> : busy ? <p role="status">履歴を取得中…</p> :
+    {!slot.online ? <p>相手の PC と切断中です。</p> : busy ? <p role="status">履歴を取得中…</p> :
       error && <p role="alert">未取得・期限切れ、または共有条件が変わりました。
         <button className="link" onClick={() => { more(null); retry(n => n + 1); }}>先頭を再取得</button></p>}
     {valid && <>
@@ -98,11 +98,11 @@ export function Comparison({ generation, slots, now, group, pcName, select }: {
 }) {
   const [names, choose] = useState(["", ""]);
   const [known, remember] = useState<Record<string, string[]>>({});
-  const groups = new Map(slots.map(s => [s.group, s.project]));
+  const groups = new Map(slots.map(s => [s.group, s.project + " · " + pcName(s.pc)]));
   const current = group || slots[0]?.group;
   const available = slots.filter(s => s.group === current && s.view && Date.parse(s.view.expiresAt) > now);
   const first = available.find(s => s.slot === names[0]) ?? available[0];
-  const rest = available.filter(s => s.pc !== first?.pc);
+  const rest = slots.filter(s => s.pc !== first?.pc && s.view && Date.parse(s.view.expiresAt) > now);
   const second = rest.find(s => s.slot === names[1]) ?? rest[0];
   return <>
     <select aria-label="履歴のプロジェクト" value={current ?? ""} onChange={e => select(e.target.value)}>
@@ -114,7 +114,7 @@ export function Comparison({ generation, slots, now, group, pcName, select }: {
       const other = i ? first : second;
       return <article className="panel" key={identity(s)}>
         <select aria-label={"比較する PC " + (i + 1)} value={s.slot} onChange={e => choose(i ? [first!.slot, e.target.value] : [e.target.value, ""])}>
-          {(i ? rest : available).map(v => <option key={v.slot} value={v.slot}>{pcName(v.pc)}</option>)}
+          {(i ? rest : available).map(v => <option key={v.slot} value={v.slot}>{pcName(v.pc)}　/　{v.project}</option>)}
         </select>
         <small>{freshness(s, now)} · 比較先 {s.view?.rows.find(r => r.main)?.text?.target ?? "未設定・非共有"}</small>
         <SharedGraph generation={generation} slot={s} now={now}

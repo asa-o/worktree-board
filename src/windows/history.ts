@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { DatabaseSync } from "node:sqlite";
 import type { BoardService } from "../board/service.ts";
-import { encodePage } from "../cloud/graphs.ts";
+import { encodePage } from "../cloud/encode-page.ts";
 import { pageRequest, pageResult, permissionFor, type PageResult } from "../cloud-contract/reader.ts";
 import { access, decodeSnapshot, matches, packetId, type Access } from "../cloud-contract/windows.ts";
 
@@ -13,8 +13,8 @@ export async function historySource(db: DatabaseSync, service: Service, approved
   current: () => Access | string, clock = Date.now) {
   const grant = access.parse(approved);
   const stream = [grant.boardId, grant.pc, grant.generation, grant.slot, grant.epoch].join("/");
-  const state = db.prepare("SELECT project,body,seq,held FROM stream WHERE id=?").get(stream);
-  if (!state || state.held || typeof state.project !== "string" || !(state.body instanceof Uint8Array)) return;
+  const state = db.prepare("SELECT project,body,seq FROM stream WHERE id=?").get(stream);
+  if (!state || typeof state.project !== "string" || !(state.body instanceof Uint8Array)) return;
   const snapshot = decodeSnapshot(state.body, grant);
   if (!snapshot || snapshot.quality !== "complete" || snapshot.seq !== state.seq ||
       !grant.options.some(k => k === "worktreeGraph" || k === "projectGraph")) return;
@@ -24,9 +24,9 @@ export async function historySource(db: DatabaseSync, service: Service, approved
     const active = current();
     const latest = service.confirmed();
     const registration = latest.projects.find(p => p.id === project);
-    const row = db.prepare("SELECT seq,held FROM stream WHERE id=?").get(stream);
-    return !!row && row.seq === snapshot.seq && !row.held && isDeepStrictEqual(active, grant) &&
-      !!registration?.monitoring && !latest.scanning && !!observed &&
+    const row = db.prepare("SELECT seq FROM stream WHERE id=?").get(stream);
+    return !!row && row.seq === snapshot.seq && isDeepStrictEqual(active, grant) &&
+      !!registration?.monitoring && !registration.localOnly && !latest.scanning && !!observed &&
       registration.observedAt === observed && clock() < Date.parse(snapshot.capturedAt) + 30 * 86400000;
   };
   if (!valid()) return;
