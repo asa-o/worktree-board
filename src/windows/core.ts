@@ -8,6 +8,7 @@ import { reader } from "../git/read.ts";
 import { agentSettings } from "./integration.ts";
 import { backups } from "./backups.ts";
 import { windowsFile } from "./paths.ts";
+import { resolveChat } from "./chats.ts";
 import { sharingController } from "./enrollment.ts";
 import { envelope, maxRequest, maxResponse, request, version, type Place, type Places } from "./protocol.ts";
 
@@ -230,6 +231,9 @@ async function run() {
           case "read_place":
             result = checked(args);
             break;
+          case "open_chat":
+            result = await bounded(resolveChat(db, checked(args), args.target));
+            break;
           case "recheck_place":
             checked(args);
             result = await service.recheck(args.id);
@@ -250,7 +254,7 @@ async function run() {
           e instanceof RequestError && e.status === 404 ? "missing" :
           op === "preview_integration" || op === "apply_integration" ? "integration" :
           op.endsWith("_backup") || op === "list_backups" ? "backup" : "failed";
-        ok = send({ id, error });
+        ok = send({ id, error: op === "open_chat" && error === "failed" ? "chat" : error });
       }
       if (!ok) await once(process.stdout, "drain");
     }

@@ -6,13 +6,19 @@
 
 [進捗報告と引き継ぎ](docs/phase-4.md) ｜ [フックの設定](docs/phase-3.md) ｜ [画面の使い方](docs/phase-2.md) ｜ [仕様](docs/specification.md) ｜ [自動更新の設計](docs/automation.md) ｜ [データとGitの設計](docs/architecture.md) ｜ [実装計画](docs/implementation-plan.md)
 
-**Windows 版 0.2.0 は [LAN・VPN 内の直接接続](docs/windows-direct.md)を使います。** 以下のサイトは別の Web 版です。 開発 PC で `npm run board` を実行して表示された URL を開くと、従来の一覧・詳細・メモをそのまま使えます。「全 PC」で共有した作業を見渡し、「この PC」で手元の作業に戻れます。共有済みのデータだけを見るときは、スマホや別の PC でサイトを開くだけです。
+**Windows 版は [LAN・VPN 内の直接接続](docs/windows-direct.md)を使います。** 以下のサイトは別の Web 版です。 開発 PC で `npm run board` を実行して表示された URL を開くと、従来の一覧・詳細・メモをそのまま使えます。「全 PC」で共有した作業を見渡し、「この PC」で手元の作業に戻れます。共有済みのデータだけを見るときは、スマホや別の PC でサイトを開くだけです。
 
 ![架空の4プロジェクトの一覧。先頭の行では Codex が承認要求、Claude が処理中。「カレンダーの祝日表示」は設計中で回答待ち](docs/board.png)
 
 [狭い画面の例](docs/board-narrow.png) ｜ [Firebase の導入と更新](docs/firebase-operations.md) ｜ [設定の配置と公開範囲](docs/firebase-environment.md)
 
 ## Windows 版のワークツリー
+
+**0.2.1 から、手元の作業から Claude Desktop の Code または Codex Desktop で元のチャットを開けます。** 一覧の「処理中」「承認要求」「回答待ち」などをクリックすると、そのセッションに移ります。「実装中」などの作業段階からは、その版を報告したチャットを開きます。
+
+行のタイトルを選ぶと、詳細の「担当と稼働」で並行作業を個別に選べます。以前の担当者のチャットは「報告と引き継ぎ」から開けます。この PC の履歴と照合できるものが対象です。[開き方と制約](docs/windows-chat.md) ｜ [狭い画面の例](docs/windows-chat-narrow.png)
+
+![架空の本棚プロジェクトの詳細。実装を報告した Claude Code と承認を待つ Codex のチャットを別々に開けます](docs/windows-chat.png)
 
 **0.2.0 から、Windows PC 同士で直接共有します。** 同じ LAN または VPN 内で、相手を指定して接続します。Google ログインや Firebase の設定は不要です。旧 Windows 版とスマホからの閲覧には対応しません。[接続手順と制約](docs/windows-direct.md)
 

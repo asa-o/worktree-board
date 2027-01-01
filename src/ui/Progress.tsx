@@ -3,6 +3,7 @@ import { ClipboardCheck, GitPullRequestArrow, Undo2 } from "lucide-react";
 import type { Detail } from "../board/model.ts";
 import type { Content, Reason, ReportRecord, Task } from "../progress/model.ts";
 import { Waiting } from "./Activity.tsx";
+import { ChatButton } from "./Chat.tsx";
 import { CopyValue } from "./CopyValue.tsx";
 import { changed, included, products, results, stages, stamp } from "./view.ts";
 
@@ -21,9 +22,10 @@ function Verification({ value, prior }: { value: Content; prior: boolean }) {
   </>;
 }
 
-function Report({ report: r }: { report: ReportRecord }) {
+function Report({ report: r, row }: { report: ReportRecord; row: Detail["row"] }) {
   return <>
     <small>{products[r.source]}{r.session && " ・ " + r.session}　{stamp(r.reportedAt)}</small>
+    <ChatButton row={row} item={r} />
     <p><b>{r.title}</b> ・ {stages[r.stage]}</p>
     <dl>
       <dt>次の作業</dt><dd>{r.next ?? "未報告"}</dd>
@@ -116,6 +118,7 @@ export function Progress({ detail, actions, resumed }: { detail: Detail; actions
     {task && <>
       <h3><span className={"stage " + task.stage}>{stages[task.stage]}</span><span>{products[task.source]} ・ 版{task.revision}</span></h3>
       <small>{stamp(task.reportedAt)}{task.session && " ・ " + task.session}</small>
+      <ChatButton key={task.revision} row={row} item={task} />
       {task.stage === "awaiting_merge" && included(row.snapshot) && <p className="warning">取り込みを確認・完了報告待ち</p>}
       <div className="next"><b>{task.stage === "on_hold" ? "保留理由・次の作業" : "次の作業"}</b>
         <p>{task.next ?? "未報告"}</p></div>
@@ -133,7 +136,7 @@ export function Progress({ detail, actions, resumed }: { detail: Detail; actions
       <h3>{available ? <Waiting label={r.reason ? reasons[r.reason] : "報告の判断待ち"} /> : r.reason && reasons[r.reason]}
         <span>{r.taskId ? "期待版 " + r.expectedRevision :
           r.groupSize && r.groupSize > 1 ? "新規報告 " + r.groupSize + "件のうち最新" : "新規報告"}</span></h3>
-      <Report report={r} />
+      <Report report={r} row={row} />
       {r.taskId && r.taskId !== task?.taskId && <p>対象 <code>{r.taskId}</code> ・ 版{r.targetRevision}</p>}
       {task && task.taskId !== r.taskId && <p>別の作業に切り替えると、現在の作業は履歴に残ります。</p>}
       {head !== r.head && <p>現在の先端とは異なるため採用できません。</p>}
@@ -195,7 +198,7 @@ export function ProgressHistory({ detail }: { detail: Detail }) {
           <p>{r.revision ? "版" + r.revision : r.decision === "superseded" ? "途中経過 ・ 同じ応答に続報あり" : r.reason && reasons[r.reason]}
             {r.adopted ? " ・ 採用" : r.resume ? " ・ 再開" : r.source === "user" ? " ・ 訂正" : takeover ? " ・ 引き継ぎ" : ""}
             {r.decision === "accept" ? " ・ 採用済み" : r.decision === "keep" ? " ・ 見送り" : ""}</p>
-          <Report report={r} />
+          <Report report={r} row={detail.row} />
           <small>場所 <code>{r.worktreeId}</code></small>
         </li>;
       })}

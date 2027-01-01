@@ -11,6 +11,7 @@ fn main() {
         "add_project",
         "edit_project",
         "read_place",
+        "open_chat",
         "list_commits",
         "preview_integration",
         "apply_integration",

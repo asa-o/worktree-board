@@ -167,6 +167,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     if (op === "apply_integration") return "控え.bak";
     if (["correct_report", "change_link", "change_question"].includes(op)) return;
     if (op === "read_place") return service.detail(input.id);
+    if (op === "open_chat") return;
     if (op === "list_commits") {
       const page = graphSample();
       if (input.scope?.head) page.commits[0]!.id = input.scope.head;
@@ -187,6 +188,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
           if (op === "plugin:event|listen") { handlers.set(args.event, args.handler); return args.handler; }
           if (op === "plugin:event|unlisten") return;
           if (op === "list_places" && handlers.size !== 3) throw new Error("購読前に一覧取得");
+          if (op === "open_chat" && document.body.dataset.missingChat) throw "チャットを特定できません。";
           return (window as unknown as { sampleCommand: (op: string, input: object) => Promise<unknown> }).sampleCommand(op, args?.input ?? args ?? {});
         },
       },
@@ -458,6 +460,41 @@ test("T05 設定の差分と解除、診断、操作待ち、進捗の訂正を�
   assert.deepEqual(calls.find(c => c.op === "apply_integration")?.input, { generation: "a", token: "test" });
 });
 
+test("手元の作業段階・稼働・報告履歴から個別のチャットを指定する", async t => {
+  const { page, calls } = await sample(t, 1, "questions");
+  const row = page.locator("button.row").filter({ hasText: "本棚の並び順" });
+  await row.locator("strong").click();
+  await page.locator(".sessions .chat-action button").nth(1).waitFor();
+  const chats = () => calls.filter(c => c.op === "open_chat").map(c => c.input as { id: string; target: object });
+  assert.deepEqual(chats(), []);
+  await row.locator(".stage").click();
+  await row.locator(".activity-item").filter({ hasText: "Codex" }).click();
+  await page.locator(".progress .chat-action button").click();
+  await page.locator(".sessions .chat-action button").filter({ hasText: "Codex" }).click();
+  await page.locator(".report-history .chat-action button").click();
+  await page.locator("aside").evaluate(e => { e.scrollTop = 0; });
+  const results = chats();
+  assert.equal(results.length, 5);
+  assert.deepEqual(results[0], results[2]);
+  assert.deepEqual(results[1], results[3]);
+  assert.match(JSON.stringify(results[0]!.target), /"revision":1/);
+  assert.match(JSON.stringify(results[1]!.target), /"source":"codex"/);
+  assert.deepEqual(results[4]!.target, { requestId: "req_sample_3" });
+  assert.doesNotMatch(JSON.stringify(results), /codex:|claude:|session_id/);
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 960 : 860 });
+    await fits(page);
+    if (process.env.BOARD_CHAT_IMAGES === "1" && width !== 320) {
+      await page.screenshot({ path: "docs/windows-chat" + (width === 390 ? "-narrow" : "") + ".png" });
+    }
+  }
+  await page.evaluate(() => { document.body.dataset.missingChat = "1"; });
+  await page.locator(".progress .chat-action button").press("Enter");
+  assert.equal(await page.locator(".progress .chat-action [role=alert]").innerText(), "チャットを特定できません。");
+  await fits(page);
+  assert.equal(chats().length, 5);
+});
+
 test("T06 重複候補の最新を表示し、関連付ける報告の版を送る", async t => {
   const { page, calls } = await sample(t, 1, "occupied");
   await page.getByRole("searchbox").fill("再生速度の設定");
@@ -591,7 +628,8 @@ test("通常の一覧に手元と他の PC を一度ずつ表示し、PC・検�
   assert.notEqual(await rows.last().locator(".comparison .result.included").evaluate(background), highlight);
   await page.getByText("共有開始時", { exact: true }).waitFor();
   assert.match(await page.locator("aside").innerText(), /閲覧専用/);
-  assert.equal(await page.locator("aside").getByRole("button", { name: /削除|訂正|メモ|履歴へ移す/ }).count(), 0);
+  assert.equal(await page.locator("aside").getByRole("button", { name: /削除|訂正|メモ|履歴へ移す|チャット/ }).count(), 0);
+  assert.equal(await remote.locator('[title*="チャット"]').count(), 0);
   await fits(page);
   if (process.env.BOARD_PC_IMAGES === "1") await page.screenshot({ path: "docs/windows-pcs.png" });
   const project = page.locator(".rail button").filter({ hasText: "旅の手帳 · ノート" });

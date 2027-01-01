@@ -11,7 +11,7 @@ use tokio::{
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const VERSION: u64 = 11;
+const VERSION: u64 = 12;
 
 // 最大100か所を一つずつ再検査する間は通常の読み取りの制限時間で子を終了しない。
 fn limit(op: &str) -> Duration {
@@ -186,6 +186,7 @@ impl Pipe {
                     return Ok(Ok(result.take()));
                 }
                 return Ok(Err(match reply["error"].as_str().ok_or(())? {
+                    "chat" => "この PC のチャット履歴を確認できません。しばらくしてから再試行してください。",
                     "backup" => "控え、整合性、保存先の空き容量と権限を確認してください。",
                     "conflict" if op == "change_memo" => "メモが変更または移動されました。入力を控えてから開き直してください。",
                     "invalid" if op == "change_memo" => "空白、4,000文字を超える入力、認証情報の形式は保存できません。",

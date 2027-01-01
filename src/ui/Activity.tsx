@@ -6,6 +6,7 @@ import { isAction, isWaiting, type Board, type BoardRow, type Detail, type Recep
 import type { Source } from "../contracts.ts";
 import type { ProgressActions } from "./Progress.tsx";
 import { Modal } from "./Projects.tsx";
+import { ChatButton, useChatShortcut } from "./Chat.tsx";
 import { included, live, notifications, primary, products, sessionStates, stages, stamp } from "./view.ts";
 
 const issues = {
@@ -52,6 +53,7 @@ export function Diagnostics({ board, close }: { board: Board; close: () => void 
 }
 
 export function ActivityCell({ row }: { row: BoardRow }) {
+  const shortcut = useChatShortcut(row);
   const session = primary(row.sessions);
   const task = row.progress?.task;
   // 同じ場所で別のセッションが進行中でも、承認要求や回答待ちを件数の中に隠さない。
@@ -68,7 +70,7 @@ export function ActivityCell({ row }: { row: BoardRow }) {
   return <span className="activity">
     {task && <>
       <span>{products[task.source]}</span>
-      <span className={"stage " + task.stage}>{task.stage === "awaiting_merge" && included(row.snapshot)
+      <span {...shortcut(task)} className={"stage " + task.stage}>{task.stage === "awaiting_merge" && included(row.snapshot)
         ? "完了報告待ち" : stages[task.stage]}</span>
     </>}
     {row.archived ? <>
@@ -76,7 +78,7 @@ export function ActivityCell({ row }: { row: BoardRow }) {
       {!task && <small>{session ? products[session.source] : "最終記録"}</small>}
     </> : <>
       {!!(row.progress?.pending || row.progress?.conflicts) && <Waiting label="報告の判断待ち" />}
-      {visible.map(({ s, badges }) => <span className="activity-item" key={badges[0]}>
+      {visible.map(({ s, badges }) => <span {...shortcut(s)} className="activity-item" key={badges[0]}>
         {(task?.source !== s.source || visible.length > 1) && <span>
           {s.source === "claude" ? "Claude" : "Codex"}{s.parent && "（子）"}
         </span>}
@@ -125,6 +127,7 @@ export function Sessions({ row, save }: { row: BoardRow; save: ProgressActions["
         <SessionState key={state} state={state} archived={!!row.archived} />)}</span>
       <small>{stamp(s.at)}{s.parent && " ・ 親 " + s.parent}
         {s.missingReport && <span className="warning"> ・ 今回の報告なし</span>}</small>
+      <ChatButton row={row} item={s} />
       {!row.archived && s.awaitingReply && <small>Codex で質問を確認してください。次の入力で回答待ちを解除します。</small>}
       {!row.archived && s.source === "codex" && s.state === "awaiting_answer" && !s.questionId &&
         <small>Codex で質問を確認してください。</small>}

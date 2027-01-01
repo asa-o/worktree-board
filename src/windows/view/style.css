@@ -179,3 +179,9 @@
   .feed-filter { gap: 4px; }
   .feed-filter button { padding-inline: 8px; }
 }
+.chat-action { grid-column: 1 / -1; display: grid; justify-items: start; gap: 4px; margin: 4px 0; }
+.chat-action button { color: var(--teal); background: var(--mint); border-radius: 6px;
+  font-size: 13px; font-weight: 600; min-height: 30px; padding: 4px 9px; gap: 5px; }
+.chat-action button svg { width: 14px; height: 14px; flex: none; }
+.chat-action button:hover { background: #d2f0e7; }
+.activity-item[title]:hover, .activity .stage[title]:hover { text-decoration: underline; text-underline-offset: 3px; }

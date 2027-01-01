@@ -7,6 +7,7 @@ import { pick } from "../../board-view/model.ts";
 import { reasons } from "../../git/labels.ts";
 import { connection, Diagnostics } from "../../ui/Activity.tsx";
 import { Inspector, InspectorHead } from "../../ui/Detail.tsx";
+import { ChatActions } from "../../ui/Chat.tsx";
 import { GitHistory, WorktreeGraph } from "../../ui/GitHistory.tsx";
 import { Controls, Empty, Metrics, PlaceRows, Row } from "../../ui/PlaceList.tsx";
 import { emptyRegistration, Modal, ProjectSettings, Registration } from "../../ui/Projects.tsx";
@@ -55,6 +56,7 @@ function App() {
   const [graphId, graph] = useState<string | null>(null);
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
+  const [chatError, warnChat] = useState("");
   const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | "sharing" | "diagnosis" | null>(null);
   const [memo, openMemo] = useState<{ scope: string; board: Places }>();
   const [dirty, setDirty] = useState(false);
@@ -256,6 +258,7 @@ function App() {
           </div>
         </div>
         {warning && <p className="notice warning" role="status">{warning}</p>}
+        {chatError && <p className="notice warning" role="alert">{chatError} <button className="link" onClick={() => warnChat("")}>閉じる</button></p>}
         {combined && (!reading || stateOfReader === "切断") && <p className="notice" role="status">
           {reader.error ? "他の PC の情報を取得できません。" : stateOfReader === "切断" ? "接続中の PC はありません。取得済みの作業は前回値です。" :
             !stateOfReader || stateOfReader === "接続中" ? "他の PC に接続中…" : "他の PC を表示できません（" + stateOfReader + "）。"}
@@ -266,6 +269,8 @@ function App() {
         </p>}
         <Metrics filters={filters} view={view} filter={filter} />
       </div>
+      <ChatActions.Provider value={{ warn: warnChat, open: (row, target) =>
+        command<void>("open_chat", { generation: board.generation, ...placeOf(row), target }) }}>
       <div className={selected ? "content selected" : "content"}>
         <div className="panel list" inert={narrowDetail}>
           <Controls filters={filters} view={view} filter={filter}>
@@ -314,6 +319,7 @@ function App() {
             </> : <p role="status">詳細を読み込み中…</p>}
         </aside>)}
       </div>
+      </ChatActions.Provider>
     </main>}
     {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
     {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}

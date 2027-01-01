@@ -69,18 +69,50 @@ fn link(href: &str) -> Option<Url> {
 #[tauri::command]
 pub fn open_memo_link(href: String) -> Result<(), &'static str> {
     let url = link(&href).ok_or("このリンクは開けません。")?;
+    open_url(url.as_str(), "既定のブラウザを起動できません。")
+}
+
+// 起動先は常駐側で照合した UUID からのみ組み立てる。URL と実 ID は画面へ返さない。
+fn chat_url(data: &Value) -> Option<String> {
+    let id = data["id"].as_str()?;
+    if id.len() != 36
+        || !id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+    {
+        return None;
+    }
+    match data["source"].as_str()? {
+        "codex" => Some(format!("codex://threads/{id}")),
+        "claude" => Some(format!("claude://code/continue?session=local_{id}")),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+pub async fn open_chat(monitor: State<'_, Monitor>, input: Value) -> Result<(), &'static str> {
+    let data = monitor.call("open_chat", input).await?;
+    let url = chat_url(&data).ok_or("この PC の履歴からチャットを特定できません。削除・保管やアカウントの切り替えを確認してください。")?;
+    open_url(
+        &url,
+        "デスクトップアプリを起動できません。インストールとリンクの関連付けを確認してください。",
+    )
+}
+
+fn open_url(url: &str, error: &'static str) -> Result<(), &'static str> {
     let result = unsafe {
         ShellExecuteW(
             None,
             w!("open"),
-            &HSTRING::from(url.as_str()),
+            &HSTRING::from(url),
             None,
             None,
             SW_SHOWNORMAL,
         )
     };
     if result.0 as isize <= 32 {
-        return Err("既定のブラウザを起動できません。");
+        return Err(error);
     }
     Ok(())
 }
@@ -186,6 +218,22 @@ pub async fn confirm_cleanup(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn desktop_chats() {
+        let id = "10000000-0000-4000-8000-000000000001";
+        let url = |source: &str, id: &str| chat_url(&json!({"source":source,"id":id}));
+        assert_eq!(url("codex", id), Some(format!("codex://threads/{id}")));
+        assert_eq!(
+            url("claude", id),
+            Some(format!("claude://code/continue?session=local_{id}"))
+        );
+        assert!(url("other", id).is_none());
+        assert!(url("claude", "last").is_none());
+        assert!(url("codex", &format!("{id}?prompt=x")).is_none());
+        assert!(url("codex", &id.replace('-', "/")).is_none());
+        assert!(chat_url(&Value::Null).is_none());
+    }
 
     #[test]
     fn links() {

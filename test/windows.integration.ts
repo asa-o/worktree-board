@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -15,6 +15,8 @@ import { placeOf } from "../src/windows/view/location.ts";
 import { gitLab } from "./git-lab.ts";
 import { start } from "./windows-client.ts";
 
+const sampleId = "10000000-0000-4000-8000-000000000001";
+
 function setup(t: TestContext) {
   const lab = gitLab(t);
   const runtime = join(lab.data, "配布 試験", "runtime");
@@ -23,7 +25,7 @@ function setup(t: TestContext) {
   const options = { cwd: lab.cwd, env: lab.env, windowsHide: true, timeout: 40000 };
   const launch = () => start(exe, join(runtime, "core.mjs"), options);
   function hook(product: Source, name: string, fields = {}) {
-    const input = JSON.stringify({ session_id: "架空の識別子", turn_id: "one", cwd: lab.cwd,
+    const input = JSON.stringify({ session_id: sampleId, turn_id: "one", cwd: lab.cwd,
       hook_event_name: name, prompt: "本文は保存しない", ...fields });
     return execFileSync(exe, [join(runtime, "helper.mjs"), "hook", product], { ...options, input, encoding: "utf8" });
   }
@@ -316,7 +318,7 @@ test("T05・T06 画面なしで停止中の親子と報告を回収し、別の�
     await host.settled();
     await waitFor(async () => (await detail()).row.progress?.task?.revision === 1);
     const saved = await detail();
-    assert.doesNotMatch(JSON.stringify(saved), /架空の識別子|本文は保存しない|サインイン/);
+    assert.doesNotMatch(JSON.stringify(saved), /10000000-0000-4000-8000-000000000001|本文は保存しない|サインイン/);
     assert.equal(saved.row.sessions.length, 2);
     const parent = saved.row.sessions.find((s: { parent?: string }) => !s.parent);
     assert.ok(parent.questionId && !parent.missingReport);
@@ -326,6 +328,20 @@ test("T05・T06 画面なしで停止中の親子と報告を回収し、別の�
     }
     assert.equal((await codex.call("board_report", initial)).status, "duplicate");
     const { taskId } = saved.row.progress.task;
+    const chat = (target: object, row = linked, error?: string) =>
+      host.call("open_chat", { generation, ...placeOf(row), target }, error);
+    const codexSession = { source: "codex", key: parent.key };
+    assert.equal(await chat(codexSession), null);
+    const folder = join(lab.env.CODEX_HOME, "sessions", "2026", "12", "31");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "rollout-2026-12-31T12-34-56-" + sampleId + ".jsonl"), "本文は不要");
+    const expected = { source: "codex", id: sampleId };
+    assert.deepEqual(await chat(codexSession), expected);
+    assert.deepEqual(await chat({ taskId, revision: 1 }), expected);
+    assert.equal(await chat(codexSession, main), null);
+    assert.equal(await chat({ ...codexSession, key: saved.row.sessions.find((s: { parent?: string }) => s.parent).key }), null);
+    await chat({ ...codexSession, url: "file:///sample" }, linked, "invalid");
+    await chat({ key: "last", source: "claude" }, linked, "invalid");
     assert.equal(saved.row.progress.task.verification.status, "partial");
     assert.equal(saved.row.progress.task.stage, "testing");
     const review = begin("claude");
@@ -340,6 +356,24 @@ test("T05・T06 画面なしで停止中の親子と報告を回収し、別の�
     hook("claude", "PostToolUse", { cwd: lab.main, agent_id: "child", tool_use_id: "check" });
     hook("claude", "Stop");
     await waitFor(async () => (await detail(main)).row.sessions.length === 2);
+    const claudeDir = join(lab.env.APPDATA, "Claude", "claude-code-sessions", "account", "org");
+    mkdirSync(claudeDir, { recursive: true });
+    const desktop = "20000000-0000-4000-8000-000000000002";
+    function metadata(id: string, isArchived: boolean) {
+      const sessionId = "local_" + id;
+      writeFileSync(join(claudeDir, sessionId + ".json"), JSON.stringify({ sessionId, cliSessionId: sampleId, isArchived }));
+    }
+    metadata(desktop, false);
+    const current = { taskId, revision: 2 };
+    assert.equal(await chat({ taskId, revision: 1 }, main), null);
+    assert.deepEqual(await chat(current, main), { source: "claude", id: desktop });
+    assert.deepEqual(await chat({ requestId: initial.requestId }, main), expected);
+    metadata(sampleId, false);
+    assert.equal(await chat(current, main), null);
+    metadata(sampleId, true);
+    assert.deepEqual(await chat({ requestId: "req_review" }, main), { source: "claude", id: desktop });
+    metadata(desktop, true);
+    assert.equal(await chat(current, main), null);
     assert.equal((await detail()).row.sessions.length, 3);
     const correction = { ...base, requestId: "req_correct", stage: "on_hold", next: "確認待ち" };
     const correct = (report: object, error?: string) => host.call("correct_report", { generation, taskId, report }, error);

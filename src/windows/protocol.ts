@@ -4,12 +4,18 @@ import { registration, update } from "../board/service.ts";
 import { memoCommand } from "../board/memos.ts";
 import { cleanupApproval } from "../board/removal.ts";
 import { association, historyKey } from "../progress/store.ts";
-import { boardReport, repositoryId, source, taskId, worktreeId } from "../contracts.ts";
+import { boardReport, repositoryId, requestId, source, taskId, worktreeId } from "../contracts.ts";
 import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation, type LocalDevice } from "./enrollment.ts";
 
-export const version = 11;
+export const version = 12;
+const chatTarget = z.union([
+  z.strictObject({ source, key: z.string().regex(/^[a-f0-9]{8}$/) }),
+  z.strictObject({ taskId, revision: z.int().positive() }),
+  z.strictObject({ requestId }),
+]);
+export type ChatTarget = z.infer<typeof chatTarget>;
 export const maxRequest = 32 * 1024;
 export const maxResponse = 4 * 1024 * 1024;
 const base = { version: z.literal(version), id: z.int().positive() };
@@ -46,6 +52,7 @@ export const request = z.discriminatedUnion("op", [
     generation, revision, project: repositoryId, patch: update, place: z.strictObject(location).optional(),
   }) }),
   z.strictObject({ ...base, op: z.literal("read_place"), args: z.strictObject({ generation, ...location }) }),
+  z.strictObject({ ...base, op: z.literal("open_chat"), args: z.strictObject({ generation, ...location, target: chatTarget }) }),
   z.strictObject({ ...base, op: z.literal("recheck_place"), args: z.strictObject({ generation, ...location }) }),
   z.strictObject({ ...base, op: z.literal("list_commits"), args: z.strictObject({ generation, scope, page }) }),
   z.strictObject({ ...base, op: z.literal("preview_integration"), args: z.union([
