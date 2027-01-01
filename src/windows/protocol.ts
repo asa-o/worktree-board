@@ -10,13 +10,20 @@ import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation, type LocalDevice } from "./enrollment.ts";
 
-export const version = 14;
+export const version = 15;
 const chatTarget = z.union([
   z.strictObject({ source, key: z.string().regex(/^[a-f0-9]{8}$/) }),
   z.strictObject({ taskId, revision: z.int().positive() }),
   z.strictObject({ requestId }),
 ]);
 export type ChatTarget = z.infer<typeof chatTarget>;
+const choice = z.string().regex(/^[a-f0-9]{64}$/).optional();
+export interface ChatChoices {
+  reason: "ended" | "missing" | "multiple" | "archived";
+  liveCount: number;
+  historyCount: number;
+  choices: { token: string; title: string; at: string | null }[];
+}
 export const maxRequest = 32 * 1024;
 export const maxResponse = 4 * 1024 * 1024;
 const base = { version: z.literal(version), id: z.int().positive() };
@@ -56,8 +63,8 @@ export const request = z.discriminatedUnion("op", [
   }) }),
   z.strictObject({ ...base, op: z.literal("read_place"), args: z.strictObject({ generation, ...location }) }),
   z.strictObject({ ...base, op: z.literal("open_chat"), args: z.union([
-    z.strictObject({ generation, ...location, target: chatTarget }),
-    z.strictObject({ generation, outside: z.uuid() }),
+    z.strictObject({ generation, ...location, target: chatTarget, choice }),
+    z.strictObject({ generation, outside: z.uuid(), choice }),
   ]) }),
   z.strictObject({ ...base, op: z.literal("recheck_place"), args: z.strictObject({ generation, ...location }) }),
   z.strictObject({ ...base, op: z.literal("list_commits"), args: z.strictObject({ generation, scope, page }) }),

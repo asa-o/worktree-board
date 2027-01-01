@@ -5,19 +5,19 @@ import { isWaiting } from "../../board/model.ts";
 import { clock, live, monthDay, notifications, products, sessionStates, stamp, states } from "../../ui/view.ts";
 import type { OutsideSession } from "../outside.ts";
 import type { Places } from "../protocol.ts";
-import { command } from "./monitor.ts";
+type OpenChat = (input: { generation: string; outside: string }) => Promise<void>;
 
 export function ongoing(s: OutsideSession) {
   return live(s) || isWaiting(s.state);
 }
 
-function SessionLine({ item, generation }: { item: OutsideSession; generation: string }) {
+function SessionLine({ item, generation, openChat }: { item: OutsideSession; generation: string; openChat: OpenChat }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function open() {
     setBusy(true);
     setError("");
-    try { await command("open_chat", { generation, outside: item.id }); }
+    try { await openChat({ generation, outside: item.id }); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -31,8 +31,8 @@ function SessionLine({ item, generation }: { item: OutsideSession; generation: s
   </div>;
 }
 
-export function Outside({ board, register, connect }: {
-  board: Places; register: (root: string) => void; connect: () => void;
+export function Outside({ board, register, connect, openChat }: {
+  board: Places; register: (root: string) => void; connect: () => void; openChat: OpenChat;
 }) {
   const [query, search] = useState("");
   const [onlyLive, filter] = useState(false);
@@ -74,7 +74,7 @@ export function Outside({ board, register, connect }: {
           {root ? <button className="secondary" onClick={() => register(root)}><Plus />プロジェクトに登録</button> :
             <small>Git 未検出</small>}
         </header>
-        {entries.map(item => <SessionLine key={item.id} item={item} generation={board.generation} />)}
+        {entries.map(item => <SessionLine key={item.id} item={item} generation={board.generation} openChat={openChat} />)}
       </section>;
     })}
     <p className="muted">最終通知から24時間以内の最大100件を表示します。監視を終了すると一覧は消えます。</p>

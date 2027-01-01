@@ -91,13 +91,22 @@ fn chat_url(data: &Value) -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn open_chat(monitor: State<'_, Monitor>, input: Value) -> Result<(), &'static str> {
+pub async fn open_chat(monitor: State<'_, Monitor>, input: Value) -> Result<Value, &'static str> {
+    let selecting = input.get("choice").is_some();
     let data = monitor.call("open_chat", input).await?;
-    let url = chat_url(&data).ok_or("この PC の履歴からチャットを特定できません。削除・保管やアカウントの切り替えを確認してください。")?;
+    if !selecting && data["choices"].is_array() {
+        return Ok(data);
+    }
+    let url = chat_url(&data).ok_or(if selecting {
+        "選んだチャットを再確認できません。候補を開き直してください。"
+    } else {
+        "この PC に一致するチャットが見つかりません。作業の更新や履歴の有無を確認してください。"
+    })?;
     open_url(
         &url,
         "デスクトップアプリを起動できません。インストールとリンクの関連付けを確認してください。",
-    )
+    )?;
+    Ok(Value::Null)
 }
 
 // 画面からパスや実行コマンドを受け取らず、設定本文も画面に渡さない。

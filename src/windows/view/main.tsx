@@ -21,7 +21,8 @@ import { deviceName } from "./sharedRows.ts";
 import { localPC, worktrees } from "./worktrees.ts";
 import { Sharing } from "./Sharing.tsx";
 import { placeOf } from "./location.ts";
-import type { Place, Places } from "../protocol.ts";
+import type { ChatChoices, Place, Places } from "../protocol.ts";
+import { ChatPicker, type Picker } from "./ChatPicker.tsx";
 import { Integration } from "./Integration.tsx";
 import { Outside, ongoing } from "./Outside.tsx";
 import { command, memoActions, operations, useMonitor, usePlace } from "./monitor.ts";
@@ -58,6 +59,11 @@ function App() {
   const [selected, choose] = useState<string | null>();
   const [tree, showTree] = useState(false);
   const [chatError, warnChat] = useState("");
+  const [picker, pickChat] = useState<Picker>();
+  async function openChat(input: object) {
+    const result = await command<ChatChoices | null>("open_chat", input);
+    if (result) pickChat({ ...result, select: choice => command<void>("open_chat", { ...input, choice }) });
+  }
   const [dialog, setDialog] = useState<"menu" | "add" | "settings" | "startup" | "sharing" | "diagnosis" | "agents" | null>(null);
   const [seenUpdate, setSeenUpdate] = useState("");
   const [memo, openMemo] = useState<{ scope: string; board: Places }>();
@@ -73,7 +79,7 @@ function App() {
   const [sharedOnly, setSharedOnly] = useState(false);
   const { board, status, error, refreshing, rescan, retry, reload, shared } = useMonitor(filters.history,
     () => { setSharedOnly(false); if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
-  const obscured = !!(dialog || memo || cleanup);
+  const obscured = !!(dialog || memo || cleanup || picker);
   const [registering, setRegistering] = useState(false);
   const unsaved = dirty || folderDrafts.size > 0 || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
   useLayoutEffect(() => { void invoke("set_unsaved", { dirty: unsaved }); }, [unsaved]);
@@ -252,7 +258,7 @@ function App() {
       <button aria-label="プロジェクトを追加" onClick={register}><Plus /></button>
       <button aria-label="プロジェクト設定" onClick={() => setDialog("settings")}><Settings2 /></button>
     </div>
-    {outside ? <Outside board={board} connect={() => setDialog("agents")} register={path => {
+    {outside ? <Outside board={board} openChat={openChat} connect={() => setDialog("agents")} register={path => {
       setFolder(path); setDialog("add");
     }} /> : inGraph ? <GitHistory key={board.generation + graphProject?.id} project={graphProject} wide={wide} read={read}
       obscured={obscured} register={register}
@@ -304,7 +310,7 @@ function App() {
         <Metrics filters={filters} view={view} filter={filter} />
       </div>
       <ChatActions.Provider value={{ warn: warnChat, open: (row, target) =>
-        command<void>("open_chat", { generation: board.generation, ...placeOf(row), target }) }}>
+        openChat({ generation: board.generation, ...placeOf(row), target }) }}>
       <div className={selected ? "content selected" : "content"}>
         <div className="panel list" inert={narrowDetail}>
           <Controls filters={filters} view={view} filter={filter}>
@@ -355,6 +361,7 @@ function App() {
       </div>
       </ChatActions.Provider>
     </main>}
+    {picker && <ChatPicker data={picker} close={() => pickChat(undefined)} />}
     {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
     {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}
     {settings && <ProjectSettings projects={board.projects} current={inGraph ? active ?? "" : localProject} busy={board.scanning} save={actions.edit}

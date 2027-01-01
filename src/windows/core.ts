@@ -260,8 +260,9 @@ async function run() {
           case "open_chat":
             if ("outside" in args) {
               const entry = outside.session(args.outside);
-              result = entry ? await bounded(resolveSession(db, entry.source, entry.session)) : null;
-            } else result = await bounded(resolveChat(db, checked(args), args.target));
+              result = entry ? await bounded(resolveSession(db, entry.source, entry.session, entry.cwd,
+                entry.kind === "session.ended" && entry.ordinal === 1, args.choice)) : null;
+            } else result = await bounded(resolveChat(db, checked(args), args.target, args.choice));
             break;
           case "recheck_place":
             checked(args);

@@ -20,11 +20,15 @@ Git があるフォルダでは「プロジェクトに登録」を押すと、�
 
 ![登録外の一覧。架空のアプリで Codex が処理中、Claude Code が承認要求。Git がない写真の整理も表示](docs/windows-outside.png)
 
-**0.2.1 から、手元の作業から Claude Desktop の Code または Codex Desktop で元のチャットを開けます。** 一覧の「処理中」「承認要求」「回答待ち」などをクリックすると、そのセッションに移ります。「実装中」などの作業段階からは、その版を報告したチャットを開きます。
+**手元の作業から Claude Desktop の Code または Codex Desktop で元のチャットを開けます。** 一覧の「処理中」「承認要求」「回答待ち」などをクリックすると、そのセッションに移ります。「実装中」などの作業段階からは、その版を報告したチャットを開きます。
 
 行のタイトルを選ぶと、詳細の「担当と稼働」で並行作業を個別に選べます。以前の担当者のチャットは「報告と引き継ぎ」から開けます。この PC の履歴と照合できるものが対象です。[開き方と制約](docs/windows-chat.md) ｜ [狭い画面の例](docs/windows-chat-narrow.png)
 
 ![架空の本棚プロジェクトの詳細。実装を報告した Claude Code と承認を待つ Codex のチャットを別々に開けます](docs/windows-chat.png)
+
+**0.2.4 では Claude の稼働情報から直接チャットを探せます。** 「登録外」も対象です。ID が一致しないときは、同じ作業場所の候補から題名と更新日時を確認して選べます。[照合できないとき](docs/windows-chat.md#履歴と照合できないとき) ｜ [狭い画面の例](docs/windows-chat-picker-narrow.png)
+
+![Claude の会話を特定できなかったときに、同じ作業場所の候補を選ぶ画面](docs/windows-chat-picker.png)
 
 **0.2.0 から、Windows PC 同士で直接共有します。** 同じ LAN または VPN 内で、相手を指定して接続します。Google ログインや Firebase の設定は不要です。旧 Windows 版とスマホからの閲覧には対応しません。[接続手順と制約](docs/windows-direct.md)
 

@@ -2,6 +2,8 @@
 
 [概要](../README.md) ｜ [製品仕様](specification.md) ｜ [連携仕様](automation.md) ｜ [保存とGit](architecture.md)
 
+**Windows 版 0.2.4**　Claude Desktop の稼働情報と以前のセッション ID を照合し、特定できない場合は同じ作業場所の候補を表示する。[開き方と検証結果](windows-chat.md)を参照。
+
 **Windows 版 0.2.3**　「登録外」でこの PC の未登録フォルダの稼働を確認し、Git リポジトリを登録できる。[表示範囲と検証結果](windows-w2.md#登録外の作業を確認する)を参照。
 
 **Windows 版 0.2.2**　インストール先が変わったときの一括更新と任意の起動時更新、メモ帳での設定編集に対応。[対象と検証結果](windows-w2.md#移動後の連携先を更新する)を参照。

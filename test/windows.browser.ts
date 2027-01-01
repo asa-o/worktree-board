@@ -173,7 +173,15 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     if (op === "apply_integration") return "控え.bak";
     if (["correct_report", "change_link", "change_question"].includes(op)) return;
     if (op === "read_place") return service.detail(input.id);
-    if (op === "open_chat") return;
+    if (op === "open_chat") {
+      if ("outside" in input && input.outside === "2" && !("choice" in input)) return {
+        reason: "missing", liveCount: 3, historyCount: 12,
+        choices: ["印刷プレビューの調整", "旅程を日ごとに並べ替える"].map((title, i) => ({
+          title, token: String(i).repeat(64), at: "2027-01-01T00:1" + (8 - i) + ":00.000Z",
+        })),
+      };
+      return;
+    }
     if (op === "list_commits") {
       const page = graphSample();
       if (input.scope?.head) page.commits[0]!.id = input.scope.head;
@@ -260,6 +268,25 @@ test("登録外のフォルダを広幅・狭幅で確認し、Git ルートを�
   await page.getByRole("button", { name: "チャットを開く" }).click();
   assert.deepEqual(calls.find(c => c.op === "open_chat")?.input, { generation: "a", outside: "3" });
   await page.getByRole("searchbox").fill("");
+    const claude = page.locator(".outside-session").filter({ hasText: "Claude" }).getByRole("button");
+    await claude.click();
+    const picker = page.getByRole("dialog", { name: "Claude のチャット" });
+    await picker.getByText("同じ作業場所の候補").waitFor();
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 860 });
+      await fits(page);
+      if (process.env.BOARD_PICKER_IMAGES === "1" && width !== 320) {
+        await page.screenshot({ path: "docs/windows-chat-picker" + (width === 390 ? "-narrow" : "") + ".png" });
+      }
+    }
+    await page.keyboard.press("Escape");
+    await picker.waitFor({ state: "hidden" });
+    assert.ok(!calls.some(c => c.op === "open_chat" && "choice" in c.input));
+    await claude.click();
+    await picker.getByRole("button", { name: /旅程を日ごとに/ }).click();
+    await picker.waitFor({ state: "hidden" });
+    assert.deepEqual(calls.find(c => c.op === "open_chat" && "choice" in c.input)?.input,
+      { generation: "a", outside: "2", choice: "1".repeat(64) });
   await register.click();
   assert.equal(await page.locator("input[name=path]").inputValue(), root);
   assert.ok(await page.getByLabel(/この PC のみ/).isChecked());

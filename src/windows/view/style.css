@@ -220,5 +220,15 @@
 .chat-action button { color: var(--teal); background: var(--mint); border-radius: 6px;
   font-size: 13px; font-weight: 600; min-height: 30px; padding: 4px 9px; gap: 5px; }
 .chat-action button svg { width: 14px; height: 14px; flex: none; }
+.chat-picker h3 { margin: 18px 0 4px; }
+.chat-picker p + p { margin-top: 10px; }
+.chat-picker > small, .chat-options small { display: block; color: var(--muted); margin-top: 5px; }
+.chat-picker > small { margin-top: 16px; }
+.chat-options { display: grid; gap: 7px; max-height: 44dvh; margin: 12px -5px 0; padding: 5px; overflow: auto; }
+.chat-options button { justify-content: space-between; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 8px; color: var(--teal); font-weight: 600; }
+.chat-options small { font-weight: 400; }
+.chat-options svg { flex: none; width: 16px; }
+.chat-options button:hover { background: var(--mint); }
 .chat-action button:hover { background: #d2f0e7; }
 .activity-item[title]:hover, .activity .stage[title]:hover { text-decoration: underline; text-underline-offset: 3px; }
