@@ -163,7 +163,7 @@ export function Work({ data, history, rows, nav, group, reset, now, offline, mot
           {select("change", "変更の有無", ["変更あり", "変更なし", "競合", "取得不可"].map(s => [s,s]))}
           {select("target", "比較先", targets.map(s => [s,s]))}
         </div>
-        <ListInfo count={match.length} total={pool.length} selected={f.kind} choose={kind => edit({ ...f, kind })} {...motion} />
+        <ListInfo count={match.length} total={pool.length} selected={f.kind} choose={kind => edit({ ...f, kind })} motion={motion} />
         <Labels />
         <div className="rows" aria-label="作業場所の一覧">
           {match.map(e => {

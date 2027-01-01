@@ -26,7 +26,7 @@ try {
   mkdirSync(profile);
   writeFileSync(join(profile, "board.sqlite.json"), JSON.stringify({ repositories: [{ path: lab.main }] }));
   execFileSync("pwsh.exe", ["-NoProfile", "-File", resolve("test/windows-host.ps1"), directory, lab.main], {
-    cwd: isolated ? lab.root : lab.cwd, windowsHide: true, stdio: "inherit", timeout: 90000,
+    cwd: isolated ? lab.root : lab.cwd, windowsHide: true, stdio: "inherit", timeout: 120000,
     env: { ...lab.env, WEBVIEW2_USER_DATA_FOLDER: join(lab.data, "webview"),
       PATH: lab.env.PATH.split(delimiter).filter(p => !existsSync(join(p, "node.exe"))).join(delimiter) },
   });

@@ -15,7 +15,7 @@ import { Override, type ProjectActions } from "./Projects.tsx";
 import { ActivityHistory, Sessions } from "./Activity.tsx";
 import { Progress, ProgressHistory, type ProgressActions } from "./Progress.tsx";
 import {
-  activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, isMain, isTargetBranch, latest, stamp, title, titleLabel,
+  activitySource, attention, branchName, changeText, comparisonLabel, comparisonState, isMain, isTargetBranch, latest, stamp, title, titleLabel, trackingText,
 } from "./view.ts";
 
 export function Result({ value }: { value: Snapshot }) {
@@ -142,11 +142,17 @@ function GitStatus({ row, project, busy, actions }: {
           <dt>比較先</dt><dd><code>{s.target ?? "未設定"}</code> {s.targetHead && <CopyValue value={s.targetHead} />}</dd>
           <Evidence integration={s.integration} />
         </>}
-        <dt>追跡参照</dt><dd>{s.target ? <>
+        {s.tracking ? <>
+          <dt>リモート</dt><dd className="tracking">
+            <code>{s.tracking.name}</code> {s.tracking.head && <CopyValue value={s.tracking.head} />}
+            <p><b>{trackingText(s.tracking)}</b></p>
+            <p>最後に取得した追跡参照との比較です。「再取得」ではリモートに接続しません。</p>
+          </dd>
+        </> : s.tracking === undefined && <><dt>追跡参照</dt><dd>{s.target ? <>
           <code>origin/{s.target}</code> {s.originHead ? <CopyValue value={s.originHead} /> : "未取得"}
           {comparisonState(s) === "reference" && s.originHead &&
             <p>{s.head === s.originHead ? "手元の追跡参照と先端が一致しています。" : "手元の追跡参照と先端が異なります。"}</p>}
-        </> : "未設定"}</dd>
+        </> : "未設定"}</dd></>}
       </dl>
       {s.base && s.branch !== s.base.target && <>
         <h3>本流への取り込み</h3>

@@ -178,6 +178,12 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     errors.push(op);
   });
   await page.addInitScript(() => {
+    const match = window.matchMedia.bind(window);
+    window.matchMedia = query => {
+      if (query.includes("prefers-reduced-motion")) throw new Error("Windows の動作軽減設定を参照しました");
+      return match(query);
+    };
+    localStorage.setItem("board.motion", "off");
     const callbacks: ((data: unknown) => void)[] = [];
     const handlers = new Map<string, number>();
     Object.assign(window, {
@@ -216,17 +222,84 @@ async function fits(page: Page) {
     [...document.querySelectorAll(".panel.list, .reader-notices, aside, dialog[open], .setting-panel")].every(e => e.scrollWidth <= e.clientWidth + 1));
 }
 
-test("T04 一覧の条件、背景通知、欠番、世代交代、IME、動きの軽減とキーボード操作", async t => {
+test("T04 メインのリモート追跡先と進み・遅れを一覧と詳細に表示する", async t => {
+  const { page, service, change } = await sample(t);
+  const main = service.list(false).rows.filter(r => r.snapshot.main);
+  const distances = [{ ahead: 2, behind: 1 }, { ahead: 3, behind: 0 }, { ahead: 0, behind: 4 }, { ahead: 0, behind: 0 }];
+  for (const [i, row] of main.entries()) {
+    const s = row.snapshot;
+    s.tracking = { name: i ? "origin/" + s.branch : "team/stable", head: i === 3 ? s.head : "b".repeat(40),
+      distance: distances[i]! };
+  }
+  await change("a", 2);
+  const rows = page.locator(".row .tracking");
+  await rows.nth(3).waitFor();
+  assert.equal(await rows.count(), 4);
+  await page.getByRole("button", { name: "メインのみ" }).click();
+  for (const label of ["2件進み・1件遅れ", "3件進み", "4件遅れ", "一致"]) {
+    assert.equal(await rows.filter({ hasText: label }).count(), 1);
+  }
+  const first = rows.filter({ hasText: "team/stable" });
+  await first.click();
+  const detail = page.locator("aside .tracking");
+  await detail.filter({ hasText: "team/stable" }).waitFor();
+  assert.match(await detail.innerText(), /2件進み・1件遅れ[\s\S]*最後に取得/);
+  await fits(page);
+  if (process.env.BOARD_TRACKING_IMAGES === "1") await page.screenshot({ path: "docs/windows-tracking.png" });
+  await page.getByRole("button", { name: "詳細を閉じる" }).click();
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 920 });
+    await fits(page);
+    if (width === 390 && process.env.BOARD_TRACKING_IMAGES === "1") await page.screenshot({ path: "docs/windows-tracking-narrow.png" });
+    await first.click();
+    await detail.filter({ hasText: "2件進み・1件遅れ" }).waitFor();
+    await fits(page);
+    await page.keyboard.press("Escape");
+    await page.locator(".row:focus").waitFor();
+  }
+  main[0]!.snapshot.tracking = { name: "team/" + "長い名前".repeat(25), head: null };
+  main[1]!.snapshot.tracking = { name: "origin/main", head: "a".repeat(40) };
+  delete main[2]!.snapshot.tracking;
+  await change("a", 3);
+  await rows.filter({ hasText: "未取得" }).waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.equal(await rows.filter({ hasText: "差分不明" }).count(), 1);
+  await fits(page);
+  await page.getByRole("searchbox").fill("origin/main 差分不明");
+  assert.equal(await rows.count(), 1);
+});
+
+test("T04 動作軽減が有効で旧設定がオフでも処理中と対応待ちを常に動かす", async t => {
+  const { page } = await sample(t, 1, "questions");
+  const working = page.locator(".row .working").first();
+  const waiting = page.locator(".row .waiting").first();
+  const frame = (el: Element) => {
+    const style = getComputedStyle(el, "::before");
+    return [style.animationName, style.transform, style.opacity];
+  };
+  for (const reducedMotion of ["reduce", "no-preference"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    assert.equal(await page.getByLabel("状態の動き").count(), 0);
+    const start = await working.evaluate(frame);
+    const pulse = await waiting.evaluate(frame);
+    assert.equal(start[0], "sweep");
+    assert.equal(pulse[0], "breathe");
+    await page.waitForTimeout(180);
+    assert.notEqual((await working.evaluate(frame))[1], start[1]);
+    assert.notEqual((await waiting.evaluate(frame))[2], pulse[2]);
+  }
+  await page.locator(".rail button").filter({ hasText: "作業履歴" }).click();
+  await page.locator('.desktop[data-motion="off"]').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem("board.motion")), "off");
+});
+
+test("T04 一覧の条件、背景通知、欠番、世代交代、IME とキーボード操作", async t => {
   const { page, service, change, calls } = await sample(t);
   const rows = page.locator("button.row");
   const search = page.getByRole("searchbox");
   await page.locator("aside h2").waitFor();
   assert.equal(await rows.count(), 104);
-  assert.equal(await page.locator(".desktop").getAttribute("data-motion"), "off");
   assert.match(await page.locator("aside").innerText(), /競合/);
-  await page.getByLabel("状態の動き").selectOption("on");
-  assert.equal(await page.locator(".desktop").getAttribute("data-motion"), "on");
-  await page.getByLabel("状態の動き").selectOption("auto");
   if (process.env.BOARD_WINDOWS_IMAGES === "1") await page.screenshot({ path: "docs/windows-w1.png" });
   await search.fill(keyword);
   await page.locator("aside h2").filter({ hasText: keyword }).waitFor();
@@ -706,6 +779,8 @@ test("T12・T13 全 PC の選択、前回値、時系列、2台の履歴、狭�
   await page.getByText("共有開始時", { exact: true }).waitFor();
   const rows = page.locator(".shared button.row");
   assert.equal(await rows.count(), 3);
+  assert.equal(await page.getByLabel("状態の動き").count(), 0);
+  assert.equal(await rows.locator(".working").evaluate(el => getComputedStyle(el, "::before").animationName), "sweep");
   assert.match(await page.locator(".metrics").innerText(), /稼働中\s*1/);
   assert.match(await rows.last().innerText(), /通信途絶（前回値）/);
   assert.equal(await page.getByRole("button", { name: /削除|再走査|訂正|メモ|履歴へ移す/ }).count(), 0);

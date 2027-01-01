@@ -135,9 +135,6 @@ button.tag.error { color: var(--warning); background: #fff0da; }
 .slash { margin-inline: 6px; color: #8497a3; }
 .actions { gap: 13px; flex: none; }
 .order-help svg, .row svg { width: 14px; height: 14px; }
-@media (prefers-reduced-motion: no-preference) {
-  .spin { animation: spin 2s linear infinite; }
-}
 @keyframes spin { to { transform: rotate(360deg); } }
 .metrics { display: grid; gap: 12px; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 20px; }
 .metrics button, .panel {

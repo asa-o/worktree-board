@@ -37,7 +37,7 @@ export const update = z.union([
 ]);
 
 export function boardService(db: DatabaseSync, config: Settings, git: Git = reader(),
-  options: { root?: string; now?: () => number; pickFolder?: (signal: AbortSignal) => Promise<string | null> } = {}) {
+  options: { root?: string; trackMain?: boolean; now?: () => number; pickFolder?: (signal: AbortSignal) => Promise<string | null> } = {}) {
   const now = options.now ?? Date.now;
   resolveSelfConflicts(db);
   resolveOccupiedReports(db);
@@ -325,7 +325,8 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
         previous.set(repo, new Map(state.rows.filter(r => r.projectId === project?.id && !r.archived)
           .map(r => [r.snapshot.path, r.snapshot])));
       }
-      const result = await scan(db, repos, { git, focus, previous, now: () => new Date(now()), ...(removed && { removed }) });
+      const result = await scan(db, repos, { git, focus, previous, trackMain: !!options.trackMain,
+        now: () => new Date(now()), ...(removed && { removed }) });
       initial = [];
       const before = state;
       reload(result.repositories.flatMap((r, i) => r.repositoryId && !r.issues.length && !focus.has(repos[i]!) ?
@@ -396,13 +397,13 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       const rows = state.rows.filter(row => row.projectId === project?.id && (!row.archived || row.archiveAction === "restore"));
       let changed = true;
       try {
-        const refs = await snapshot(git, repo.path);
+        const refs = await snapshot(git, repo.path, options.trackMain ? repo : undefined);
         const list = parseList(refs.list);
         changed = !!project?.issues.length || list.length !== rows.length || rows.some(({ snapshot: s, archived }) => {
           const entry = list.find(item => item.path === s.path);
           // 保管中もフォルダの復帰と登録の消失を検知する。残った登録だけで毎回全件走査しない。
           if (archived) return !entry?.prunable || (!s.worktreeId && (entry.branch !== s.branch || entry.head !== s.head));
-          return !entry || s.presence !== "registered" || targetChanged(s, refs.refs) || entry.head !== s.head ||
+          return !entry || s.presence !== "registered" || targetChanged(s, refs.refs, refs.tracking) || entry.head !== s.head ||
             entry.branch !== s.branch || entry.locked !== s.locked || entry.prunable !== s.prunable;
         });
       } catch { /* 通常の走査で取得失敗を記録する。 */ }

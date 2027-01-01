@@ -67,13 +67,14 @@ export function parseStatus(text: string) {
   return { head, branch, counts };
 }
 
-export function parseRefs(text: string) {
+export function parseRefs(text: string, upstreams?: Map<string, string>) {
   const refs = new Map<string, string>();
   for (const line of text.split("\n")) {
     if (!line) continue;
-    const [hash, ref] = line.split(" ");
+    const [hash, ref, upstream] = line.split(" ");
     if (!ref) invalid();
     refs.set(ref, oid.parse(hash));
+    if (upstream && ref.startsWith("refs/heads/")) upstreams?.set(ref.slice(11), upstream);
   }
   return refs;
 }

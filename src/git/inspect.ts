@@ -1,9 +1,9 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { safeSubject, type WorktreeId } from "../contracts.ts";
-import { comparator } from "./compare.ts";
+import { comparator, distanceTo } from "./compare.ts";
 import {
-  InspectionError, issueOf, type Discovery, type Inspection, type Issue, type Registration, type Repository,
+  InspectionError, issueOf, type Discovery, type Inspection, type Issue, type Registration, type Repository, type Tracking,
 } from "./model.ts";
 import { parseList, parseRefs, parseStatus } from "./parse.ts";
 import { read, type Git } from "./read.ts";
@@ -54,9 +54,13 @@ function pending(row: Inspection, issue: Issue) {
   if (!row.issues.includes(issue)) row.issues.push(issue);
 }
 
-export type Comparison = Pick<Inspection, "target" | "targetHead" | "originHead" | "base">;
+export type Comparison = Pick<Inspection, "target" | "targetHead" | "originHead" | "base" | "branch" | "tracking">;
 
-export function targetChanged(row: Comparison, refs: Map<string, string>) {
+export function targetChanged(row: Comparison, refs: Map<string, string>, tracking?: Map<string, Tracking | null>) {
+  if (tracking && row.branch) {
+    const next = tracking.get(row.branch);
+    if (row.tracking?.name !== next?.name || row.tracking?.head !== next?.head) return true;
+  }
   if (row.base && row.base.targetHead !== (refs.get("refs/heads/" + row.base.target) ?? null)) return true;
   if (!row.target) return false;
   return row.targetHead !== (refs.get("refs/heads/" + row.target) ?? null) ||
@@ -64,10 +68,10 @@ export function targetChanged(row: Comparison, refs: Map<string, string>) {
 }
 
 function unstable(row: Inspection, original: Registration, current: Registration | undefined,
-  refs: Map<string, string>) {
+  { refs, tracking }: Awaited<ReturnType<typeof snapshot>>) {
   if (row.issues.includes("unstable") || JSON.stringify(original) !== JSON.stringify(current)) return true;
   if (row.branch && !row.prunable && row.head !== (refs.get("refs/heads/" + row.branch) ?? null)) return true;
-  return targetChanged(row, refs);
+  return targetChanged(row, refs, tracking);
 }
 
 // 同じリポジトリの同じ走査内に限り、固定したコミットの情報を共有する。
@@ -176,10 +180,35 @@ async function inspectTree(git: Git, config: Repository, common: string, entry: 
   return row;
 }
 
-export async function snapshot(git: Git, cwd: string) {
+// 追跡先を優先する。上流が未設定のときだけ origin または唯一のリモートの同名枝を使う。
+// URL は取得せず、参照がまだない場合も設定されている名前を返す。
+async function trackingRefs(git: Git, cwd: string, list: string, repo: Repository,
+  refs: Map<string, string>, upstreams: Map<string, string>) {
+  const result = new Map<string, Tracking | null>();
+  let remotes: string[] | undefined;
+  for (const { main, bare, branch } of parseList(list)) {
+    if (!branch || bare || (!main && branch !== repo.target)) continue;
+    result.set(branch, null);
+    let ref = upstreams.get(branch);
+    if (!ref) {
+      remotes ??= (await read(git, cwd, "remote")).split("\n").filter(Boolean);
+      const remote = remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : null;
+      if (!remote) continue;
+      ref = "refs/remotes/" + remote + "/" + branch;
+    }
+    if (ref.startsWith("refs/remotes/")) result.set(branch, { name: ref.slice(13), head: refs.get(ref) ?? null });
+  }
+  return result;
+}
+
+export async function snapshot(git: Git, cwd: string, track?: Repository) {
   const list = await read(git, cwd, "worktree", "list", "--porcelain", "-z");
-  const refs = await read(git, cwd, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/", "refs/remotes/origin/");
-  return { list, refs: parseRefs(refs) };
+  const upstreams = new Map<string, string>();
+  const format = "--format=%(objectname) %(refname)" + (track ? " %(upstream)" : "");
+  const refs = parseRefs(await read(git, cwd, "for-each-ref", format, "refs/heads/",
+    track ? "refs/remotes/" : "refs/remotes/origin/"), upstreams);
+  const tracking = track && await trackingRefs(git, cwd, list, track, refs, upstreams);
+  return { list, refs, tracking };
 }
 
 async function parallel<T, R>(items: T[], processItem: (item: T) => Promise<R>): Promise<R[]> {
@@ -196,7 +225,7 @@ async function parallel<T, R>(items: T[], processItem: (item: T) => Promise<R>):
 }
 
 export async function discover(config: Repository, git: Git, lookup: Lookup, seen: Set<string>,
-  focus?: Set<string>, previous?: Map<string, Comparison>): Promise<Discovery> {
+  focus?: Set<string>, previous?: Map<string, Comparison>, trackMain = false): Promise<Discovery> {
   const result: Discovery = { config, commonDir: null, entries: [], candidates: [], issues: [], attempts: 0 };
   try {
     const cwd = canonical(config.path);
@@ -212,13 +241,13 @@ export async function discover(config: Repository, git: Git, lookup: Lookup, see
     seen.add(common);
     for (let attempt = 1; attempt <= 2; attempt++) {
       result.attempts = attempt;
-      const start = await snapshot(git, cwd);
+      const start = await snapshot(git, cwd, trackMain ? config : undefined);
       const all = parseList(start.list);
       // 指定場所に加え、同じ参照一覧で比較先の更新が分かった場所も再判定する。
       const paths = new Set(focus);
       if (focus?.size) for (const entry of all) {
         const prior = previous?.get(entry.path);
-        if (prior && targetChanged(prior, start.refs)) paths.add(entry.path);
+        if (prior && targetChanged(prior, start.refs, start.tracking)) paths.add(entry.path);
       }
       const selected = focus?.size ? all.filter(entry => paths.has(entry.path)) : undefined;
       // 優先走査中に対象が移動・消失したら、登録全体を照合し直す。
@@ -227,11 +256,22 @@ export async function discover(config: Repository, git: Git, lookup: Lookup, see
       const cache = commits(git, cwd, dirs[1] === "true", config);
       result.candidates = [...start.refs.keys()].filter(ref => ref.startsWith("refs/heads/")).map(ref => ref.slice(11));
       const rows = await parallel(registrations, entry => inspectTree(git, config, common, entry, start.refs, cache, lookup));
-      const end = await snapshot(git, cwd);
+      if (start.tracking) for (const row of rows) {
+        const remote = row.branch ? start.tracking.get(row.branch) : undefined;
+        if (remote === undefined) continue;
+        row.tracking = remote ? { ...remote } : null;
+        if (!row.head || !row.tracking?.head || (dirs[1] === "true" && row.head !== row.tracking.head)) continue;
+        try { row.tracking.distance = await distanceTo(git, cwd, row.head, row.tracking.head); }
+        catch (error) {
+          // 差分だけ不明。取り込みや変更数の判定には影響させない。
+          if (!(error instanceof InspectionError)) throw error;
+        }
+      }
+      const end = await snapshot(git, cwd, trackMain ? config : undefined);
       const current = new Map(parseList(end.list).map(entry => [entry.path, entry]));
       const affected = rows.filter((row, i) => {
         const original = registrations[i]!;
-        return unstable(row, original, current.get(original.path), end.refs);
+        return unstable(row, original, current.get(original.path), end);
       });
       const changed = start.list !== end.list || affected.length > 0;
       if (changed && attempt === 1) continue;
@@ -241,6 +281,7 @@ export async function discover(config: Repository, git: Git, lookup: Lookup, see
           row.changes = null;
           row.reachable = null;
           delete row.base;
+          delete row.tracking;
           pending(row, "unstable");
         }
       }

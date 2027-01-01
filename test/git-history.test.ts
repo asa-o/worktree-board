@@ -2,7 +2,44 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { join } from "node:path";
+import { scan } from "../src/git/scan.ts";
+import { InspectionError } from "../src/git/model.ts";
 import { gitLab } from "./git-lab.ts";
+
+test("G1 追跡先の変更を再照合し、取得失敗や浅い履歴の差分を0件にしない", async t => {
+  const { db, main, linked, head, git, run, commit, configs } = gitLab(t);
+  const repo = configs({ target: undefined })[0]!;
+  git(main, "remote", "add", "team", "https://example.invalid/sample.git");
+  const ref = "refs/remotes/team/main";
+  git(main, "update-ref", ref, head);
+  const tip = commit(main, "先行.txt");
+  const first = (await scan(db, [repo], { git: run, trackMain: true })).repositories[0]!;
+  const row = first.worktrees.find(w => w.main)!;
+  assert.equal(row.integration.reason, "no_target");
+  assert.deepEqual(row.tracking, { name: "team/main", head, distance: { ahead: 1, behind: 0 } });
+  git(main, "update-ref", ref, tip);
+  const focused = (await scan(db, [repo], { git: run, trackMain: true, focus: new Map([[repo, new Set([linked])]]),
+    previous: new Map([[repo, new Map([[main, row]])]]) })).repositories[0]!;
+  assert.deepEqual(focused.worktrees.find(w => w.main)?.tracking?.distance, { ahead: 0, behind: 0 });
+  git(main, "update-ref", ref, head);
+  const retry = (await scan(db, [repo], { trackMain: true, git: (cwd, args, mode) => {
+    if (args[0] === "rev-list") git(main, "update-ref", ref, tip);
+    return run(cwd, args, mode);
+  } })).repositories[0]!;
+  assert.equal(retry.attempts, 2);
+  assert.equal(retry.worktrees.find(w => w.main)?.tracking?.head, tip);
+  git(main, "update-ref", ref, head);
+  const failed = (await scan(db, [repo], { trackMain: true, git: (cwd, args, mode) => {
+    if (args[0] === "rev-list") throw new InspectionError("timeout");
+    return run(cwd, args, mode);
+  } })).repositories[0]!.worktrees.find(w => w.main)!;
+  assert.deepEqual(failed.tracking, { name: "team/main", head });
+  assert.equal(failed.integration.reason, "no_target");
+  assert.equal(failed.changes?.tracked, 0);
+  writeFileSync(join(main, ".git", "shallow"), tip + "\n");
+  const shallow = (await scan(db, [repo], { git: run, trackMain: true })).repositories[0]!;
+  assert.deepEqual(shallow.worktrees.find(w => w.main)?.tracking, { name: "team/main", head });
+});
 
 test("G1 既定の develop、機能の親、通常マージ・取り消し・早送りを区別する", async t => {
   const { main, linked, root, git, commit, check, head } = gitLab(t);

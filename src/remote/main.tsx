@@ -15,7 +15,7 @@ import { current as subscriptionInfo, message, serviceWorker } from "./notificat
 import { connection } from "../cloud-contract/notices.ts";
 import { first } from "./seen.ts";
 import { payload } from "../cloud-contract/push.ts";
-import "../ui/style.css";
+import "../ui/web.css";
 import "./viewer.css";
 
 function Board({ user, leave }: { user: User; leave: () => void }) {

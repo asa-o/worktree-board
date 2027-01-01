@@ -11,6 +11,49 @@ import { maxRequest, version } from "../src/windows/protocol.ts";
 
 import { message, start } from "./windows-client.ts";
 
+test("T03 メインの進み・遅れを追跡先と比較し、Git と取り込み判定を維持する", { timeout: 60000 }, async t => {
+  const { git, env, main, data, head, linked, commit } = gitLab(t);
+  const { call, settled, child, exit } = start(resolve("src-tauri/runtime/board-node.exe"), resolve("src-tauri/runtime/core.mjs"),
+    { cwd: data, env, windowsHide: true, timeout: 55000 });
+  try {
+    const { generation } = await call("hello");
+    await call("add_project", { generation, revision: 0, project: { path: main, target: "main" } });
+    assert.ok((await settled()).rows.every(r => !r.snapshot.tracking));
+    const before = () => [git(main, "show-ref"), ...["index", "HEAD", "config"].map(f => readFileSync(join(main, ".git", f)))];
+    async function rescan() {
+      const files = before();
+      await call("rescan");
+      const board = await settled();
+      assert.deepEqual(before(), files);
+      assert.ok(!JSON.stringify(board).includes("example.invalid"));
+      assert.equal(board.rows.find(r => !r.snapshot.main)?.snapshot.tracking, undefined);
+      const row = board.rows.find(r => r.snapshot.main)!.snapshot;
+      assert.equal(row.integration.state, "same");
+      return row;
+    }
+    git(main, "remote", "add", "origin", "https://example.invalid/sample.git");
+    assert.deepEqual((await rescan()).tracking, { name: "origin/main", head: null });
+    git(main, "update-ref", "refs/remotes/origin/main", head);
+    assert.deepEqual((await rescan()).tracking?.distance, { ahead: 0, behind: 0 });
+    const tip = commit(linked, "追加.txt");
+    git(main, "update-ref", "refs/remotes/origin/main", tip);
+    const behind = await rescan();
+    assert.deepEqual(behind.tracking?.distance, { ahead: 0, behind: 1 });
+    assert.equal(behind.gitChangedAt, null);
+    commit(main, "独自.txt");
+    commit(main, "別の変更.txt");
+    assert.deepEqual((await rescan()).tracking?.distance, { ahead: 2, behind: 1 });
+    git(main, "remote", "add", "team", "https://example.invalid/team.git");
+    git(main, "update-ref", "refs/remotes/team/stable", head);
+    git(main, "branch", "--set-upstream-to=team/stable", "main");
+    assert.deepEqual((await rescan()).tracking, { name: "team/stable", head, distance: { ahead: 2, behind: 0 } });
+    git(main, "update-ref", "-d", "refs/remotes/team/stable");
+    assert.deepEqual((await rescan()).tracking, { name: "team/stable", head: null });
+    await call("shutdown");
+    assert.equal((await exit)[0], 0);
+  } finally { child.kill(); }
+});
+
 test("T01 別の場所に配置した同梱版で Git を走査し、排他・再起動・通知・旧版との分離を確認する", { timeout: 45000 }, async t => {
   const lab = gitLab(t);
   const runtime = join(lab.data, "試作 アプリ", "runtime");

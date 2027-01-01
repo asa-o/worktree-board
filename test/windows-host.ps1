@@ -77,8 +77,13 @@ function Get-BoardPicker {
     if ($handle -ne [IntPtr]::Zero) { return [Windows.Automation.AutomationElement]::FromHandle($handle) }
 }
 function Invoke-BoardQuit {
-    if (![BoardTray]::Open($app.Id)) { throw 'トレイのメニューを開けません' }
-    Wait-BoardCondition { [BoardTray]::Find($app.Id, '#32768') -ne [IntPtr]::Zero } 'メニューがありません'
+    # 最大化・最小化の直後はフォーカスの移動でメニューが閉じることがある。
+    for ($i = 0; $i -lt 3; $i++) {
+        if (![BoardTray]::Open($app.Id)) { throw 'トレイのメニューを開けません' }
+        Start-Sleep -Milliseconds 450
+        if ([BoardTray]::Find($app.Id, '#32768') -ne [IntPtr]::Zero) { break }
+    }
+    if ($i -eq 3) { throw 'メニューがありません' }
     $menu = [Windows.Automation.AutomationElement]::FromHandle([BoardTray]::Find($app.Id, '#32768'))
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, '終了')
     $quit = $menu.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
@@ -154,6 +159,11 @@ try {
     if (!$second.WaitForExit(8000)) { throw '二重起動' }
     Wait-BoardCondition { Test-BoardText '監視中' } 'WebView2 で監視状態を確認できません'
     Wait-BoardCondition { Test-BoardText 'probe' } '一時 Git の作業場所が表示されません'
+    $transform = (Find-BoardWindow).GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern)
+    $transform.Resize(971, 662)
+    $transform.Move(42, 55)
+    $normal = (Find-BoardWindow).Current.BoundingRectangle
+    if ($normal.Width -ne 971 -or $normal.Height -ne 662) { throw 'ウィンドウのサイズ変更に失敗しました' }
     Invoke-BoardButton 'プロジェクトを追加'
     Wait-BoardCondition { Test-BoardText 'フォルダを選択' } '登録画面がありません'
     Invoke-BoardButton 'フォルダを選択'
@@ -257,6 +267,8 @@ try {
     if (!$app.WaitForExit(5000)) { throw '親が残留' }
     $app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
     Wait-BoardCondition { (Test-BoardText '監視中') -and (Test-BoardText 'probe') } '親の再起動失敗'
+    if ((Find-BoardWindow).Current.BoundingRectangle -ne $normal) { throw '再起動で位置またはサイズが変わりました' }
+    Write-Output 'T04 位置とサイズをトレイ格納・再起動後に復元'
     # 再起動後に選び直して「いいえ」を確認。隔離ビルドではその後にもう一度確認する。
     $buttons = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
     $probe = (Find-BoardWindow).FindAll($scope, $buttons) | Where-Object { $_.Current.Name -match '\bprobe\b' } | Select-Object -First 1
@@ -272,12 +284,38 @@ try {
         Confirm-BoardSampleRemoval
         Write-Output 'T08 再確認を経て一時 Git の追加ツリー 1 件だけを削除'
     }
+    $window = (Find-BoardWindow).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
+    $window.SetWindowVisualState([Windows.Automation.WindowVisualState]::Maximized)
+    Wait-BoardCondition { $window.Current.WindowVisualState -eq 'Maximized' } '最大化できません'
     $last = Find-BoardWorker
     $null = $last.Handle
     Invoke-BoardQuit
     if (!$app.WaitForExit(8000)) { throw '終了を選んでも本体が残留' }
     if (!$last.WaitForExit(3000)) { throw '通常終了後に監視が残留' }
     if ($app.ExitCode -ne 0 -or $last.ExitCode -ne 0) { throw "終了コード 本体 $($app.ExitCode) 監視 $($last.ExitCode)" }
+    $app = Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru -WindowStyle Hidden
+    Wait-BoardCondition {
+        [BoardTray]::Find($app.Id, 'tray_icon_app') -ne [IntPtr]::Zero -and @(Find-BoardWorker).Count -eq 1
+    } 'トレイ再起動失敗'
+    if (Find-BoardWindow) { throw '最大化の復元でトレイ起動中に画面が開きました' }
+    $second = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+    if (!$second.WaitForExit(8000)) { throw 'トレイ起動後の二重起動' }
+    Wait-BoardCondition { Find-BoardWindow } 'トレイ起動後に画面が開きません'
+    Wait-BoardCondition { Test-BoardText '監視中' } 'トレイ起動後に復元できません'
+    $window = (Find-BoardWindow).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
+    if ($window.Current.WindowVisualState -ne 'Maximized') { throw '最大化を復元できません' }
+    Write-Output 'T04 トレイからの再表示で最大化を復元'
+    $window.SetWindowVisualState([Windows.Automation.WindowVisualState]::Normal)
+    Wait-BoardCondition { (Find-BoardWindow).Current.BoundingRectangle -eq $normal } '最大化を戻すと位置またはサイズが異なります'
+    $window.SetWindowVisualState([Windows.Automation.WindowVisualState]::Minimized)
+    Invoke-BoardQuit
+    if (!$app.WaitForExit(8000)) { throw '最小化からの終了に失敗しました' }
+    $app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+    Wait-BoardCondition { Test-BoardText '監視中' } '最小化からの再起動失敗'
+    if ((Find-BoardWindow).Current.BoundingRectangle -ne $normal) { throw '最小化前の位置とサイズに戻りません' }
+    Write-Output 'T04 最大化と通常のサイズを復元し、最小化は引き継がない'
+    Invoke-BoardQuit
+    if (!$app.WaitForExit(8000)) { throw '再起動後に終了できません' }
     Write-Output 'T01 トレイ起動・二重起動・Git 表示・閉じる・子と親の再起動・終了を確認'
 } finally {
     foreach ($p in @($app, $second, $third)) {

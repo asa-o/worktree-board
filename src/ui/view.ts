@@ -3,7 +3,15 @@ import { type Board, type BoardRow, type Project } from "../board/model.ts";
 import { cleanupCandidate } from "../board/cleanup.ts";
 import type { ActivityEvent, Stage } from "../contracts.ts";
 import type { Reporter } from "../progress/model.ts";
+import type { Tracking } from "../git/model.ts";
 
+export function trackingText({ head, distance }: Tracking) {
+  if (!head) return "未取得";
+  if (!distance) return "差分不明";
+  const { ahead, behind } = distance;
+  if (!ahead && !behind) return "一致";
+  return [ahead && ahead + "件進み", behind && behind + "件遅れ"].filter(Boolean).join("・");
+}
 
 export const categories = ["すべて", "要確認", "稼働中", "取り込み待ち", "履歴内", "削除候補"] as const;
 export type Category = typeof categories[number];
@@ -79,6 +87,7 @@ function contains(row: BoardRow, project: Project, terms: string[]) {
     task?.title, task?.next, task?.taskId, task?.head, task && products[task.source], stages[task?.stage ?? "unreported"],
     task?.verification?.checked, task?.verification?.remaining, concern(row)[1],
     s.targetHead, s.base?.target, s.base?.targetHead, s.originHead, s.integration.firstIncluded, s.integration.mapped,
+    s.tracking?.name, s.tracking?.head, s.tracking && trackingText(s.tracking),
     isMain(s) ? "メイン" : "", comparisonLabel(s), attention(s, row.sessions),
     ...row.sessions.flatMap(a => [products[a.source], ...sessionStates(a).map(state => states[state])])].join(" "));
   return terms.every(term => text.includes(term));
