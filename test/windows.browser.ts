@@ -581,6 +581,13 @@ test("通常の一覧に手元と他の PC を一度ずつ表示し、PC・検�
   assert.equal(await rows.filter({ hasText: "旅程の並べ替え" }).count(), 0);
   assert.match(await rows.last().innerText(), /通信途絶（前回値）/);
   await remote.click();
+  const badge = remote.locator(".comparison .result.outside");
+  const background = (element: HTMLElement | SVGElement) => getComputedStyle(element).backgroundColor;
+  assert.equal(await badge.innerText(), "履歴外");
+  const highlight = await badge.evaluate(background);
+  assert.notEqual(highlight, "rgba(0, 0, 0, 0)");
+  assert.equal(await rows.filter({ hasText: "デスク（この PC）" }).locator(".comparison .result.outside").first().evaluate(background), highlight);
+  assert.notEqual(await rows.last().locator(".comparison .result.included").evaluate(background), highlight);
   await page.getByText("共有開始時", { exact: true }).waitFor();
   assert.match(await page.locator("aside").innerText(), /閲覧専用/);
   assert.equal(await page.locator("aside").getByRole("button", { name: /削除|訂正|メモ|履歴へ移す/ }).count(), 0);
@@ -629,6 +636,7 @@ test("通常の一覧で狭幅のPC切り替え、同名端末、前回値、失
     if (width === 390 && process.env.BOARD_PC_IMAGES === "1") await page.screenshot({ path: "docs/windows-pcs-narrow.png" });
     await pc.selectOption({ label: "ノート" });
     assert.equal(await rows.count(), 1);
+    await rows.locator(".comparison .result.outside").waitFor();
     await rows.first().click();
     await page.locator("aside h2").filter({ hasText: "旅程の印刷プレビュー" }).waitFor();
     await fits(page);
