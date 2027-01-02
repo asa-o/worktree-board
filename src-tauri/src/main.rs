@@ -54,6 +54,7 @@ board_command!(erase_records);
 board_command!(list_backups);
 board_command!(create_backup);
 board_command!(restore_backup);
+board_command!(cleanup_status);
 
 #[tauri::command]
 async fn rescan(monitor: State<'_, Monitor>) -> Result<Value, &'static str> {
@@ -136,6 +137,7 @@ fn main() {
             restore_backup,
             confirmation::preview_cleanup,
             confirmation::confirm_cleanup,
+            cleanup_status,
             confirmation::open_memo_link,
             confirmation::set_unsaved,
             folder::pick_folder,

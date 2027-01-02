@@ -35,7 +35,7 @@
           "allow-archive-place", "allow-set-inactivity", "allow-set-retention",
           "allow-preview-erasure", "allow-erase-records", "allow-list-backups",
           "allow-create-backup", "allow-restore-backup", "allow-preview-cleanup",
-          "allow-confirm-cleanup", "allow-open-memo-link", "allow-set-unsaved",
+          "allow-confirm-cleanup", "allow-cleanup-status", "allow-open-memo-link", "allow-set-unsaved",
           "allow-startup-status", "allow-change-startup"
         ]
       }]

@@ -34,6 +34,7 @@ fn main() {
         "restore_backup",
         "preview_cleanup",
         "confirm_cleanup",
+        "cleanup_status",
         "open_memo_link",
         "set_unsaved",
         "pick_folder",

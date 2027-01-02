@@ -72,7 +72,7 @@ export function inbox(db: DatabaseSync, root?: string) {
     }
   }
 
-  function collect(projects: Project[], now: number) {
+  function collect(projects: Project[], now: number, deferredReports?: ReadonlySet<RepositoryId>) {
     const discover = new Set<RepositoryId>();
     const changes = { changed: new Set<string>(), rescan: new Set<string>(), discover, reports: [] as string[] };
     if (!root) return changes;
@@ -96,7 +96,7 @@ export function inbox(db: DatabaseSync, root?: string) {
       status.pending = ready.length;
       status.overdue = ready.some(entry => (statSync(join(folder, entry.name), { throwIfNoEntry: false })?.mtimeMs ?? now) < now - 86_400_000);
       const stopped = new Set(projects.filter(p => !p.monitoring).map(p => p.id));
-      const owner = stopped.size ? db.prepare("SELECT repo_id FROM worktrees WHERE id=?") : undefined;
+      const owner = stopped.size || deferredReports?.size ? db.prepare("SELECT repo_id FROM worktrees WHERE id=?") : undefined;
       const events: ActivityEvent[] = [];
       const remove: string[] = [];
       for (const { name } of ready) {
@@ -105,7 +105,9 @@ export function inbox(db: DatabaseSync, root?: string) {
           if (owner) {
             try {
               const id = destination(envelope.parse(readFile(file, 16384)));
-              if (stopped.has(owner.get(id)?.repo_id as RepositoryId)) continue;
+              const repo = owner.get(id)?.repo_id as RepositoryId;
+              // 削除中も稼働通知は取り込み、対象プロジェクトの報告だけ再走査まで残す。
+              if (stopped.has(repo) || deferredReports?.has(repo)) continue;
             } catch { /* 検証と診断は報告処理で行う。 */ }
           }
           changes.reports.push(file);

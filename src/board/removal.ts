@@ -8,7 +8,7 @@ import { GitRemovalError } from "../git/read.ts";
 import { inspectRemoval, RemovalBlocked, removalState, removeBranch, removeTree } from "../git/remove.ts";
 import type { Git } from "../git/read.ts";
 import { historyKey } from "../progress/store.ts";
-import { cleanupBlocker, cleanupWarnings, integrated, type CleanupItem, type CleanupPreview, type CleanupResult } from "./cleanup.ts";
+import { cleanupBlocker, cleanupWarnings, integrated, type CleanupItem, type CleanupJob, type CleanupPreview, type CleanupResult } from "./cleanup.ts";
 import { historyActions } from "./history.ts";
 import type { Board, BoardRow } from "./model.ts";
 import { RequestError } from "./settings.ts";
@@ -133,7 +133,7 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
     return { items, confirmation };
   }
 
-  async function execute(input: unknown, refresh: (repos: Repository[], removed: Set<string>) => Promise<void>): Promise<CleanupResult> {
+  function prepare(input: unknown) {
     const { confirmation, branches, includeIgnored, allowWarnings, residual } = cleanupApproval.parse(input);
     const plan = plans.get(confirmation);
     if (!plan || plan.expires <= now()) throw new RequestError(409, "削除の確認が無効です。もう一度確認してください。");
@@ -142,10 +142,17 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
       throw new RequestError(400, "削除するブランチと確認項目を見直してください。");
     }
     plans.delete(confirmation);
+    return { targets: plan.targets, branches };
+  }
+
+  async function execute(plan: ReturnType<typeof prepare>, job: CleanupJob,
+    refresh: (repos: Repository[], removed: Set<string>) => Promise<void>): Promise<CleanupResult> {
     const repos = new Set<Repository>();
     const removed = new Set<string>();
     const results: CleanupResult["results"] = [];
     for (const { item, signature, historyKey } of plan.targets) {
+      job.phase = "checking";
+      job.completed = results.length;
       const id = item.id;
       const result: CleanupResult["results"][number] = { id, removed: false, branchRemoved: false, error: null };
       results.push(result);
@@ -157,6 +164,7 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
         if (!fresh.files || fresh.signature !== signature) {
           throw new RemovalBlocked("確認後に作業場所、ファイル、稼働状況または注意事項が変わりました。再確認してください。");
         }
+        job.phase = "removing";
         if ("entries" in fresh.files) {
           try {
             await removeResidual(fresh.repo, item.path, fresh.files);
@@ -190,7 +198,7 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
         }
         removed.add(id);
         result.removed = true;
-        if (branches.some(branch => branch === id)) {
+        if (plan.branches.some(branch => branch === id)) {
           await removeBranch(git, fresh.repo, fresh.snapshot, fresh.files);
           result.branchRemoved = true;
         }
@@ -198,9 +206,11 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
         result.error = (result.removed ? "ワークツリーは削除しました。ブランチは削除できませんでした。" : "") + message(error);
       }
     }
+    job.completed = results.length;
+    job.phase = "refreshing";
     try { await refresh([...repos], removed); }
     catch { return { results, refreshFailed: true }; }
     return { results, refreshFailed: false };
   }
-  return { preview, execute };
+  return { preview, prepare, execute };
 }

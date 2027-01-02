@@ -87,7 +87,7 @@ export function Row({ row, project, selected, choose, pc }: {
 
 export function PlaceRows({ view, history, candidates, selected, choose, picked, check, review }: {
   view: View; history: boolean; candidates: boolean; selected: string | null | undefined; choose: (id: string) => void;
-  picked: string[]; check: (ids: string[]) => void; review: () => void;
+  picked: string[]; check: (ids: string[]) => void; review: (() => void) | undefined;
 }) {
   return <>
     {candidates && view.rows.length > 0 && <CandidateBar ids={view.rows.map(row => row.id)} checked={picked} change={check}

@@ -228,6 +228,59 @@ test("未取り込みは個別・一括とも削除不可。枝を作っても�
   assert.equal(git(main, "rev-parse", "experiment"), tip);
 });
 
+test("削除を受け付けた後も一覧とメモを使え、結果を複数回取得しても再実行しない", async t => {
+  const { config, db, run, linked, id, mainId, git, commit, root, data, configs } = await cleanupLab(t);
+  const other = join(root, "別のプロジェクト");
+  git(root, "init", "-q", "-b", "main", other);
+  commit(other, "開始.txt");
+  config.save(configs({}, { path: other }));
+  const gate = Promise.withResolvers<void>();
+  const removing = Promise.withResolvers<void>();
+  const service = boardService(db, config, async (cwd, args, mode, input) => {
+    if (mode === "removal") { removing.resolve(); await gate.promise; }
+    return run(cwd, args, mode, input);
+  }, { root: data });
+  await service.rescan({});
+  const { confirmation } = await service.cleanup("preview", { mode: "single", ids: [id] });
+  const approval = { ...approve, confirmation };
+  const job = await service.cleanup("start", approval);
+  const key = { id: job.id };
+  try {
+    assert.equal(job.phase, "waiting");
+    assert.equal(job.total, 1);
+    assert.throws(() => service.cleanupStatus({ ...key, path: linked }));
+    await Promise.race([removing.promise, service.idle().then(() => assert.fail("削除を開始できませんでした"))]);
+    assert.equal(service.cleanupStatus(key).phase, "removing");
+    assert.ok(existsSync(linked));
+    assert.equal(service.detail(mainId).row.id, mainId);
+    assert.equal(service.memos.change(null, { action: "add", body: "削除中のメモ" })[0]?.body, "削除中のメモ");
+    const tip = commit(other, "追加.txt");
+    await service.rescan({});
+    assert.equal(service.list(false).rows.find(row => row.snapshot.path === other)?.snapshot.head, tip);
+    const pending = join(data, "inbox", "sample.report.ready");
+    const head = service.detail(mainId).row.snapshot.head;
+    publish(pending, { source: "codex", at: new Date().toISOString(), observedHead: head,
+      report: { worktreeId: mainId, head, create: true, expectedRevision: 0, requestId: "req_deferred_example",
+        title: "削除中の報告", stage: "implementing" } });
+    service.tick();
+    assert.ok(existsSync(pending));
+    await assert.rejects(service.cleanup("start", approval), /別の操作/);
+  } finally {
+    gate.resolve();
+    await service.idle();
+  }
+  service.tick();
+  await service.idle();
+  assert.equal(service.detail(mainId).row.progress?.task?.title, "削除中の報告");
+  const done = service.cleanupStatus(key);
+  assert.equal(done.phase, "done");
+  assert.equal(done.completed, 1);
+  assert.equal(done.result?.results[0]?.removed, true);
+  assert.deepEqual(service.cleanupStatus(key), done);
+  await assert.rejects(service.cleanup("start", approval), /無効/);
+  assert.equal(existsSync(linked), false);
+});
+
 test("操作を重ねて実行できず、削除後に枝が動いたらブランチだけ残して報告する", async t => {
   const { config, db, run, linked, main, id, git, commit } = await cleanupLab(t);
   const tip = commit(main, "追加.txt");

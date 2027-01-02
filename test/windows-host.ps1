@@ -133,6 +133,8 @@ function Confirm-BoardSampleRemoval {
         $lines -notcontains '同時に削除するローカルブランチ 0 件') { throw '一時 Git の対象と件数が一致しません' }
     $yes = $box.FindFirst($scope, [Windows.Automation.PropertyCondition]::new($id, '6'))
     $yes.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-BoardCondition { Test-BoardText '削除結果を見る' } '一覧に削除通知がありません'
+    Invoke-BoardButton '削除結果を見る'
     Wait-BoardCondition { Test-BoardText '作業フォルダを削除しました。' } '一時 Git の削除結果を確認できません'
 }
 function Measure-BoardUsage([string]$Label) {

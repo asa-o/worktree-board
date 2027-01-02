@@ -12,7 +12,7 @@ import { GitHistory, WorktreeGraph } from "../../ui/GitHistory.tsx";
 import { Controls, Empty, Metrics, PlaceRows, Row } from "../../ui/PlaceList.tsx";
 import { emptyRegistration, Modal, ProjectSettings, Registration } from "../../ui/Projects.tsx";
 import { clock, initial, loadFilters, stamp } from "../../ui/view.ts";
-import { Cleanup, type Selection } from "../../ui/Cleanup.tsx";
+import { useCleanup, type Selection } from "../../ui/Cleanup.tsx";
 import { MemoButton, Memos } from "../../ui/Memos.tsx";
 import { Storage } from "../../ui/Storage.tsx";
 import { Backups } from "./Backups.tsx";
@@ -69,7 +69,6 @@ function App() {
   const [memo, openMemo] = useState<{ scope: string; board: Places }>();
   const [dirty, setDirty] = useState(false);
   const [checked, check] = useState<string[]>([]);
-  const [cleanup, review] = useState<(Selection & { generation: string; places: Place[] })>();
   const [draft, setDraft] = useState(emptyRegistration);
   const [outside, showOutside] = useState(false);
   const [fromFolder, setFolder] = useState("");
@@ -79,6 +78,14 @@ function App() {
   const [sharedOnly, setSharedOnly] = useState(false);
   const { board, status, error, refreshing, rescan, retry, reload, shared } = useMonitor(filters.history,
     () => { setSharedOnly(false); if (!memo && !cleanup) setDialog(old => old && old !== "menu" ? old : "startup"); });
+  const { dialog: cleanup, review, notice, running } = useCleanup<Selection & { generation: string; places: Place[] }>({
+    preview: ({ generation, mode, historyKey, places }) => command("preview_cleanup", { generation, mode, historyKey, places }),
+    confirm: ({ generation }, approval) => command("confirm_cleanup", { generation, approval }),
+    status: ({ generation }, id) => command("cleanup_status", { generation, id }),
+  }, () => { check([]); if (!wide) choose(null); }, result => {
+    if (result?.results.some(r => r.removed && (r.id === selected || r.id === detail?.row.snapshot.worktreeId))) choose(undefined);
+    reload();
+  });
   const obscured = !!(dialog || memo || cleanup || picker);
   const [registering, setRegistering] = useState(false);
   const unsaved = dirty || folderDrafts.size > 0 || (dialog === "add" ? registering : Object.values(draft).some(Boolean));
@@ -291,6 +298,7 @@ function App() {
             </button>
           </div>
         </div>
+        {!narrowDetail && notice}
         {warning && <p className="notice warning" role="status">{warning}</p>}
         {board.agentUpdate && seenUpdate !== board.generation && <p className="notice" role="status">
           {board.agentUpdate === "updated" ? "連携先を更新しました。製品を開き直し、フックの信頼状態を確認してください。" :
@@ -332,16 +340,17 @@ function App() {
                   choose={() => { choose(item.key); showTree(false); }} />)}
             </div>
           </> : <PlaceRows view={view} history={filters.history} candidates={candidates} selected={selected} choose={choose}
-            picked={picked} check={check} review={() => review({ mode: "candidates", ids: picked, generation: board.generation,
+            picked={picked} check={check} review={running ? undefined : () => review({ mode: "candidates", ids: picked, generation: board.generation,
               places: view.rows.filter(r => picked.includes(r.id)).map(placeOf) })} />}
           {!view.items.length && <Empty board={board} filters={filters} register={register} hasShared={view.devices.size > 1}
             reset={() => filter({ ...initial, pc: "", history: filters.history })} />}
         </div>
-        {selected && (selected.startsWith("shared/") ? <SharedInspector key={selected} entry={remote}
+        {selected && (selected.startsWith("shared/") ? <SharedInspector key={selected} notice={notice} entry={remote}
           generation={board.generation} now={reader.now} name={remote ? pcName(remote.slot.pc) : ""}
           wide={wide} close={close} included={visible} tree={tree} showTree={showTree} /> :
         <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">
           {!wide && <button className="return-list" onClick={close}><ArrowLeft />一覧に戻る</button>}
+          {!wide && notice}
           <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined} memos={project &&
             <MemoButton compact open={() => openMemo({ scope: project.id, board })} />} />
           {!visible && <p className="notice" role="status">選択した作業場所は現在の表示条件から外れています。</p>}
@@ -350,7 +359,7 @@ function App() {
               <div hidden={inTree}>
                 <Inspector actions={actions} progress={progress} detail={detail} project={project} busy={board.scanning}
                   save={archive} moved={close}
-                  review={() => review({ mode: detail.residual ? "residual" : "single", ids: [detail.row.snapshot.worktreeId!], generation: board.generation,
+                  review={running ? undefined : () => review({ mode: detail.residual ? "residual" : "single", ids: [detail.row.snapshot.worktreeId!], generation: board.generation,
                     places: [{ ...placeOf(detail.row), id: detail.row.snapshot.worktreeId! }],
                     ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
                   resumed={id => { choose(id); showTree(false); filter({ history: false, pc: "", category: "すべて" }); }} />
@@ -373,15 +382,7 @@ function App() {
         <Backups generation={board.generation} revision={board.revision} />
       </>, 連携: <Integration key={board.generation} generation={board.generation} />,
         共有設定: <Sharing key={board.generation} board={board} />, 起動と診断: <Startup board={board} /> }} />}
-    {cleanup && <Cleanup selection={cleanup} close={() => review(undefined)} actions={{
-      preview: () => command("preview_cleanup", { generation: cleanup.generation, mode: cleanup.mode,
-        historyKey: cleanup.historyKey, places: cleanup.places }),
-      confirm: approval => command("confirm_cleanup", { generation: cleanup.generation, approval }),
-    }} finished={result => {
-      check([]);
-      if (!result || result.results.some(r => r.id === detail?.row.snapshot.worktreeId && r.removed)) choose(undefined);
-      reload();
-    }} />}
+    {cleanup}
   </div>;
   return <>{!sharedOnly && layout}{registration}{memos}<Shared key={board.generation} generation={board.generation}
     active={sharedOnly} reader={reader} wide={wide} back={() => setSharedOnly(false)} /></>;

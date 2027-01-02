@@ -41,6 +41,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   const opened = Promise.withResolvers<object>();
   const calls: { op: string; input: object }[] = [];
   const outside: OutsideSession[] = [];
+  const cleanup = { phase: "cancel", ids: [] as string[] };
   const agents = { state: "add", result: "saved", automatic: false, update: "" };
   const samplePeer = { pc: "10000000-0000-4000-8000-000000000002", name: "ノート", status: "接続済み",
     fingerprint: "437B2185 D804821A 5ACF1760 8B82A0FE 477FC9C1 6F2034A0 B8095295 618370AC",
@@ -139,6 +140,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
     }
     if (op === "restore_backup") return { dir: "D:/架空/復旧先" };
     if (op === "set_inactivity" || op === "set_retention" || op === "archive_task") return;
+    if (op === "preview_cleanup") cleanup.ids = input.places.map(p => p.id);
     if (op === "preview_cleanup") return {
       confirmation: "sample", items: input.places.map(p => {
         const row = service.detail(p.id).row;
@@ -147,7 +149,13 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
           blocked: null, sessions: [], canDeleteBranch: true };
       }),
     };
-    if (op === "confirm_cleanup") return null;
+    if (op === "confirm_cleanup" || op === "cleanup_status") {
+      if (cleanup.phase === "cancel") return null;
+      const total = cleanup.ids.length;
+      const done = cleanup.phase === "done";
+      return { id: "sample", total, phase: cleanup.phase, completed: done ? total : 0,
+        ...(done && { result: { results: cleanup.ids.map(id => ({ id, removed: true, branchRemoved: false, error: null })), refreshFailed: false } }) };
+    }
     if (op === "open_integration") return;
     if (op === "auto_relocate" && "enabled" in input) { agents.automatic = !!input.enabled; return; }
     if (op === "preview_integration" && "connect" in input) {
@@ -228,12 +236,12 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
   await page.goto("https://tauri.localhost/");
   await page.getByRole("searchbox").waitFor();
   assert.equal(await page.evaluate(() => devicePixelRatio), zoom);
-  return { page, calls, service, emit, change, shared, sharing, agents, outside, opened: opened.promise };
+  return { page, calls, service, emit, change, shared, sharing, agents, outside, cleanup, opened: opened.promise };
 }
 
 async function fits(page: Page) {
   await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth &&
-    [...document.querySelectorAll(".panel.list, .reader-notices, aside, dialog[open], .setting-panel")].every(e => e.scrollWidth <= e.clientWidth + 1));
+    [...document.querySelectorAll(".panel.list, .reader-notices, .cleanup-notice, aside, dialog[open], .setting-panel")].every(e => e.scrollWidth <= e.clientWidth + 1));
 }
 
 test("登録外のフォルダを広幅・狭幅で確認し、Git ルートを引き継いで登録する", async t => {
@@ -770,6 +778,62 @@ test("T07 全体とプロジェクトのメモ、変換中の入力・監視停�
     await page.setViewportSize({ width, height: 840 });
     await fits(page);
   }
+});
+
+test("T08 裏で削除中も検索とメモを使え、完了時に入力や焦点を奪わない", async t => {
+  const { page, cleanup, calls } = await sample(t, 1, "completed");
+  await page.locator(".metrics").getByText("削除候補").click();
+  const picks = page.locator(".candidate-row input");
+  await picks.first().check();
+  await picks.nth(1).check();
+  const review = page.getByText("削除内容を確認");
+  await review.click();
+  await page.getByLabel(/Git で無視/).check();
+  await page.getByLabel(/注意事項がある/).check();
+  cleanup.phase = "checking";
+  await page.getByText("2件を削除する").click();
+  const notice = page.locator(".cleanup-notice");
+  await notice.getByText(/削除前の再確認中/).waitFor();
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  await picks.first().check();
+  assert.ok(await review.isDisabled());
+  await picks.first().uncheck();
+  const search = page.getByRole("searchbox");
+  await search.fill("該当なし");
+  assert.equal(await picks.count(), 0);
+  await search.clear();
+  cleanup.phase = "removing";
+  await notice.getByText(/削除中/).waitFor();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await fits(page);
+    if (width === 390) {
+      await page.getByText("一覧に戻る", { exact: true }).click();
+      await page.locator("aside.inspector").waitFor({ state: "hidden" });
+    }
+    await notice.getByText(/削除中/).waitFor();
+    if (process.env.BOARD_CLEANUP_IMAGES === "1" && width !== 320)
+      await page.screenshot({ path: "docs/cleanup-progress-" + width + ".png" });
+  }
+  await page.setViewportSize({ width: 1440, height: 840 });
+  await page.getByRole("button", { name: "メモ", exact: true }).click();
+  const draft = page.getByLabel("新しいメモ");
+  await draft.fill("次に確認すること");
+  await draft.press("Control+Enter");
+  await page.locator(".memo-item").waitFor();
+  await draft.fill("書きかけ");
+  cleanup.phase = "done";
+  await notice.getByText("削除結果を見る").waitFor();
+  assert.ok(await draft.evaluate(el => el.matches(":focus")));
+  assert.equal(await draft.inputValue(), "書きかけ");
+  assert.equal(calls.filter(c => c.op === "confirm_cleanup").length, 1);
+  await draft.clear();
+  await page.keyboard.press("Escape");
+  await notice.getByText("削除結果を見る").click();
+  await page.locator(".cleanup").getByText("ワークツリー 2件を削除").waitFor();
+  await page.keyboard.press("Escape");
+  await notice.getByLabel("削除通知を閉じる").click();
+  await notice.waitFor({ state: "hidden" });
 });
 
 test("T08 削除候補の選択と解除、無視ファイルと枝の選択、Windows 確認での取り消し", async t => {

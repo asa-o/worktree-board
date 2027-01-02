@@ -172,7 +172,7 @@ function GitStatus({ row, project, busy, actions }: {
 
 export function Inspector({ detail, project, busy, actions, progress, save, resumed, review, moved }: {
   detail: Detail; project: Project; busy: boolean; actions: ProjectActions;
-  progress: ProgressActions; save?: ArchivePlace; resumed: (id: string) => void; review?: () => void; moved?: () => void;
+  progress: ProgressActions; save?: ArchivePlace; resumed: (id: string) => void; review?: (() => void) | undefined; moved?: () => void;
 }) {
   const { row } = detail;
   const { snapshot: s, archived } = row;

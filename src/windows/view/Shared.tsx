@@ -245,12 +245,14 @@ export function SharedRow({ entry, name, selected, choose }: {
   </ListRow>;
 }
 
-export function SharedInspector({ entry, generation, now, name, wide, close, included, tree, showTree }: {
+export function SharedInspector({ entry, generation, now, name, wide, close, included, tree, showTree, notice }: {
+  notice?: React.ReactNode;
   entry: Entry | undefined; generation: string; now: number; name: string; wide: boolean;
   close: () => void; included: boolean; tree: boolean; showTree: (tree: boolean) => void;
 }) {
   return <aside className="panel inspector" aria-label="作業場所の詳細">
     {!wide && <button className="return-list" onClick={close}><ArrowLeft />一覧に戻る</button>}
+    {!wide && notice}
     <div className="inspector-head"><span>{entry && <><ProjectMark project={{ name: entry.slot.project }} />
       {entry.slot.project}　/　{name}</>}</span>
       <button className="icon" aria-label="詳細を閉じる" onClick={close}><X /></button></div>

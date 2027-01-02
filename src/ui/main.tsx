@@ -21,7 +21,7 @@ import {
 } from "./view.ts";
 import "./web.css";
 import { MemoButton, Memos } from "./Memos.tsx";
-import { Cleanup, type Selection } from "./Cleanup.tsx";
+import { useCleanup, type Selection } from "./Cleanup.tsx";
 import { Controls, Empty, Metrics, PlaceRows, type Filter, type View } from "./PlaceList.tsx";
 
 const readCommits: ReadCommits = (scope, offset, _, signal) =>
@@ -101,13 +101,20 @@ function App() {
   const [dialog, setDialog] = useState<"register" | "settings" | "sharing" | null>(null);
   const [draft, setDraft] = useState(emptyRegistration);
   const [memoScope, openMemos] = useState<string | null>(null);
-  const [cleanup, review] = useState<Selection | null>(null);
   const [checked, check] = useState<string[]>([]);
   const [diagnosis, showDiagnosis] = useState(false);
   const [message, setMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const previousFilters = useRef(filters);
   const { board, detail, error, detailError, save, refresh } = useBoard(filters.history, graphId === null ? selected ?? null : null);
+  const { dialog: cleanup, review, notice, running } = useCleanup<Selection>({
+    preview: (input, signal) => api("cleanup/preview", input, "POST", signal),
+    confirm: (_, approval) => api("cleanup/remove", approval),
+    status: (_, id) => api("cleanup/status", { id }),
+  }, () => { check([]); if (!wide) choose(null); }, result => {
+    if (result?.results.some(r => r.removed && (r.id === selected || r.id === detail?.row.snapshot.worktreeId))) choose(undefined);
+    refresh();
+  });
   const motion = useMotion(!!board, animateOnOpen);
   const view = board && select(board, filters);
   const candidates = !filters.history && filters.category === "削除候補";
@@ -167,6 +174,7 @@ function App() {
   const canSwitch = !filters.history && project?.monitoring && snapshot && !snapshot.bare && !detail?.row.archived;
   const inTree = !!canSwitch && tree;
   const inspector = selected && <>
+    {!wide && notice}
     <InspectorHead project={project} close={close} tree={inTree} switchView={canSwitch ? showTree : undefined}
       memos={project && <MemoButton compact open={() => openMemos(project.id)} />} />
     {detailError ? <p className="warning">{detailError}</p> : detail && project ? <>
@@ -182,7 +190,7 @@ function App() {
             question: (id, input) => save("worktrees/" + id + "/question", input),
           }}
           moved={close}
-          review={() => review({ mode: detail.residual ? "residual" : "single", ids: [detail.row.snapshot.worktreeId!],
+          review={running ? undefined : () => review({ mode: detail.residual ? "residual" : "single", ids: [detail.row.snapshot.worktreeId!],
             ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
           resumed={id => { choose(id); showTree(false); filter({ history: false, category: "すべて" }); }} />
       </div>
@@ -220,6 +228,7 @@ function App() {
             <RefreshCw className={refreshing ? "spin" : ""} />再取得</button>
         </div>
       </div>
+      {(wide || !selected) && notice}
       {warning && <p className="notice warning" role="status">{warning}</p>}
       <Metrics filters={filters} view={view} filter={filter} />
       <div className={selected ? "content selected" : "content"}>
@@ -228,7 +237,7 @@ function App() {
           <ListInfo motion={motion} history={filters.history} count={view.rows.length} total={view.counts[0]!}
             selected={filters.scope} choose={scope => filter({ scope })} />
           <PlaceRows view={view} history={filters.history} candidates={candidates} selected={selected} choose={choose}
-            picked={picked} check={check} review={() => review({ mode: "candidates", ids: picked })} />
+            picked={picked} check={check} review={running ? undefined : () => review({ mode: "candidates", ids: picked })} />
           {!view.rows.length && <Empty board={board} filters={filters} register={register}
             reset={() => filter({ ...initial, history: filters.history })} />}
         </div>
@@ -248,14 +257,7 @@ function App() {
       list: (id, signal) => api(id ? "memos/" + id : "memos", undefined, "GET", signal),
       change: (id, input) => api(id ? "memos/" + id : "memos", input),
     }} />}
-    {cleanup && <Cleanup selection={cleanup} actions={{
-      preview: (input, signal) => api("cleanup/preview", input, "POST", signal),
-      confirm: input => api("cleanup/remove", input),
-    }} close={() => review(null)} finished={result => {
-      check([]);
-      if (!result || result.results.some(r => r.id === detail?.row.snapshot.worktreeId && r.removed)) choose(undefined);
-      refresh();
-    }} />}
+    {cleanup}
   </div>;
 }
 

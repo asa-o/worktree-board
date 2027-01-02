@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CheckCircle2, FolderMinus, LoaderCircle, Trash2, TriangleAlert, X } from "lucide-react";
-import type { CleanupPreview, CleanupResult } from "../board/cleanup.ts";
+import type { CleanupJob, CleanupPreview, CleanupResult } from "../board/cleanup.ts";
 import { Modal } from "./Projects.tsx";
 import { products, stages, states } from "./view.ts";
 import "./cleanup.css";
@@ -12,7 +12,7 @@ export interface Selection {
 }
 
 export function CandidateBar({ ids, checked, change, review }: {
-  ids: string[]; checked: string[]; change: (ids: string[]) => void; review: () => void;
+  ids: string[]; checked: string[]; change: (ids: string[]) => void; review: (() => void) | undefined;
 }) {
   const all = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -25,7 +25,7 @@ export function CandidateBar({ ids, checked, change, review }: {
         onChange={event => change(event.target.checked ? ids : [])} />表示中のすべてを選択
     </label>
     <span role="status">{checked.length}件選択{ids.length > 100 && "（上限100件）"}</span>
-    <button className="secondary" disabled={!checked.length} onClick={review}><FolderMinus />削除内容を確認</button>
+    <button className="secondary" disabled={!review || !checked.length} onClick={review}><FolderMinus />削除内容を確認</button>
   </div>;
 }
 
@@ -34,31 +34,97 @@ function size(bytes: number) {
   return (bytes / 1024 ** i).toLocaleString("ja-JP", { maximumFractionDigits: 1 }) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][i];
 }
 
-export interface CleanupActions {
-  preview: (selection: Selection, signal: AbortSignal) => Promise<CleanupPreview>;
-  confirm: (approval: { confirmation: string; branches: string[]; includeIgnored: boolean; allowWarnings: boolean; residual?: boolean }) =>
-    Promise<CleanupResult | null>;
+interface CleanupActions<S extends Selection> {
+  preview: (selection: S, signal: AbortSignal) => Promise<CleanupPreview>;
+  confirm: (selection: S, approval: { confirmation: string; branches: string[]; includeIgnored: boolean; allowWarnings: boolean; residual?: boolean }) =>
+    Promise<CleanupJob | null>;
+  status: (selection: S, id: string) => Promise<CleanupJob>;
 }
 
-export function Cleanup({ selection, close, finished, actions }: {
-  actions: CleanupActions;
-  selection: Selection; close: () => void; finished: (result?: CleanupResult) => void;
+interface Tracked<S> { selection: S; preview: CleanupPreview; job: CleanupJob }
+
+export function useCleanup<S extends Selection>(actions: CleanupActions<S>, started: () => void,
+  finished: (result?: CleanupResult) => void) {
+  const [selection, review] = useState<S>();
+  const [tracked, track] = useState<Tracked<S>>();
+  const [details, open] = useState(false);
+  const job = tracked?.job;
+  const running = !!job && job.phase !== "done" && job.phase !== "failed";
+  const read = useEffectEvent(actions.status);
+  const finish = useEffectEvent(finished);
+  const target = tracked?.selection;
+  const id = job?.id;
+  useEffect(() => {
+    if (!running || !target || !id) return;
+    let active = true, errors = 0;
+    async function poll(selection: S, id: string) {
+      let next: CleanupJob;
+      try {
+        next = await read(selection, id);
+        errors = 0;
+      } catch {
+        if (!active) return;
+        if (++errors < 3) { timer = window.setTimeout(() => poll(selection, id), 1500); return; }
+        track(old => old && { ...old, job: { ...old.job, phase: "failed" } });
+        finish();
+        return;
+      }
+      if (!active) return;
+      track(old => !old || (old.job.phase === next.phase && old.job.completed === next.completed) ? old : { ...old, job: next });
+      if (next.phase === "done" || next.phase === "failed") finish(next.result);
+      else timer = window.setTimeout(() => poll(selection, id), 700);
+    }
+    let timer = window.setTimeout(() => poll(target, id), 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [id, target, running]);
+
+  const current = details ? tracked?.selection : selection;
+  const dialog = current && <Cleanup selection={current} actions={actions}
+    outcome={details ? tracked : undefined} close={() => { review(undefined); open(false); }}
+    accepted={(preview, job) => {
+      track({ selection: current, preview, job });
+      review(undefined);
+      started();
+    }} />;
+  const notice = job && <CleanupNotice job={job} show={() => open(true)} dismiss={() => track(undefined)} />;
+  return { dialog, notice, review, running };
+}
+
+function CleanupNotice({ job, show, dismiss }: { job: CleanupJob; show: () => void; dismiss: () => void }) {
+  const { result, phase, completed, total } = job;
+  const deleted = result?.results.filter(r => r.removed).length ?? 0;
+  const problem = phase === "failed" || result?.refreshFailed || result?.results.some(r => r.error || !r.removed);
+  const labels = { waiting: "削除待ち", checking: "削除前の再確認中", removing: "削除中", refreshing: "一覧を更新中" };
+  return <div className={problem ? "cleanup-notice caution" : "cleanup-notice"}>
+    <span role="status">
+      {phase === "failed" ? <><TriangleAlert />削除結果が不明です。再取得してください。</> :
+        phase === "done" ? <>{problem ? <TriangleAlert /> : <CheckCircle2 />}{deleted}件を削除{problem && "・要確認"}</> :
+        <><LoaderCircle className="spin" />{labels[phase]}<span>{phase === "waiting" || phase === "refreshing" ? completed : completed + 1} / {total}件</span></>}
+    </span>
+    {result && <button onClick={show}>削除結果を見る</button>}
+    {(result || phase === "failed") && <button className="icon" aria-label="削除通知を閉じる" onClick={dismiss}><X /></button>}
+  </div>;
+}
+
+function Cleanup<S extends Selection>({ selection, close, accepted, actions, outcome }: {
+  actions: CleanupActions<S>; selection: S; close: () => void;
+  outcome: Tracked<S> | undefined; accepted: (preview: CleanupPreview, job: CleanupJob) => void;
 }) {
-  const [preview, show] = useState<CleanupPreview>();
+  const [preview, show] = useState<CleanupPreview | undefined>(outcome?.preview);
   const [error, warn] = useState("");
-  const [result, done] = useState<CleanupResult>();
+  const result = outcome?.job.result;
   const [branches, setBranches] = useState<string[]>([]);
   const [includeIgnored, allowIgnored] = useState(false);
   const [allowWarnings, setAllowWarnings] = useState(false);
   const [busy, lock] = useState(false);
   const inspect = useEffectEvent(actions.preview);
-  const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (outcome) return;
     const controller = new AbortController();
     inspect(selection, controller.signal)
       .then(data => { if (!controller.signal.aborted) show(data); }).catch(e => { if (!controller.signal.aborted) warn(e.message); });
     return () => controller.abort();
-  }, [selection]);
+  }, [selection, outcome]);
   const items = preview?.items ?? [];
   const eligible = items.filter(item => !item.blocked);
   const bytes = eligible.reduce((total, item) => total + (item.bytes ?? 0), 0);
@@ -76,18 +142,15 @@ export function Cleanup({ selection, close, finished, actions }: {
     if (!allowed || !preview?.confirmation || busy) return;
     lock(true);
     try {
-      const outcome = await actions.confirm({
+      const job = await actions.confirm(selection, {
         confirmation: preview.confirmation, branches, includeIgnored, allowWarnings, ...(residual && { residual: true }),
       });
-      if (!outcome) { close(); return; }
-      done(outcome);
-      finished(outcome);
+      if (!job) { close(); return; }
+      accepted(preview, job);
     } catch (e) {
       warn((e as Error).message + " 処理結果は一覧を再取得して確認してください。");
-      finished();
     } finally {
       lock(false);
-      content.current?.scrollTo(0, 0);
     }
   }
 
@@ -96,7 +159,7 @@ export function Cleanup({ selection, close, finished, actions }: {
       <h2><FolderMinus />{result ? "削除結果" : residual ? "残ったフォルダの削除" : "ワークツリーの削除"}</h2>
       <button className="icon" aria-label="閉じる" onClick={dismiss} disabled={busy}><X /></button>
     </header>
-    <div className="cleanup-body" ref={content}>
+    <div className="cleanup-body">
       {error && <p className="warning" role="alert">{error}</p>}
       {!preview && !error && <p role="status"><LoaderCircle className="spin" /> {selection.ids.length}件の登録とファイルを確認中…</p>}
       {preview && !error && <>
@@ -154,7 +217,7 @@ export function Cleanup({ selection, close, finished, actions }: {
     <footer>
       <button className="secondary" disabled={busy} onClick={dismiss}>{result || error || (preview && !eligible.length) ? "閉じる" : "キャンセル"}</button>
       {!result && !error && !!eligible.length && <button className="danger" disabled={busy || !allowed} onClick={remove}>
-        {busy ? <><LoaderCircle className="spin" />削除中…</> : <><Trash2 />{residual ? "残ったフォルダを削除する" : eligible.length + "件を削除する"}</>}
+        {busy ? <><LoaderCircle className="spin" />確認中…</> : <><Trash2 />{residual ? "残ったフォルダを削除する" : eligible.length + "件を削除する"}</>}
       </button>}
     </footer>
   </Modal>;

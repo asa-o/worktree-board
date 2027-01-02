@@ -252,7 +252,10 @@ async function run() {
             break;
           }
           case "confirm_cleanup":
-            result = await service.cleanup("remove", args.approval);
+            result = await service.cleanup("start", args.approval);
+            break;
+          case "cleanup_status":
+            result = service.cleanupStatus({ id: args.id });
             break;
           case "read_place":
             result = checked(args);

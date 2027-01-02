@@ -1,3 +1,32 @@
+.cleanup-notice {
+  position: sticky;
+  top: 6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 34px;
+  margin: -6px 0 12px auto;
+  padding: 0 12px;
+  gap: 12px;
+  border-radius: 18px;
+  border: 1px solid #b0d8ce;
+  background: var(--mint);
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 600;
+}
+.inspector .cleanup-notice { position: static; margin: 8px 0 0 auto; }
+.cleanup-notice.caution { background: #fff6e8; color: var(--warning); border-color: #efd0a5; }
+.cleanup-notice > span { display: flex; align-items: center; gap: 7px; }
+.cleanup-notice > span span { font-weight: 400; }
+.cleanup-notice button { min-height: 34px; flex: none; text-decoration: underline; text-underline-offset: 3px; }
+.cleanup-notice .icon { margin-inline: -8px; color: inherit; }
+@media (max-width: 520px) {
+  .cleanup-notice { font-size: 12px; gap: 8px; }
+  .cleanup-notice > span { gap: 4px; }
+}
 .cleanup-open {
   margin-top: 14px;
   padding: 8px 12px;

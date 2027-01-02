@@ -231,6 +231,39 @@ test("削除候補の絞り込み、選択の解除、無視ファイルの確�
   assert.equal(await choices.count(), 0);
 });
 
+test("削除中の通信が切れても進捗だけを照会し、削除を再送しない", async t => {
+  const service = samples(t, true, undefined, true);
+  const page = await browser(t, service);
+  let starts = 0, reads = 0;
+  await page.route("**/api/cleanup/preview", route => {
+    const [id] = route.request().postDataJSON().ids;
+    const { row } = service.detail(id);
+    return route.fulfill({ json: { confirmation: "sample", items: [{ id, project: "試験用",
+      path: row.snapshot.path, branch: row.snapshot.branch, head: row.snapshot.head, bytes: 100, blocked: null,
+      warnings: [], ignored: 0, integrated: true, stage: "done", sessions: [], canDeleteBranch: false }] } });
+  });
+  await page.route("**/api/cleanup/remove", route => {
+    starts++;
+    return route.fulfill({ json: { id: "sample", phase: "waiting", completed: 0, total: 1 } });
+  });
+  await page.route("**/api/cleanup/status", route => {
+    reads++;
+    assert.deepEqual(route.request().postDataJSON(), { id: "sample" });
+    return route.fulfill({ status: 503, json: { error: "試験用の切断" } });
+  });
+  await page.locator(".metrics").getByText("削除候補").click();
+  await page.locator(".candidate-row input").first().check();
+  await page.getByText("削除内容を確認").click();
+  await page.getByText("1件を削除する").click();
+  await page.locator(".cleanup").waitFor({ state: "hidden" });
+  await page.locator(".switch").getByText("作業履歴").click();
+  await page.getByText("削除結果が不明です。再取得してください。").waitFor();
+  assert.equal(reads, 3);
+  assert.equal(starts, 1);
+  assert.equal(await page.getByText("削除結果を見る").count(), 0);
+  await page.getByLabel("削除通知を閉じる").click();
+});
+
 test("削除候補の一括実行で一時 Git の作業場所を片付け、指定したブランチだけを削除する", async t => {
   const { service, linked, extra, main, git } = await cleanupLab(t, true);
   const page = await browser(t, service);
@@ -242,6 +275,7 @@ test("削除候補の一括実行で一時 Git の作業場所を片付け、指
   assert.equal(await dialog.locator("input:checked").count(), 0);
   await dialog.getByLabel(/ローカルブランチ probe/).check();
   await dialog.getByText("2件を削除する").click();
+  await page.getByText("削除結果を見る").click({ timeout: 30000 });
   await dialog.getByText("ワークツリー 2件を削除", { exact: false }).waitFor({ timeout: 30000 });
   assert.equal(existsSync(linked) || existsSync(extra), false);
   assert.equal(git(main, "branch", "--list", "probe"), "");
@@ -279,6 +313,7 @@ test("一部削除を見送りと区別し、履歴から残ったフォルダ�
   await dialog.getByLabel(/注意事項がある/).check({ timeout: 20000 });
   await dialog.getByLabel(/Git で無視/).check();
   await dialog.getByText("1件を削除する").click();
+  await page.getByText("削除結果を見る").click({ timeout: 30000 });
   await dialog.getByText(/Git 登録削除済み・フォルダ削除失敗/).waitFor({ timeout: 30000 });
   assert.match(await dialog.innerText(), /1件は一部削除/);
   assert.doesNotMatch(await dialog.innerText(), /見送り/);
@@ -302,6 +337,7 @@ test("一部削除を見送りと区別し、履歴から残ったフォルダ�
   assert.ok(await submit.isDisabled());
   await dialog.getByLabel(/Git で無視/).check();
   await submit.click();
+  await page.getByText("削除結果を見る").click({ timeout: 30000 });
   await dialog.getByText("残っていたフォルダを削除しました。").waitFor({ timeout: 30000 });
   assert.ok(!existsSync(linked) && existsSync(join(main, "sample.txt")));
 });
@@ -324,6 +360,7 @@ test("稼働通知がない場合は狭幅の詳細から注意事項に同意�
   assert.ok(await submit.isDisabled());
   await dialog.getByLabel(/注意事項がある/).check();
   await submit.click();
+  await page.getByText("削除結果を見る").click({ timeout: 30000 });
   await dialog.getByText("作業フォルダを削除しました。").waitFor({ timeout: 20000 });
   await checkWidths(page);
   assert.ok(!existsSync(linked));
@@ -415,6 +452,7 @@ test("作業履歴から完了のまま戻し、再保管後に狭幅の履歴�
   assert.ok(await submit.isDisabled());
   await dialog.getByLabel(/注意事項がある/).check();
   await submit.click();
+  await page.getByText("削除結果を見る").click({ timeout: 30000 });
   await dialog.getByText("作業フォルダを削除しました。").waitFor({ timeout: 20000 });
   await checkWidths(page);
   await dialog.getByRole("button", { name: "閉じる" }).last().click();

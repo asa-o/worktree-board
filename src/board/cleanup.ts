@@ -100,6 +100,14 @@ export interface CleanupPreview {
   confirmation: string | null;
 }
 
+export interface CleanupJob {
+  id: string;
+  phase: "waiting" | "checking" | "removing" | "refreshing" | "done" | "failed";
+  completed: number;
+  total: number;
+  result?: CleanupResult;
+}
+
 export interface CleanupResult {
   results: { id: string; removed: boolean; branchRemoved: boolean; partial?: boolean; failed?: boolean; error: string | null }[];
   refreshFailed: boolean;

@@ -10,7 +10,7 @@ import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation, type LocalDevice } from "./enrollment.ts";
 
-export const version = 17;
+export const version = 18;
 const chatTarget = z.union([
   z.strictObject({ source, key: z.string().regex(/^[a-f0-9]{8}$/) }),
   z.strictObject({ taskId, revision: z.int().positive() }),
@@ -114,6 +114,7 @@ export const request = z.discriminatedUnion("op", [
     places: z.array(z.strictObject({ ...location, id: worktreeId })).min(1).max(100),
   }).refine(v => (v.mode === "single" ? v.places.length === 1 : !v.historyKey && (v.mode !== "residual" || v.places.length === 1)) &&
     new Set(v.places.map(p => p.id)).size === v.places.length) }),
+  z.strictObject({ ...base, op: z.literal("cleanup_status"), args: z.strictObject({ generation, id: z.uuid() }) }),
   z.strictObject({ ...base, op: z.literal("confirm_cleanup"), args: z.strictObject({ generation, approval: cleanupApproval }) }),
   z.strictObject({ ...base, op: z.literal("shutdown"), args: empty }),
 ]);

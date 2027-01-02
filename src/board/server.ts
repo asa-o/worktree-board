@@ -96,7 +96,8 @@ async function route(service: BoardService, request: IncomingMessage, response: 
         return await service.pickFolder(controller.signal);
       } finally { response.off("close", cancel); }
     }
-    if (method === "POST" && url === "/api/cleanup/remove") return service.cleanup("remove", input);
+    if (method === "POST" && url === "/api/cleanup/remove") return service.cleanup("start", input);
+    if (method === "POST" && url === "/api/cleanup/status") return service.cleanupStatus(input);
     if (method === "POST" && url === "/api/rescan") await service.rescan(input);
     else if (method === "POST" && url === "/api/retention") service.keep(input);
     else if (method === "POST" && url === "/api/inactivity") service.setInactivity(input);

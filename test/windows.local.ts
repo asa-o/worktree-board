@@ -10,6 +10,19 @@ import { longLab } from "./residual-fixture.ts";
 import { cleanupLab } from "./cleanup-fixture.ts";
 import { start } from "./windows-client.ts";
 
+async function completedJob(call: Awaited<ReturnType<typeof launchLocal>>["call"], job: { id: string }) {
+  for (let i = 0; i < 300; i++) {
+    const status = await call("cleanup_status", { id: job.id });
+    if (status.phase === "done") {
+      assert.equal(status.completed, status.total);
+      return status.result;
+    }
+    assert.notEqual(status.phase, "failed");
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.fail("削除処理が終わりません");
+}
+
 async function local(t: TestContext, completed = false) {
   return launchLocal(await cleanupLab(t, completed));
 }
@@ -144,7 +157,7 @@ test("T07・T08 保管取消の版と世代、履歴を起点とした確認、�
     const preview = await call("preview_cleanup", { mode: "single", places: [place], historyKey: historyActions.key });
     assert.ok(preview.confirmation);
     const confirm = { approval: { ...approval, confirmation: preview.confirmation } };
-    const result = await call("confirm_cleanup", confirm);
+    const result = await completedJob(call, await call("confirm_cleanup", confirm));
     assert.equal(result.results[0].removed, true);
     assert.equal(existsSync(linked), false);
     assert.equal(git(main, "rev-parse", "probe"), head);
@@ -170,7 +183,7 @@ test("T08 登録が終了した履歴でだけ残存フォルダを確認し、�
     const approved = { ...approval, includeIgnored: true, confirmation: preview.confirmation };
     await call("confirm_cleanup", { approval: approved }, "failed");
     assert.ok(existsSync(linked));
-    const result = await call("confirm_cleanup", { approval: { ...approved, residual: true } });
+    const result = await completedJob(call, await call("confirm_cleanup", { approval: { ...approved, residual: true } }));
     assert.ok(result.results[0].removed);
     assert.ok(!existsSync(linked) && existsSync(join(main, "sample.txt")));
     await end();
@@ -205,7 +218,7 @@ test("T08 未同意、ロック、無視ファイル、確認後の変更、対�
     await confirm({}, "failed");
     await confirm({ includeIgnored: true, allowWarnings: false }, "failed");
     writeFileSync(ignored, "変更した控え");
-    assert.equal((await confirm({ includeIgnored: true })).results[0].removed, false);
+    assert.equal((await completedJob(call, await confirm({ includeIgnored: true }))).results[0].removed, false);
     assert.equal(readFileSync(ignored, "utf8"), "変更した控え");
     // Git の無視対象でもジャンクションは拒否し、リンク先の情報を削除しない。
     writeFileSync(join(main, ".git", "info", "exclude"), "*.tmp\n参照\n");
@@ -225,7 +238,15 @@ test("T08 一括確認後に未追跡ファイルが増えた場所を保護し�
     const { confirmation } = await call("preview_cleanup", { mode: "candidates", places });
     assert.ok(confirmation);
     writeFileSync(join(extra, "残す.txt"), "保持");
-    const result = await call("confirm_cleanup", { approval: { ...approval, branches: [id], confirmation, allowWarnings: false } });
+    const job = await call("confirm_cleanup", { approval: { ...approval, branches: [id], confirmation, allowWarnings: false } });
+    assert.equal(job.total, 2);
+    assert.equal(job.phase, "waiting");
+    await call("cleanup_status", { id: "invalid" }, "invalid");
+    await call("cleanup_status", { id: randomUUID() }, "missing");
+    const [memo] = await call("change_memo", { project: null, change: { action: "add", body: "削除中のメモ" } });
+    assert.equal(memo.body, "削除中のメモ");
+    assert.notEqual((await call("cleanup_status", { id: job.id })).phase, "done");
+    const result = await completedJob(call, job);
     assert.equal(result.results.length, 2);
     assert.equal(result.results.filter((r: { removed: boolean }) => r.removed).length, 1);
     assert.ok(existsSync(join(extra, "残す.txt")));
