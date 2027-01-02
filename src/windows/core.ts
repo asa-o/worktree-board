@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { settings, RequestError } from "../board/settings.ts";
 import { boardService } from "../board/service.ts";
+import { MoveConflict } from "../board/relocation.ts";
 import { lockWriter, openBoard } from "../git/database.ts";
 import { databasePath } from "../git/storage.ts";
 import { reader } from "../git/read.ts";
@@ -283,7 +284,8 @@ async function run() {
         }
         ok = send({ id, result }, id);
       } catch (e) {
-        const error = e instanceof RequestError && e.status === 409 ? (op === "list_commits" ? "history_changed" : "conflict") :
+        const error = e instanceof MoveConflict ? "different_repository" :
+          e instanceof RequestError && e.status === 409 ? (op === "list_commits" ? "history_changed" : "conflict") :
           e instanceof RequestError && e.status === 404 ? "missing" :
           op === "open_integration" ? "editor" :
           op === "preview_integration" || op === "apply_integration" || op === "auto_relocate" ? "integration" :

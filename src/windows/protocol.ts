@@ -10,7 +10,7 @@ import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation, type LocalDevice } from "./enrollment.ts";
 
-export const version = 18;
+export const version = 19;
 const chatTarget = z.union([
   z.strictObject({ source, key: z.string().regex(/^[a-f0-9]{8}$/) }),
   z.strictObject({ taskId, revision: z.int().positive() }),

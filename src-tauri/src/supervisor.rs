@@ -11,7 +11,7 @@ use tokio::{
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const VERSION: u64 = 18;
+const VERSION: u64 = 19;
 
 // 最大100か所を一つずつ再検査する間は通常の読み取りの制限時間で子を終了しない。
 fn limit(op: &str) -> Duration {
@@ -198,6 +198,7 @@ impl Pipe {
                         "報告の版、作業先端または依頼の状態が変わりました。詳細と判断待ちを確認してください。"
                     }
                     "invalid" if op == "correct_report" => "段階、保留理由、入力の長さと内容を確認してください。",
+                    "different_repository" => "移動前と同じリポジトリか確認できません。移動先のフォルダと Git 履歴を確認してください。",
                     "conflict" => "登録済み、更新中、または設定や先端が変わりました。一覧を確認してください。",
                     "missing" => "対象が見つかりません。一覧を再取得してください。",
                     "history_changed" => "Git の履歴や先端が変わりました。一覧と履歴を再取得してください。",

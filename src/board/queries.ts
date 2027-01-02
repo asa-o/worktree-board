@@ -46,18 +46,21 @@ export function readProjects(db: DatabaseSync, repositories: Repository[]) {
   const remaining = new Map(repositories.map(repo => [repo.path, repo]));
   // 個別再取得では他のプロジェクトの直近の観測を維持する。
   const latest = db.prepare(`
-    SELECT sr.summary, s.observed_at, max(s.seq) FROM scan_repositories sr
+    SELECT sr.summary, r.path, s.observed_at, max(s.seq) FROM scan_repositories sr
+    JOIN repositories r ON r.id = sr.repo_id
     JOIN scans s ON s.scan_id = sr.scan_id
     WHERE sr.repo_id IS NOT NULL AND json_extract(sr.summary, '$.issues[0]') IS NOT 'duplicate'
     GROUP BY sr.repo_id
     ORDER BY max(s.seq) DESC`).all();
   for (const result of latest) {
     const info: RepositoryResult = JSON.parse(String(result.summary));
-    const config = remaining.get(info.path);
+    // 保存直後、移動先の走査が終わる前も元のプロジェクトIDを使う。
+    const path = String(result.path);
+    const config = remaining.get(path);
     if (!info.repositoryId) continue;
-    remaining.delete(info.path);
+    remaining.delete(path);
     projects.push({
-      id: info.repositoryId, path: info.path, name: config?.name ?? info.name,
+      id: info.repositoryId, path, name: config?.name ?? info.name,
       target: config ? config.target ?? null : info.target,
       ...(config?.localOnly && { localOnly: true }), monitoring: Boolean(config), candidates: info.candidates, overrides: config?.worktreeParents ?? {},
       issues: info.issues, observedAt: String(result.observed_at),

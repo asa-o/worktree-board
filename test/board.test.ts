@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join, relative } from "node:path";
 import { test } from "node:test";
@@ -284,6 +284,87 @@ test("登録・重複防止・比較先・再取得・監視停止と履歴を�
   await reopened.configure(null, { path: main, target: "main" });
   assert.equal(reopened.detail(row.id).row.archived, null);
   assert.equal(reopened.list(true).rows.length, 0);
+});
+
+test("移動前のフォルダがなくても登録先を変更し、メモ、場所別設定、観測履歴を維持する", async t => {
+  const { main, linked, root, data, db, run, git, configs, head } = gitLab(t);
+  const file = join(data, "設定.json");
+  const config = settings(file);
+  const original = configs({ localOnly: true, parents: { probe: "main" },
+    mappings: [{ old: "1".repeat(40), mapped: head, source: "試験", confirmedAt: new Date().toISOString() }] });
+  config.save(original);
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  const { projects: [project], rows } = service.list(false);
+  const id = project!.id;
+  const primary = rows.find(r => r.snapshot.main)!;
+  const extra = rows.find(r => !r.snapshot.main)!;
+  await service.configure(id, { worktreeId: extra.id, target: "probe" });
+  const memos = service.memos.change(id, { action: "add", body: "移動前のメモ" });
+  const moved = join(root, "移動後の 手帳");
+  renameSync(main, moved);
+  await service.rescan({});
+  assert.equal(service.detail(primary.id).row.snapshot.presence, "unavailable");
+  git(moved, "worktree", "repair", linked);
+  const before = readFileSync(join(moved, ".git", "config"));
+  await service.configure(id, { path: moved, name: "手帳", target: "probe", localOnly: true }, false);
+  assert.deepEqual(service.list(false).projects.map(p => [p.id, p.path, p.monitoring]), [[id, moved, true]]);
+  await service.idle();
+  const saved = settings(file);
+  assert.deepEqual(saved.repositories, [{ ...original[0], path: moved, name: "手帳", target: "probe",
+    worktreeParents: { [extra.id]: "probe" } }]);
+  const reopened = boardService(db, saved, run);
+  assert.equal(reopened.list(false).rows.length, 2);
+  assert.deepEqual(reopened.memos.list(id), memos);
+  assert.equal(reopened.detail(primary.id).row.snapshot.path, moved);
+  assert.equal(reopened.detail(extra.id).row.snapshot.presence, "registered");
+  assert.equal(reopened.detail(extra.id).row.snapshot.target, "probe");
+  assert.equal(db.prepare("SELECT json_extract(payload,'$.path') AS path FROM observations WHERE worktree_id=? ORDER BY id LIMIT 1")
+    .get(primary.id)!.path, main);
+  assert.deepEqual(readFileSync(join(moved, ".git", "config")), before);
+});
+
+test("移動先の誤り、重複、設定の外部変更で登録先と管理情報を変更しない", async t => {
+  const { main, data, db, run, git, root, cwd } = gitLab(t);
+  const file = join(data, "設定.json");
+  const service = boardService(db, settings(file), run);
+  await service.configure(null, { path: main, target: "main" });
+  const id = service.list(false).projects[0]!.id;
+  const other = join(root, "別の登録");
+  mkdirSync(other);
+  git(other, "init", "-q");
+  for (const path of ["", "相対", data, cwd, join(root, "存在しない")]) {
+    await assert.rejects(service.configure(id, { path }));
+  }
+  await assert.rejects(service.configure(id, { path: other }), /同じリポジトリか確認/);
+  await service.configure(null, { path: other });
+  await assert.rejects(service.configure(id, { path: other }), /すでに登録/);
+  const registrations = () => [db.prepare("SELECT * FROM repositories").all(), db.prepare("SELECT * FROM worktrees").all()];
+  const before = registrations();
+  const moved = join(root, "別の場所");
+  renameSync(main, moved);
+  writeFileSync(file, readFileSync(file, "utf8") + " ");
+  await assert.rejects(service.configure(id, { path: moved }), /設定ファイルが変更/);
+  assert.deepEqual(registrations(), before);
+  assert.equal(settings(file).repositories[0]!.path, main);
+  assert.equal(service.list(false).projects.find(p => p.id === id)!.path, main);
+});
+
+test("管理フォルダの実体が変わっても最後の先端を照合し、初回走査に失敗した登録も修正できる", async t => {
+  const { main, root, db, git, configs, run, commit } = gitLab(t);
+  const config = settings();
+  config.save(configs({ path: join(root, "未作成") }));
+  const service = boardService(db, config, run);
+  await service.rescan({});
+  await service.configure(service.list(false).projects[0]!.id, { path: main });
+  const row = service.list(false).rows.find(r => r.snapshot.main)!;
+  const path = join(root, "複製");
+  git(root, "clone", "-q", "--no-local", main, path);
+  const head = commit(path, "新規.txt");
+  await service.configure(row.projectId, { path });
+  assert.equal(service.detail(row.id).row.snapshot.head, head);
+  assert.equal(service.detail(row.id).row.snapshot.target, "main");
+  assert.equal(service.list(false).projects.length, 1);
 });
 
 test("登録終了前の判定・変更数を保存し、現在の比較先と再照合しても履歴を書き換えない", async t => {

@@ -373,7 +373,7 @@ function App() {
     {picker && <ChatPicker data={picker} close={() => pickChat(undefined)} />}
     {dialog === "menu" && <Modal className="nav-dialog" label="メニュー" close={dismiss}>{navigation}</Modal>}
     {dialog === "diagnosis" && <Diagnostics board={board} close={dismiss} />}
-    {settings && <ProjectSettings projects={board.projects} current={inGraph ? active ?? "" : localProject} busy={board.scanning} save={actions.edit}
+    {settings && <ProjectSettings projects={board.projects} current={inGraph ? active ?? "" : localProject} busy={board.scanning} save={actions.edit} pick={actions.pick}
       register={register} close={dismiss} initialTab={dialog === "agents" ? "連携" :
         dialog === "startup" ? "起動と診断" : dialog === "sharing" ? "共有設定" : "登録済み"}
       tabs={{ 保存データ: <>

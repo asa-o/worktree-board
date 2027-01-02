@@ -511,6 +511,36 @@ test("T01・T04 登録前の入力・キャンセル・監視停止と復帰、�
   assert.ok(calls.some(c => c.op === "recheck_place"));
 });
 
+test("登録済みのフォルダを広幅・狭幅で変更して送信する", async t => {
+  const { page, calls } = await sample(t);
+  await page.getByRole("button", { name: "プロジェクト設定" }).click();
+  const dialog = page.getByRole("dialog");
+  const folder = dialog.getByLabel(/絶対パス/);
+  const pick = dialog.getByRole("button", { name: "フォルダを選択" });
+  await dialog.getByLabel("操作するプロジェクト").selectOption({ label: "旅の手帳" });
+  assert.match(await folder.inputValue(), /旅の手帳$/);
+  await folder.fill("D:/架空/新しい手帳");
+  await pick.click();
+  await pick.waitFor();
+  assert.equal(await folder.inputValue(), "D:/架空/新しい手帳");
+  await pick.click();
+  await pick.waitFor();
+  assert.equal(await folder.inputValue(), "D:/架空/新しい 旅");
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 920 });
+    await fits(page);
+    if (process.env.BOARD_WINDOWS_IMAGES === "1" && width !== 320) {
+      await page.screenshot({ path: "docs/project-folder-" + width + ".png" });
+    }
+  }
+  await dialog.getByRole("button", { name: "保存して再取得" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const edit = calls.find(c => c.op === "edit_project")?.input;
+  assert.ok(edit && "patch" in edit);
+  assert.deepEqual(edit.patch,
+    { name: "旅の手帳", target: "main", localOnly: false, path: "D:/架空/新しい 旅" });
+});
+
 test("T04 200% で長い件名と Git ツリーを読み、幅変更後も詳細を保持する", async t => {
   const { page } = await sample(t, 2);
   await page.getByRole("searchbox").fill(keyword);

@@ -21,7 +21,8 @@ export function projectActions(save: Save): ProjectActions {
 }
 
 export function Settings(options: Options & { current: string; register: () => void; sharing?: boolean }) {
-  return <ProjectSettings {...options} save={projectActions(options.save).edit} initialTab={options.sharing ? "共有" : "登録済み"}
+  const actions = projectActions(options.save);
+  return <ProjectSettings {...options} save={actions.edit} pick={actions.pick} initialTab={options.sharing ? "共有" : "登録済み"}
     tabs={{ 保存データ: <Storage {...options} actions={{
       threshold: days => options.save("inactivity", { days }),
       retain: input => options.save("retention", input),

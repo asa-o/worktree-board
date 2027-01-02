@@ -894,18 +894,57 @@ test("プロジェクトの追加は専用の登録画面、設定は選択中�
     const settings = page.getByRole("dialog", { name: "プロジェクト設定" });
     assert.equal(await settings.getByLabel("表示名").inputValue(), "本棚");
     assert.equal(await settings.getByLabel(/既定の比較先/).inputValue(), "develop");
-    assert.equal(await settings.getByLabel(/絶対パス/).count(), 0);
+    const path = settings.getByLabel(/絶対パス/);
+    assert.match(await path.inputValue(), /本棚$/);
+    await checkWidths(page);
     assert.equal(await settings.getByText("登録して走査").count(), 0);
     if (width === 1440 || width === 390) await capture(page, "settings-" + width);
+    await path.fill("D:/移動した本棚");
     await settings.getByRole("button", { name: "共有", exact: true }).click();
     await settings.getByText(/共有は無効です/).waitFor();
     await checkWidths(page);
     await settings.getByRole("button", { name: "登録済み" }).click();
+    assert.equal(await path.inputValue(), "D:/移動した本棚");
     await settings.getByLabel("操作するプロジェクト").selectOption({ label: "音声メモ" });
+    assert.match(await path.inputValue(), /音声メモ$/);
     assert.equal(await settings.getByLabel("表示名").inputValue(), "音声メモ");
     await checkWidths(page);
     await page.keyboard.press("Escape");
   }
+});
+
+test("登録済みの監視先を手入力で訂正し、移動したフォルダを選んで保存する", async t => {
+  const { main, db, run, root, data } = gitLab(t);
+  const moved = join(root, "移動したフォルダ");
+  let cancelled = true;
+  const service = boardService(db, settings(), run, { pickFolder: async () => cancelled ? null : moved });
+  await service.configure(null, { path: main, name: "手帳", target: "main", localOnly: true });
+  const id = service.list(false).projects[0]!.id;
+  const page = await browser(t, service);
+  await page.getByRole("button", { name: "プロジェクト設定" }).click();
+  const dialog = page.getByRole("dialog");
+  const path = dialog.getByLabel(/絶対パス/);
+  const pick = dialog.getByRole("button", { name: "フォルダを選択" });
+  const save = dialog.getByRole("button", { name: "保存して再取得" });
+  assert.equal(await path.inputValue(), main);
+  await path.fill(" ");
+  assert.ok(await save.isDisabled());
+  await path.fill(data);
+  await pick.click();
+  await pick.waitFor();
+  assert.equal(await path.inputValue(), data);
+  await save.click();
+  await dialog.getByRole("alert").filter({ hasText: "ルート" }).waitFor();
+  assert.equal(service.list(false).projects[0]!.path, main);
+  renameSync(main, moved);
+  cancelled = false;
+  await pick.click();
+  await pick.waitFor();
+  assert.equal(await path.inputValue(), moved);
+  await save.click();
+  await dialog.waitFor({ state: "hidden" });
+  const project = service.list(false).projects[0]!;
+  assert.deepEqual([project.id, project.path, project.localOnly, project.target], [id, moved, true, "main"]);
 });
 
 test("フォルダの選択でパスだけを反映し、キャンセルや失敗でも手入力と下書きを保つ", async t => {

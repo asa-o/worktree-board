@@ -26,6 +26,7 @@ import type { CleanupJob, CleanupPreview, CleanupResult } from "./cleanup.ts";
 import { hasResidual } from "../git/residual.ts";
 import { removalStore } from "./removal.ts";
 import { historyActions } from "./history.ts";
+import { prepareMove } from "./relocation.ts";
 
 const name = z.string().trim().min(1).max(100);
 export const registration = z.strictObject({
@@ -34,7 +35,9 @@ export const registration = z.strictObject({
 export const update = z.union([
   z.strictObject({ monitoring: z.literal(false) }),
   z.strictObject({ localOnly: z.boolean() }),
-  z.strictObject({ name: name.optional(), target: branch.nullable(), localOnly: z.boolean().optional() }),
+  z.strictObject({ name: name.optional(), target: branch.nullable(), localOnly: z.boolean().optional(),
+    path: registration.shape.path.optional() }),
+  z.strictObject({ path: registration.shape.path }),
   z.strictObject({ worktreeId, target: branch.nullable() }),
 ]);
 
@@ -597,25 +600,23 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     await schedule(repo && !duplicate ? [repo] : config.repositories);
   }
 
-  async function newRepository(input: unknown) {
-    const repo = parseConfig({ repositories: [registration.parse(input)] }, process.cwd())[0]!;
+  async function repositoryRoot(path: string, current?: RepositoryId) {
     let common: string;
     try {
-      repo.path = canonical(repo.path);
-      const gitDir = await read(git, repo.path, "rev-parse", "--path-format=absolute", "--git-common-dir");
+      path = canonical(path);
+      const gitDir = await read(git, path, "rev-parse", "--path-format=absolute", "--git-common-dir");
       common = canonical(gitDir.trimEnd());
-      const bare = (await read(git, repo.path, "rev-parse", "--is-bare-repository")).trim() === "true";
-      const root = bare ? common : canonical((await read(git, repo.path, "rev-parse", "--show-toplevel")).trimEnd());
-      if (root !== repo.path) throw new Error();
+      const bare = (await read(git, path, "rev-parse", "--is-bare-repository")).trim() === "true";
+      const root = bare ? common : canonical((await read(git, path, "rev-parse", "--show-toplevel")).trimEnd());
+      if (root !== path || !localPath(path) || !localPath(common)) throw new Error();
     } catch {
       throw new RequestError(400, "読み取れるローカル Git リポジトリのルートを指定してください。");
     }
     const known = db.prepare("SELECT id FROM repositories WHERE common_dir=?").get(common);
-    if (config.repositories.some(r => r.path === repo.path) ||
-      state.projects.some(project => project.monitoring && project.id === known?.id)) {
+    if (state.projects.some(p => p.monitoring && p.id !== current && (p.path === path || p.id === known?.id))) {
       throw new RequestError(409, "同じリポジトリがすでに登録されています。");
     }
-    return repo;
+    return { path, common };
   }
 
   async function configure(id: string | null, input: unknown, waitForScan = true) {
@@ -624,11 +625,14 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
     try {
       const next = [...config.repositories];
       let changed: Repository | undefined;
+      let move: (() => void) | undefined;
       if (id === null) {
-        changed = await newRepository(input);
+        changed = parseConfig({ repositories: [registration.parse(input)] }, process.cwd())[0]!;
+        changed.path = (await repositoryRoot(changed.path)).path;
         next.push(changed);
       } else {
-        const repo = registered(repositoryId.parse(id));
+        const key = repositoryId.parse(id);
+        const repo = registered(key);
         const index = next.indexOf(repo);
         const patch = update.parse(input);
         if ("monitoring" in patch) {
@@ -638,13 +642,18 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
             throw new RequestError(409, "同一リポジトリの重複登録を先に解除してください。");
           }
           changed = structuredClone(repo);
+          if ("path" in patch && patch.path && patch.path !== repo.path) {
+            const root = await repositoryRoot(patch.path, key);
+            changed.path = root.path;
+            move = await prepareMove(db, git, key, root);
+          }
           if ("localOnly" in patch && !("target" in patch)) changed.localOnly = patch.localOnly;
           else if ("worktreeId" in patch) {
             const row = findRow(patch.worktreeId);
             if (row.projectId !== id || row.archived) throw new RequestError(400, "対象の作業場所を確認してください。");
             if (patch.target) changed.worktreeParents[patch.worktreeId] = patch.target;
             else delete changed.worktreeParents[patch.worktreeId];
-          } else {
+          } else if ("target" in patch) {
             if (patch.localOnly !== undefined) changed.localOnly = patch.localOnly;
             if (patch.name) changed.name = patch.name;
             if (patch.target) changed.target = patch.target;
@@ -653,7 +662,20 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
           next[index] = changed;
         }
       }
-      config.save(next);
+      if (move) {
+        if (running || reporting) throw new RequestError(409, "更新中です。終了後にもう一度お試しください。");
+        const previous = config.repositories;
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          move();
+          config.save(next);
+          db.exec("COMMIT");
+        } catch (error) {
+          if (db.isTransaction) db.exec("ROLLBACK");
+          if (config.repositories === next) config.save(previous);
+          throw error;
+        }
+      } else config.save(next);
       reload();
       notify();
       // 常駐版は設定の保存を先に応答し、走査結果を変更通知で返す。

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { placeOf } from "../src/windows/view/location.ts";
@@ -10,6 +10,31 @@ import { gitLab } from "./git-lab.ts";
 import { maxRequest, version } from "../src/windows/protocol.ts";
 
 import { message, start } from "./windows-client.ts";
+
+test("同梱版で移動先を照合して監視先を変更し、同じ登録で再取得する", async t => {
+  const { git, env, main, root, data } = gitLab(t);
+  const { call, settled, child, exit } = start(resolve("src-tauri/runtime/board-node.exe"), resolve("src-tauri/runtime/core.mjs"),
+    { cwd: data, env, windowsHide: true, timeout: 45000 });
+  try {
+    const { generation } = await call("hello");
+    await call("add_project", { generation, revision: 0, project: { path: main, target: "main" } });
+    const board = await settled();
+    const project = board.projects[0]!.id;
+    const row = board.rows.find(r => r.snapshot.main)!;
+    const other = join(root, "別のリポジトリ");
+    git(root, "init", "-q", other);
+    const edit = { generation, project, revision: board.revision };
+    await call("edit_project", { ...edit, patch: { path: other } }, "different_repository");
+    const path = join(root, "移動先");
+    renameSync(main, path);
+    await call("edit_project", { ...edit, patch: { path, name: "手帳", target: "main", localOnly: true } });
+    const moved = await settled();
+    assert.deepEqual(moved.projects.map(p => [p.id, p.path, p.localOnly]), [[project, path, true]]);
+    assert.equal(moved.rows.find(r => r.id === row.id)?.snapshot.path, path);
+    await call("shutdown");
+    assert.equal((await exit)[0], 0);
+  } finally { child.kill(); }
+});
 
 test("T03 メインの進み・遅れを追跡先と比較し、Git と取り込み判定を維持する", { timeout: 60000 }, async t => {
   const { git, env, main, data, head, linked, commit } = gitLab(t);
