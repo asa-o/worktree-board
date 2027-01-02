@@ -8,20 +8,20 @@ import { lookupWorktree } from "./database.ts";
 import { canonical, disableLfs, discover, identityOf, snapshot, targetChanged } from "./inspect.ts";
 import { branch, type Repository } from "./model.ts";
 import { parseList } from "./parse.ts";
-import { read, type Git } from "./read.ts";
+import { GitRemovalError, read, type Git } from "./read.ts";
 
 export class RemovalBlocked extends Error {}
 
-function ensure(ok: unknown, reason = "登録先または Git の状態が変わりました。再取得してください。"): asserts ok {
+export function ensure(ok: unknown, reason = "登録先または Git の状態が変わりました。再取得してください。"): asserts ok {
   if (!ok) throw new RemovalBlocked(reason);
 }
 
-function contains(root: string, path: string) {
+export function contains(root: string, path: string) {
   const rel = relative(root, path);
   return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 }
 
-function present(path: string) {
+export function present(path: string) {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
@@ -140,7 +140,16 @@ export async function removeTree(git: Git, repo: Repository, path: string, check
   checkAdmin(checked.common, checked.admin, path);
   ensure(identityOf(path) === checked.root && identityOf(checked.admin) === checked.identity);
   await git(repo.path, [...disableLfs, "-c", "status.showUntrackedFiles=all", "worktree", "remove", "--", path], "removal");
-  ensure(!present(path) && !present(checked.admin), "Git の削除結果を確認できません。再取得してください。");
+  if (present(path) || present(checked.admin)) throw new GitRemovalError("Git の削除後もフォルダまたは管理情報が残っています。");
+}
+
+// Git が途中で失敗しても管理先だけ消えていることがある。終了コードとは別に確認する。
+export async function removalState(git: Git, repo: Repository, path: string, checked: RemovalInspection) {
+  const list = parseList(await read(git, repo.path, "worktree", "list", "--porcelain", "-z"));
+  const registered = list.some(entry => relative(entry.path, path) === "");
+  const folder = present(path);
+  if (!registered && !present(checked.admin)) return folder ? "residual" : "removed";
+  return registered && folder && present(join(path, ".git")) ? "registered" : "inconsistent";
 }
 
 export async function removeBranch(git: Git, repo: Repository, s: Snapshot, checked: RemovalInspection) {

@@ -68,8 +68,8 @@ Git の登録一覧から消失した場所はまず「所在要確認」。30�
 | `GET /api/worktrees/{id}` | 選択行の最終記録と変化のあった観測。IDを照合できなかった場所にはその観測限りの識別子を使用 |
 | `GET /api/diagnostics`、`GET /api/events` | 走査通番と時刻、処理中・部分失敗・保存失敗の状態、SSE 通知 |
 | `POST /api/rescan` | `{}` で登録全体、`repositoryId` で対象を指定。走査中の重複要求は次の1回にまとめる |
-| `POST /api/cleanup/preview` | `mode` は個別の `single` または候補の `candidates`。`ids` は作業場所IDの配列。作業履歴からは `single` で現在の場所IDと履歴詳細の `historyKey` を指定する。対象、除外理由、注意事項の配列 `warnings`、容量、無視ファイル、確認値を返す |
-| `POST /api/cleanup/remove` | `confirmation`、ブランチも削除する場所IDの配列 `branches`、無視ファイルへの同意 `includeIgnored`、注意事項への同意 `allowWarnings` を指定。対象ごとの結果と再走査の成否を返す |
+| `POST /api/cleanup/preview` | `mode` は個別の `single`、候補の `candidates`、登録終了後の残存フォルダ1件の `residual`。`ids` は作業場所IDの配列。登録中の作業を履歴から開く場合は `single` で現在の場所IDと履歴詳細の `historyKey` を指定する。対象、除外理由、注意事項の配列 `warnings`、容量、無視ファイル、確認値を返す |
+| `POST /api/cleanup/remove` | `confirmation`、ブランチも削除する場所IDの配列 `branches`、無視ファイルへの同意 `includeIgnored`、注意事項への同意 `allowWarnings` を指定。残存フォルダでは `residual: true` が必須。対象ごとの結果（一部削除 `partial`・削除失敗 `failed` を含む）と再走査の成否を返す |
 | `POST /api/repositories` | `path` と任意の `name`、`target` で登録 |
 | `PATCH /api/repositories/{id}` | `target` と任意の `name` で既定値を変更。`worktreeId` と `target` で個別指定。`target` に `null` で解除。`monitoring` に `false` で監視停止 |
 | `POST /api/worktrees/{id}/archive` | `action` が `archive` で作業場所を保管、`restore` で一覧に戻す。詳細の `row.archiveAction` で現在可能な操作を確認できる |

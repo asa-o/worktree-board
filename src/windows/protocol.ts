@@ -10,7 +10,7 @@ import { inactivityDays, retention, oid } from "../git/model.ts";
 import { graphRead, noticesRead, place, timelineRead } from "../cloud-contract/reader.ts";
 import { operation, type LocalDevice } from "./enrollment.ts";
 
-export const version = 16;
+export const version = 17;
 const chatTarget = z.union([
   z.strictObject({ source, key: z.string().regex(/^[a-f0-9]{8}$/) }),
   z.strictObject({ taskId, revision: z.int().positive() }),
@@ -110,9 +110,9 @@ export const request = z.discriminatedUnion("op", [
   z.strictObject({ ...base, op: z.literal("create_backup"), args: z.strictObject({ generation, revision }) }),
   z.strictObject({ ...base, op: z.literal("restore_backup"), args: z.strictObject({ generation, backup: z.uuid() }) }),
   z.strictObject({ ...base, op: z.literal("preview_cleanup"), args: z.strictObject({
-    generation, mode: z.enum(["single", "candidates"]), historyKey: historyKey.optional(),
+    generation, mode: z.enum(["single", "candidates", "residual"]), historyKey: historyKey.optional(),
     places: z.array(z.strictObject({ ...location, id: worktreeId })).min(1).max(100),
-  }).refine(v => (v.mode === "single" ? v.places.length === 1 : !v.historyKey) &&
+  }).refine(v => (v.mode === "single" ? v.places.length === 1 : !v.historyKey && (v.mode !== "residual" || v.places.length === 1)) &&
     new Set(v.places.map(p => p.id)).size === v.places.length) }),
   z.strictObject({ ...base, op: z.literal("confirm_cleanup"), args: z.strictObject({ generation, approval: cleanupApproval }) }),
   z.strictObject({ ...base, op: z.literal("shutdown"), args: empty }),

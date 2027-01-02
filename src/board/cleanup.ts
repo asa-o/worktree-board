@@ -86,6 +86,8 @@ export interface CleanupItem {
   target: string | null;
   integrated: boolean;
   warnings: string[];
+  residual?: boolean;
+  files?: number;
   canDeleteBranch: boolean;
   bytes: number | null;
   ignored: number;
@@ -99,6 +101,6 @@ export interface CleanupPreview {
 }
 
 export interface CleanupResult {
-  results: { id: string; removed: boolean; branchRemoved: boolean; error: string | null }[];
+  results: { id: string; removed: boolean; branchRemoved: boolean; partial?: boolean; failed?: boolean; error: string | null }[];
   refreshFailed: boolean;
 }

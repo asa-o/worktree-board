@@ -90,6 +90,7 @@ export interface Tracking {
 }
 
 export interface Inspection extends Registration {
+  rootIdentity?: string;
   // 追加前の版1の観測もそのまま読み出す。
   subject?: string | null;
   committedAt?: string;

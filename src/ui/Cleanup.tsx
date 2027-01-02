@@ -6,7 +6,7 @@ import { products, stages, states } from "./view.ts";
 import "./cleanup.css";
 
 export interface Selection {
-  mode: "single" | "candidates";
+  mode: "single" | "candidates" | "residual";
   ids: string[];
   historyKey?: string;
 }
@@ -36,7 +36,7 @@ function size(bytes: number) {
 
 export interface CleanupActions {
   preview: (selection: Selection, signal: AbortSignal) => Promise<CleanupPreview>;
-  confirm: (approval: { confirmation: string; branches: string[]; includeIgnored: boolean; allowWarnings: boolean }) =>
+  confirm: (approval: { confirmation: string; branches: string[]; includeIgnored: boolean; allowWarnings: boolean; residual?: boolean }) =>
     Promise<CleanupResult | null>;
 }
 
@@ -65,7 +65,11 @@ export function Cleanup({ selection, close, finished, actions }: {
   const ignored = eligible.reduce((sum, item) => sum + item.ignored, 0);
   const warned = eligible.filter(item => item.warnings.length).length;
   const allowed = !!preview?.confirmation && (!ignored || includeIgnored) && (!warned || allowWarnings);
+  const residual = selection.mode === "residual";
+  const partial = result?.results.filter(r => r.partial).length ?? 0;
+  const failed = result?.results.filter(r => r.failed).length ?? 0;
   const deleted = result?.results.filter(r => r.removed).length ?? 0;
+  const skipped = items.length - deleted - partial - failed;
   const dismiss = () => { if (!busy) close(); };
 
   async function remove() {
@@ -73,7 +77,7 @@ export function Cleanup({ selection, close, finished, actions }: {
     lock(true);
     try {
       const outcome = await actions.confirm({
-        confirmation: preview.confirmation, branches, includeIgnored, allowWarnings,
+        confirmation: preview.confirmation, branches, includeIgnored, allowWarnings, ...(residual && { residual: true }),
       });
       if (!outcome) { close(); return; }
       done(outcome);
@@ -87,9 +91,9 @@ export function Cleanup({ selection, close, finished, actions }: {
     }
   }
 
-  return <Modal label="ワークツリーの削除" className="cleanup" close={dismiss}>
+  return <Modal label={residual ? "残ったフォルダの削除" : "ワークツリーの削除"} className="cleanup" close={dismiss}>
     <header>
-      <h2><FolderMinus />{result ? "削除結果" : "ワークツリーの削除"}</h2>
+      <h2><FolderMinus />{result ? "削除結果" : residual ? "残ったフォルダの削除" : "ワークツリーの削除"}</h2>
       <button className="icon" aria-label="閉じる" onClick={dismiss} disabled={busy}><X /></button>
     </header>
     <div className="cleanup-body" ref={content}>
@@ -97,12 +101,15 @@ export function Cleanup({ selection, close, finished, actions }: {
       {!preview && !error && <p role="status"><LoaderCircle className="spin" /> {selection.ids.length}件の登録とファイルを確認中…</p>}
       {preview && !error && <>
         {result ? <>
-          <p className="cleanup-total" role="status">ワークツリー {deleted}件を削除 ・ {items.length - deleted}件を見送り</p>
+          <p className="cleanup-total" role="status">{residual ? "残ったフォルダ" : "ワークツリー"} {deleted}件を削除
+            {partial > 0 && ` ・ ${partial}件は一部削除`}{failed > 0 && ` ・ ${failed}件は削除失敗`}{skipped > 0 && ` ・ ${skipped}件を見送り`}</p>
           {result.refreshFailed && <p className="warning">履歴を更新できませんでした。一覧で再取得してください。</p>}
         </> : <>
           <p className="cleanup-total">削除対象 {eligible.length}件 ・ 約 {size(bytes)}
             {items.length > eligible.length && "　対象外 " + (items.length - eligible.length) + "件"}</p>
-          {!!eligible.length && <p>下記の作業フォルダと Git の登録を削除します。ごみ箱には入りません。作業履歴とリモートブランチは残ります。</p>}
+          {!!eligible.length && (residual
+            ? <p>照合したファイルと空のフォルダを削除します。ごみ箱には入りません。ブランチと作業履歴は残ります。</p>
+            : <p>下記の作業フォルダと Git の登録を削除します。ごみ箱には入りません。作業履歴とリモートブランチは残ります。</p>)}
         </>}
         {items.map(item => {
           const status = result?.results.find(r => r.id === item.id);
@@ -112,14 +119,14 @@ export function Cleanup({ selection, close, finished, actions }: {
             <code className="cleanup-path">{item.path}</code>
             <p><code>{item.branch ?? "ブランチなし"} ・ {item.head?.slice(0, 12)}</code></p>
             {reason && <p className="warning"><TriangleAlert /> {reason}</p>}
-            {status?.removed && !status.error && <p className="removed"><CheckCircle2 /> {status.branchRemoved ?
+            {status?.removed && !status.error && <p className="removed"><CheckCircle2 /> {residual ? "残っていたフォルダを削除しました。" : status.branchRemoved ?
               "作業フォルダとローカルブランチを削除しました。" : "作業フォルダを削除しました。"}</p>}
             {!result && !item.blocked && <>
               {selection.historyKey && <p>現在のワークツリーの状態</p>}
-              <p className="muted">{stages[item.stage]} ・ {item.sessions.length ?
-                [...new Set(item.sessions.map(s => products[s.source] + " " + states[s.state]))].join("、") : "稼働通知なし"}</p>
+              {residual ? <p>Git 登録削除済み ・ 残存ファイル {item.files}件</p> : <p className="muted">{stages[item.stage]} ・ {item.sessions.length ?
+                [...new Set(item.sessions.map(s => products[s.source] + " " + states[s.state]))].join("、") : "稼働通知なし"}</p>}
               <p className={item.integrated ? "muted" : "warning"}>{item.integrated ? "取り込み済み" : "取り込み未確認"}
-                {item.target && <> → <code>{item.target}</code></>} ・ 未コミット変更なし</p>
+                {item.target && <> → <code>{item.target}</code></>} ・ {residual ? "残存ファイル照合済み" : "未コミット変更なし"}</p>
               {item.warnings.map(warning => <p key={warning} className="warning"><TriangleAlert /> {warning}</p>)}
               {item.ignored > 0 && <p className="warning">無視ファイル {item.ignored}件
                 <br /><code>{item.examples.join("、")}{item.ignored > item.examples.length && " ほか"}</code></p>}
@@ -127,7 +134,7 @@ export function Cleanup({ selection, close, finished, actions }: {
                 <input type="checkbox" disabled={busy} checked={branches.includes(item.id)}
                   onChange={event => setBranches(event.target.checked ? [...branches, item.id] : branches.filter(i => i !== item.id))} />
                 <span>ローカルブランチ <code>{item.branch}</code> も削除</span>
-              </label> : item.branch && <p className="muted">このローカルブランチは保護されます。</p>}
+              </label> : !residual && item.branch && <p className="muted">このローカルブランチは保護されます。</p>}
             </>}
           </article>;
         })}
@@ -147,7 +154,7 @@ export function Cleanup({ selection, close, finished, actions }: {
     <footer>
       <button className="secondary" disabled={busy} onClick={dismiss}>{result || error || (preview && !eligible.length) ? "閉じる" : "キャンセル"}</button>
       {!result && !error && !!eligible.length && <button className="danger" disabled={busy || !allowed} onClick={remove}>
-        {busy ? <><LoaderCircle className="spin" />削除中…</> : <><Trash2 />{eligible.length}件を削除する</>}
+        {busy ? <><LoaderCircle className="spin" />削除中…</> : <><Trash2 />{residual ? "残ったフォルダを削除する" : eligible.length + "件を削除する"}</>}
       </button>}
     </footer>
   </Modal>;

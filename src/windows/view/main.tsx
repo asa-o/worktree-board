@@ -350,7 +350,7 @@ function App() {
               <div hidden={inTree}>
                 <Inspector actions={actions} progress={progress} detail={detail} project={project} busy={board.scanning}
                   save={archive} moved={close}
-                  review={() => review({ mode: "single", ids: [detail.row.snapshot.worktreeId!], generation: board.generation,
+                  review={() => review({ mode: detail.residual ? "residual" : "single", ids: [detail.row.snapshot.worktreeId!], generation: board.generation,
                     places: [{ ...placeOf(detail.row), id: detail.row.snapshot.worktreeId! }],
                     ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
                   resumed={id => { choose(id); showTree(false); filter({ history: false, pc: "", category: "すべて" }); }} />

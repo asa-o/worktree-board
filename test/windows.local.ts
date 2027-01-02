@@ -6,11 +6,15 @@ import { test, type TestContext } from "node:test";
 import { settings } from "../src/board/settings.ts";
 import { openBoard } from "../src/git/database.ts";
 import { placeOf } from "../src/windows/view/location.ts";
+import { longLab } from "./residual-fixture.ts";
 import { cleanupLab } from "./cleanup-fixture.ts";
 import { start } from "./windows-client.ts";
 
 async function local(t: TestContext, completed = false) {
-  const lab = await cleanupLab(t, completed);
+  return launchLocal(await cleanupLab(t, completed));
+}
+
+async function launchLocal(lab: Awaited<ReturnType<typeof cleanupLab>>, history = false) {
   const dir = join(lab.env.LOCALAPPDATA, "net.worktree-board.desktop");
   mkdirSync(dir);
   const file = join(dir, "board.sqlite");
@@ -21,7 +25,7 @@ async function local(t: TestContext, completed = false) {
     { cwd: lab.data, env: lab.env, windowsHide: true, timeout: 60000 });
   const { generation } = await host.call("hello");
   const call = (op: string, args = {}, error?: string) => host.call(op, { generation, ...args }, error);
-  const board = await host.settled();
+  const board = await host.settled(history);
   const linked = board.rows.find(r => r.id === lab.id)!;
   const place = placeOf(linked);
   const end = async () => {
@@ -146,6 +150,29 @@ test("T07・T08 保管取消の版と世代、履歴を起点とした確認、�
     assert.equal(git(main, "rev-parse", "probe"), head);
     assert.equal((await history()).row.progress.task.taskId, task.taskId);
     await call("confirm_cleanup", confirm, "conflict");
+    await end();
+  } finally { host.child.kill(); }
+});
+
+test("T08 登録が終了した履歴でだけ残存フォルダを確認し、別の同意で整理する", async t => {
+  const lab = await longLab(t, true);
+  const plan = await lab.service.cleanup("preview", lab.selection);
+  const partial = await lab.service.cleanup("remove", { ...approval, includeIgnored: true, confirmation: plan.confirmation });
+  assert.ok(partial.results[0]?.partial);
+  const { call, host, end, place, main, linked } = await launchLocal(lab, true);
+  try {
+    assert.ok((await call("read_place", place)).residual);
+    const input = { mode: "residual", places: [place] };
+    await call("preview_cleanup", { ...input, path: main }, "invalid");
+    await call("preview_cleanup", { ...input, places: [{ ...place, registration: 999 }] }, "conflict");
+    const preview = await call("preview_cleanup", input);
+    assert.ok(preview.items[0].residual && preview.items[0].ignored === 1);
+    const approved = { ...approval, includeIgnored: true, confirmation: preview.confirmation };
+    await call("confirm_cleanup", { approval: approved }, "failed");
+    assert.ok(existsSync(linked));
+    const result = await call("confirm_cleanup", { approval: { ...approved, residual: true } });
+    assert.ok(result.results[0].removed);
+    assert.ok(!existsSync(linked) && existsSync(join(main, "sample.txt")));
     await end();
   } finally { host.child.kill(); }
 });

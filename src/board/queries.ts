@@ -33,7 +33,7 @@ export async function registrations(git: Git, projects: Project[], now: () => nu
 }
 
 function snapshot(json: string): Snapshot {
-  const { adminDir, ...value } = JSON.parse(json) as Observation;
+  const { adminDir, rootIdentity, ...value } = JSON.parse(json) as Observation;
   if (value.presence !== "registered") {
     delete value.base;
     delete value.tracking;

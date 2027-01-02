@@ -143,6 +143,7 @@ export interface Board extends Diagnostics {
 }
 
 export interface Detail {
+  residual?: boolean;
   sequence: number;
   resumeHead: string | null;
   historyActions: HistoryActions | null;

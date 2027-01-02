@@ -18,6 +18,7 @@ import { keyword, missingFolder, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 import { graphSample } from "./graph-fixture.ts";
 import { cleanupWarnings } from "../src/board/cleanup.ts";
+import { longLab } from "./residual-fixture.ts";
 import { cleanupLab } from "./cleanup-fixture.ts";
 
 async function browser(t: TestContext, service: BoardService, zoom = 1, animate = false) {
@@ -251,6 +252,58 @@ test("削除候補の一括実行で一時 Git の作業場所を片付け、指
   await page.locator(".row").nth(1).waitFor();
   assert.equal(await page.locator(".row").count(), 2);
   assert.equal(await page.getByText("ワークツリーを削除").count(), 0);
+});
+
+test("一部削除を見送りと区別し、履歴から残ったフォルダだけを確認して削除する", { skip: process.platform !== "win32" }, async t => {
+  const { service, linked, file, main } = await longLab(t, true);
+  const page = await browser(t, service);
+  const dialog = page.locator(".cleanup");
+  const row = page.locator(".row").filter({ hasText: "probe" });
+  // 試験領域の実際のパスは画像に入れない。削除は一時 Git の場所IDで処理する。
+  await page.route("**/api/cleanup/preview", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.items[0].path = "D:/架空/カレンダー/追加作業";
+    data.items[0].project = "週末カレンダー";
+    data.items[0].examples = ["build/generated/classes/…/sample.class"];
+    await route.fulfill({ response, json: data });
+  });
+  const captureDialog = async (name: string) => {
+    if (!process.env.BOARD_CAPTURE) return;
+    const folder = process.env.BOARD_CAPTURE_DIR ?? ".local/screens";
+    mkdirSync(folder, { recursive: true });
+    await dialog.screenshot({ path: join(folder, name + ".png") });
+  };
+  await row.click();
+  await page.getByText("ワークツリーを削除", { exact: true }).click();
+  await dialog.getByLabel(/注意事項がある/).check({ timeout: 20000 });
+  await dialog.getByLabel(/Git で無視/).check();
+  await dialog.getByText("1件を削除する").click();
+  await dialog.getByText(/Git 登録削除済み・フォルダ削除失敗/).waitFor({ timeout: 30000 });
+  assert.match(await dialog.innerText(), /1件は一部削除/);
+  assert.doesNotMatch(await dialog.innerText(), /見送り/);
+  await checkWidths(page);
+  await captureDialog("cleanup-partial");
+  await dialog.getByText("閉じる", { exact: true }).click();
+  await page.locator(".switch").getByText("作業履歴").click();
+  await row.click();
+  await page.getByText("残ったフォルダを確認").click();
+  const submit = dialog.getByText("残ったフォルダを削除する");
+  await submit.waitFor({ timeout: 20000 });
+  assert.ok(await submit.isDisabled());
+  assert.equal(await dialog.getByText(/ブランチ .* も削除/).count(), 0);
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await checkWidths(page);
+    if (width === 390) await captureDialog("cleanup-residual");
+  }
+  assert.ok(existsSync(file));
+  await dialog.getByLabel(/注意事項がある/).check();
+  assert.ok(await submit.isDisabled());
+  await dialog.getByLabel(/Git で無視/).check();
+  await submit.click();
+  await dialog.getByText("残っていたフォルダを削除しました。").waitFor({ timeout: 30000 });
+  assert.ok(!existsSync(linked) && existsSync(join(main, "sample.txt")));
 });
 
 test("稼働通知がない場合は狭幅の詳細から注意事項に同意して個別に削除する", async t => {

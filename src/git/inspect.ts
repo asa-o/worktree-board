@@ -121,6 +121,7 @@ async function inspectTree(git: Git, config: Repository, common: string, entry: 
       admin = canonical(dirs[1]!);
     }
     row.identity = identityOf(admin);
+    if (!entry.main && !entry.bare) row.rootIdentity = identityOf(row.path);
     row.adminDir = admin;
     if (entry.bare) {
       row.integration = { state: "pending", reason: "bare" };

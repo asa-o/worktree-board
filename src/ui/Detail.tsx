@@ -207,6 +207,10 @@ export function Inspector({ detail, project, busy, actions, progress, save, resu
           <dt>最終活動</dt><dd>{at ? <>{stamp(at)}<br />{activitySource(row, at)}</> : "不明"}</dd>
         </>}
       </dl>
+      {review && detail.residual && project.monitoring && <>
+        <p className="warning">Git 登録は終了していますが、フォルダが残っています。</p>
+        <button className="cleanup-open" onClick={review}>残ったフォルダを確認</button>
+      </>}
       {review && ((!archived && s.presence === "registered") || detail.historyActions) && !s.main && !s.bare && project.monitoring && <>
         <button className="cleanup-open" disabled={!!blocked} onClick={review}>ワークツリーを削除</button>
         <p className="muted">{blocked ?? (archived ? "現在の作業フォルダを確認します。保管した記録は残ります。" :

@@ -203,6 +203,12 @@ fn prompt(plan: &Value, approval: &Value) -> Option<String> {
     {
         return None;
     }
+    let residual = targets.iter().any(|item| item["residual"] == true);
+    if residual != (approval["residual"] == true)
+        || (residual && (targets.len() != 1 || !branches.is_empty()))
+    {
+        return None;
+    }
     let mut ignored = 0;
     let mut warned = 0;
     let mut paths = String::new();
@@ -222,6 +228,12 @@ fn prompt(plan: &Value, approval: &Value) -> Option<String> {
         || (warned > 0 && approval["allowWarnings"] != true)
     {
         return None;
+    }
+    if residual {
+        return Some(format!(
+            "Git 登録が終了した場所の残ったフォルダを削除しますか？\n\n{paths}\n残存ファイル {} 件（無視ファイル {ignored} 件を含む）\nブランチと作業履歴は残ります。ごみ箱には入りません。",
+            targets[0]["files"].as_u64()?
+        ));
     }
     if targets.len() > 4 {
         paths.push_str(&format!("ほか {} 件\n", targets.len() - 4));
@@ -302,6 +314,20 @@ mod tests {
         ] {
             assert!(link(invalid).is_none());
         }
+    }
+
+    #[test]
+    fn residual_needs_separate_confirmation() {
+        let plan = json!({"confirmation":"b","items":[
+            {"id":"1","path":"sample","files":2,"ignored":1,"warnings":["登録終了"],"residual":true,"blocked":null}
+        ]});
+        let mut approval = json!({"confirmation":"b","branches":[],"includeIgnored":true,"allowWarnings":true});
+        assert!(prompt(&plan, &approval).is_none());
+        approval["residual"] = json!(true);
+        let message = prompt(&plan, &approval).unwrap();
+        assert!(message.contains("残存ファイル 2 件") && message.contains("ブランチと作業履歴は残ります"));
+        approval["branches"] = json!(["1"]);
+        assert!(prompt(&plan, &approval).is_none());
     }
 
     #[test]

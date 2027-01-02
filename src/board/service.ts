@@ -22,6 +22,7 @@ import { day, erasure, expire, finishErasure } from "./maintenance.ts";
 import { folderPicker } from "./folder.ts";
 import { memoStore } from "./memos.ts";
 import type { CleanupPreview, CleanupResult } from "./cleanup.ts";
+import { hasResidual } from "../git/residual.ts";
 import { removalStore } from "./removal.ts";
 import { historyActions } from "./history.ts";
 
@@ -65,7 +66,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
   const removals = removalStore(db, git, now, () => {
     // 確認中に届いた開始通知も、削除の判断に使う。
     tick();
-    return confirmed();
+    return { ...diagnostics(), projects: state.projects, rows: state.rows };
   }, registered);
 
   function notify(ids?: string[]) {
@@ -136,7 +137,7 @@ export function boardService(db: DatabaseSync, config: Settings, git: Git = read
       ? state.rows.find(r => r.id === actions.id)?.progress?.task : null;
     const undoArchive = archived && actions ? { key: actions.key, taskId: archived.taskId,
       revision: archived.revision, title: archived.title } : null;
-    return { sequence, row, resumeHead, historyActions: actions?.id === id ? actions : null,
+    return { sequence, row, resumeHead, ...(hasResidual(row) && { residual: true }), historyActions: actions?.id === id ? actions : null,
       undoArchive, events: timeline(db, row), activity: activityHistory(db, id), ...progressHistory(db, row) };
   }
 

@@ -182,7 +182,7 @@ function App() {
             question: (id, input) => save("worktrees/" + id + "/question", input),
           }}
           moved={close}
-          review={() => review({ mode: "single", ids: [detail.row.snapshot.worktreeId!],
+          review={() => review({ mode: detail.residual ? "residual" : "single", ids: [detail.row.snapshot.worktreeId!],
             ...(detail.historyActions && { historyKey: detail.historyActions.key }) })}
           resumed={id => { choose(id); showTree(false); filter({ history: false, category: "すべて" }); }} />
       </div>
@@ -232,7 +232,7 @@ function App() {
           {!view.rows.length && <Empty board={board} filters={filters} register={register}
             reset={() => filter({ ...initial, history: filters.history })} />}
         </div>
-        {selected && (wide || (!dialog && !diagnosis)) && (wide ?
+        {selected && (wide || (!dialog && !diagnosis && !cleanup)) && (wide ?
           <aside key={selected} className="panel inspector" aria-label="作業場所の詳細">{inspector}</aside> :
           <Modal drawer close={close} label="作業場所の詳細"><div className="inspector">{inspector}</div></Modal>)}
       </div>
