@@ -17,6 +17,7 @@ import { createLab } from "../src/probe/lab.ts";
 import { keyword, missingFolder, samples } from "./board-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 import { graphSample } from "./graph-fixture.ts";
+import { cleanupWarnings } from "../src/board/cleanup.ts";
 import { cleanupLab } from "./cleanup-fixture.ts";
 
 async function browser(t: TestContext, service: BoardService, zoom = 1, animate = false) {
@@ -171,11 +172,11 @@ test("削除候補の絞り込み、選択の解除、無視ファイルの確�
   const open = page.getByText("削除内容を確認");
   await candidates.click();
   await page.locator(".inspector").getByText("判定根拠").waitFor();
-  assert.equal(await choices.count(), 8);
+  assert.equal(await choices.count(), 35);
   await all.check();
-  assert.equal(await page.locator(".candidate-row input:checked").count(), 8);
+  assert.equal(await page.locator(".candidate-row input:checked").count(), 35);
   await page.getByRole("searchbox").fill("繰り返し予定");
-  assert.equal(await choices.count(), 1);
+  assert.ok(await choices.count() > 0 && await choices.count() < 35);
   assert.ok(await open.isDisabled());
   await page.getByRole("searchbox").clear();
   await choices.first().check();
@@ -190,9 +191,12 @@ test("削除候補の絞り込み、選択の解除、無視ファイルの確�
   await page.route("**/api/cleanup/preview", route => {
     const items = route.request().postDataJSON().ids.map((id: string, i: number) => {
       const { row } = service.detail(id);
-      return { id, project: service.list(false).projects.find(p => p.id === row.projectId)!.name,
+      const board = service.list(false);
+      const project = board.projects.find(p => p.id === row.projectId)!;
+      return { id, project: project.name,
         path: row.snapshot.path, head: row.snapshot.head, branch: row.snapshot.branch, target: row.snapshot.target,
-        integrated: true, canDeleteBranch: true, candidate: true, blocked: null, stage: "done", sessions: row.sessions,
+        integrated: true, canDeleteBranch: true, warnings: cleanupWarnings(row, project, board),
+        blocked: null, stage: row.progress?.task?.stage ?? "unreported", sessions: row.sessions,
         bytes: i ? 6054381 : 20659294, ignored: i ? 0 : 2, examples: i ? [] : ["build/app.js", "build/app.css"] };
     });
     return route.fulfill({ json: { items, confirmation: "sample" } });
@@ -204,6 +208,8 @@ test("削除候補の絞り込み、選択の解除、無視ファイルの確�
   await checkWidths(page);
   await capture(page, "cleanup-confirm");
   await dialog.getByText(/Git で無視/).click();
+  assert.ok(await submit.isDisabled());
+  await dialog.getByLabel(/注意事項がある/).check();
   assert.ok(await submit.isEnabled());
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
@@ -247,7 +253,7 @@ test("削除候補の一括実行で一時 Git の作業場所を片付け、指
   assert.equal(await page.getByText("ワークツリーを削除").count(), 0);
 });
 
-test("削除候補外は狭幅の詳細から確認し、作業終了を明示して個別に削除する", async t => {
+test("稼働通知がない場合は狭幅の詳細から注意事項に同意して個別に削除する", async t => {
   const { service, linked, main, git } = await cleanupLab(t);
   const page = await browser(t, service);
   await page.getByLabel("詳細を閉じる").click();
@@ -263,7 +269,7 @@ test("削除候補外は狭幅の詳細から確認し、作業終了を明示�
   const submit = dialog.getByText("1件を削除する");
   await submit.waitFor({ timeout: 20000 });
   assert.ok(await submit.isDisabled());
-  await dialog.getByLabel(/候補外の作業/).check();
+  await dialog.getByLabel(/注意事項がある/).check();
   await submit.click();
   await dialog.getByText("作業フォルダを削除しました。").waitFor({ timeout: 20000 });
   await checkWidths(page);
@@ -345,14 +351,16 @@ test("作業履歴から完了のまま戻し、再保管後に狭幅の履歴�
     service.tick();
   };
   notify("turn.started");
-  await detail.getByText(/処理中、回答待ち/).waitFor();
-  assert.ok(await remove.isDisabled());
+  await remove.click();
+  await dialog.getByText("Claude Code ・ 処理中").waitFor({ timeout: 20000 });
+  assert.ok(await dialog.getByText("1件を削除する").isDisabled());
+  await dialog.getByText("キャンセル").click();
   notify("session.ended");
   await remove.click();
   const submit = dialog.getByText("1件を削除する");
   await submit.waitFor({ timeout: 20000 });
   assert.ok(await submit.isDisabled());
-  await dialog.getByLabel(/候補外の作業/).check();
+  await dialog.getByLabel(/注意事項がある/).check();
   await submit.click();
   await dialog.getByText("作業フォルダを削除しました。").waitFor({ timeout: 20000 });
   await checkWidths(page);

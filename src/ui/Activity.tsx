@@ -2,7 +2,7 @@ import { SessionState, Waiting } from "../board-view/Reading.tsx";
 export { Waiting };
 import { useState } from "react";
 import { Activity, Check, Radio, Undo2, X } from "lucide-react";
-import { isAction, isWaiting, type Board, type BoardRow, type Detail, type Reception, type Session } from "../board/model.ts";
+import { currentError, isAction, isWaiting, type Board, type BoardRow, type Detail, type Reception, type Session } from "../board/model.ts";
 import type { Source } from "../contracts.ts";
 import type { ProgressActions } from "./Progress.tsx";
 import { Modal } from "./Projects.tsx";
@@ -19,9 +19,9 @@ const held = {
 };
 
 export function connection(reception: Reception, source: Source) {
-  const { lastAt, error } = reception.sources[source];
+  const { lastAt } = reception.sources[source];
   if (!reception.enabled) return "受信停止";
-  if (error && (!lastAt || error.at >= lastAt)) return "保存失敗";
+  if (currentError(reception.sources[source])) return "保存失敗";
   return lastAt ? "受信あり" : "未確認";
 }
 

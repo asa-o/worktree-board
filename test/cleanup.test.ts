@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { publish } from "../src/activity/files.ts";
 import { applyEvents } from "../src/activity/store.ts";
-import { cleanupCandidate } from "../src/board/cleanup.ts";
+import { cleanupCandidate, cleanupWarnings } from "../src/board/cleanup.ts";
 import { serve } from "../src/board/server.ts";
 import { boardService } from "../src/board/service.ts";
 import { cleanupLab } from "./cleanup-fixture.ts";
 
-const approve = { branches: [], includeIgnored: false, allowNonCandidate: true };
+const approve = { branches: [], includeIgnored: false, allowWarnings: true };
 
 test("個別削除は確認が必須。ブランチを既定で残し、作業場所をすぐに履歴へ移す", async t => {
   const { service, linked, git, main, id, head } = await cleanupLab(t);
@@ -16,9 +17,9 @@ test("個別削除は確認が必須。ブランチを既定で残し、作業�
   assert.equal(plan.items[0]!.blocked, null);
   assert.ok(plan.items[0]!.bytes! > 0);
   assert.ok(plan.items[0]!.canDeleteBranch);
-  assert.equal(plan.items[0]!.candidate, false);
+  assert.match(plan.items[0]!.warnings.join(" "), /完了報告.*稼働通知/);
   const input = { ...approve, confirmation: plan.confirmation };
-  await assert.rejects(service.cleanup("remove", { ...input, allowNonCandidate: false }));
+  await assert.rejects(service.cleanup("remove", { ...input, allowWarnings: false }));
   await assert.rejects(service.cleanup("remove", { ...input, branches: ["wt_other"] }));
   assert.ok(existsSync(linked));
   const result = await service.cleanup("remove", input);
@@ -70,11 +71,11 @@ test("無視ファイルの件数と例を確認し、確認後の追加や容�
   assert.equal(existsSync(linked), false);
 });
 
-test("メイン・偽のパス・重複・候補外の一括指定・確認期限切れ・ロックを拒否する", async t => {
+test("メイン・偽のパス・重複・確認期限切れ・ロックを拒否する", async t => {
   const { service, linked, main, mainId, git, id, advance } = await cleanupLab(t);
   const options = { mode: "single", ids: [id] };
   assert.equal((await service.cleanup("preview", { ...options, ids: [mainId] })).confirmation, null);
-  assert.equal((await service.cleanup("preview", { mode: "candidates", ids: [id] })).confirmation, null);
+  assert.ok((await service.cleanup("preview", { mode: "candidates", ids: [id] })).confirmation);
   await assert.rejects(service.cleanup("preview", { ...options, path: linked }));
   await assert.rejects(service.cleanup("preview", { ...options, ids: [id, mainId] }));
   await assert.rejects(service.cleanup("preview", { mode: "candidates", ids: [id, id] }));
@@ -87,18 +88,23 @@ test("メイン・偽のパス・重複・候補外の一括指定・確認期�
   assert.ok(existsSync(linked) && existsSync(main));
 });
 
-test("候補には閉じた完了報告・先端の包含・停止の根拠が必要。確認後の再稼働も検知する", async t => {
+test("稼働や未完了は追加確認で扱う。確認後の再稼働は古い同意で削除しない", async t => {
   const { service, id, db, linked, advance } = await cleanupLab(t, true);
   const row = service.detail(id).row;
   const project = service.list(false).projects[0]!;
   assert.ok(cleanupCandidate(row, project));
+  const warnings = (r: typeof row) => {
+    assert.ok(cleanupCandidate(r, project));
+    return cleanupWarnings(r, project, service.list(false)).join(" ");
+  };
+  assert.equal(warnings(row), "");
   for (const state of ["permission", "running", "stale", "awaiting_answer", "awaiting_action", "idle"] as const) {
-    assert.equal(cleanupCandidate({ ...row, sessions: [{ ...row.sessions[0]!, state }] }, project), false);
+    assert.match(warnings({ ...row, sessions: [{ ...row.sessions[0]!, state }] }), /Codex/);
   }
-  assert.equal(cleanupCandidate({ ...row, sessions: [{ ...row.sessions[0]!, awaitingReply: true }] }, project), false);
-  assert.equal(cleanupCandidate({ ...row, sessions: [] }, project), false);
-  assert.equal(cleanupCandidate({ ...row, progress: { ...row.progress!, task: null } }, project), false);
-  assert.equal(cleanupCandidate({ ...row, snapshot: { ...row.snapshot, head: "0".repeat(40) } }, project), false);
+  assert.match(warnings({ ...row, sessions: [{ ...row.sessions[0]!, awaitingReply: true }] }), /回答待ち/);
+  assert.match(warnings({ ...row, sessions: [] }), /稼働通知/);
+  assert.match(warnings({ ...row, progress: { ...row.progress!, task: null, conflicts: 1 } }), /完了報告.*未解決/);
+  assert.match(warnings({ ...row, snapshot: { ...row.snapshot, head: "0".repeat(40) } }), /先端/);
   for (const state of ["mapped", "candidate", "outside", "pending"] as const) {
     assert.equal(cleanupCandidate({ ...row, snapshot: { ...row.snapshot, integration: { state, reason: "mapping" } } }, project), false);
   }
@@ -108,6 +114,52 @@ test("候補には閉じた完了報告・先端の包含・停止の根拠が�
   advance(1500);
   const result = await service.cleanup("remove", { ...approve, confirmation: plan.confirmation });
   assert.equal(result.results[0]!.removed, false);
+  assert.ok(existsSync(linked));
+});
+
+test("受信エラーは製品ごとに復旧を判定し、新たなエラーは再確認と同意を求める", async t => {
+  const { db, config, run, id, data, linked } = await cleanupLab(t, true);
+  const service = boardService(db, config, run, { root: data });
+  service.tick();
+  const options = { mode: "candidates", ids: [id] };
+  const error = join(data, "diagnostics", "codex.json");
+  const lastAt = service.diagnostics().reception.sources.codex.lastAt!;
+  publish(error, { issue: "write", at: new Date(Date.parse(lastAt) - 1).toISOString() });
+  const recovered = await service.cleanup("preview", options);
+  assert.deepEqual(recovered.items[0]!.warnings, []);
+  assert.ok(existsSync(error));
+  publish(error, { issue: "write", at: lastAt });
+  const stale = await service.cleanup("remove", { ...approve, confirmation: recovered.confirmation });
+  assert.equal(stale.results[0]!.removed, false);
+  const next = await service.cleanup("preview", options);
+  assert.match(next.items[0]!.warnings.join(" "), /Codex.*受信箱への保存失敗/);
+  await assert.rejects(service.cleanup("remove", { ...approve, confirmation: next.confirmation, allowWarnings: false }));
+  assert.ok(existsSync(linked));
+  const approved = await service.cleanup("remove", { ...approve, confirmation: next.confirmation });
+  assert.ok(approved.results[0]!.removed);
+  assert.ok(existsSync(error));
+});
+
+test("個別の比較先だけに取り込んでも削除できない。本流への取り込み後も変更があれば保護する", async t => {
+  const { service, id, git, commit, main, linked } = await cleanupLab(t);
+  commit(linked, "追加.txt");
+  git(main, "branch", "feature-parent", "probe");
+  const project = service.detail(id).row.projectId;
+  await service.configure(project, { worktreeId: id, target: "feature-parent" });
+  const preview = () => service.cleanup("preview", { mode: "single", ids: [id] });
+  assert.match((await preview()).items[0]!.blocked!, /main.*未取り込み/);
+  git(main, "merge", "--ff-only", "probe");
+  git(main, "branch", "-d", "feature-parent");
+  await service.rescan({});
+  const plan = await preview();
+  assert.ok(plan.confirmation);
+  assert.match(plan.items[0]!.warnings.join(" "), /個別の比較先/);
+  writeFileSync(join(linked, "sample.txt"), "作業中");
+  const result = await service.cleanup("remove", { ...approve, confirmation: plan.confirmation });
+  assert.match(result.results[0]!.error!, /未コミット/);
+  git(linked, "add", "sample.txt");
+  await service.rescan({});
+  assert.match((await preview()).items[0]!.blocked!, /未コミット/);
   assert.ok(existsSync(linked));
 });
 
@@ -153,7 +205,7 @@ test("同一先端・同名で追加し直した場所へ以前の確認を適�
     row.snapshot.path === linked)?.id, id);
 });
 
-test("取り込み前の個別削除はブランチを残し、参照のない detached HEAD は拒否する", async t => {
+test("未取り込みは個別・一括とも削除不可。枝を作っても基準ブランチに含まれるまで保護する", async t => {
   const { service, linked, main, git, commit, id } = await cleanupLab(t);
   const options = { mode: "single", ids: [id] };
   git(linked, "switch", "--detach");
@@ -165,8 +217,13 @@ test("取り込み前の個別削除はブランチを残し、参照のない d
   const plan = await service.cleanup("preview", options);
   assert.equal(plan.items[0]!.integrated, false);
   assert.equal(plan.items[0]!.canDeleteBranch, false);
-  const input = { ...approve, confirmation: plan.confirmation };
-  await assert.rejects(service.cleanup("remove", { ...input, branches: [id] }), /ブランチ/);
+  assert.equal(plan.confirmation, null);
+  assert.match(plan.items[0]!.blocked!, /main.*未取り込み/);
+  assert.equal((await service.cleanup("preview", { ...options, mode: "candidates" })).confirmation, null);
+  assert.ok(existsSync(linked));
+  git(main, "merge", "--ff-only", "experiment");
+  await service.rescan({});
+  const input = { ...approve, confirmation: (await service.cleanup("preview", options)).confirmation };
   assert.equal((await service.cleanup("remove", input)).results[0]?.removed, true);
   assert.equal(git(main, "rev-parse", "experiment"), tip);
 });

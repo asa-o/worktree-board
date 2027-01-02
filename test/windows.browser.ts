@@ -143,7 +143,7 @@ async function sample(t: TestContext, zoom = 1, activity: false | "questions" | 
       confirmation: "sample", items: input.places.map(p => {
         const row = service.detail(p.id).row;
         return { ...p, path: row.snapshot.path, project: "試験用", branch: row.snapshot.branch, stage: "done",
-          candidate: true, integrated: true, ignored: 1, bytes: 5023, examples: ["試験用.tmp"],
+          warnings: ["Codex の稼働通知にエラーがあります（受信箱への保存失敗）。"], integrated: true, ignored: 1, bytes: 5023, examples: ["試験用.tmp"],
           blocked: null, sessions: [], canDeleteBranch: true };
       }),
     };
@@ -787,6 +787,10 @@ test("T08 削除候補の選択と解除、無視ファイルと枝の選択、W
   assert.ok(await confirm.isDisabled());
   await page.getByLabel(/ローカルブランチ .* も削除/).check();
   await page.getByLabel(/Git で無視/).check();
+  await page.getByText(/受信箱への保存失敗/).waitFor();
+  assert.ok(await confirm.isDisabled());
+  await page.getByLabel(/注意事項がある/).check();
+  assert.ok(await confirm.isEnabled());
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await fits(page);
@@ -796,6 +800,7 @@ test("T08 削除候補の選択と解除、無視ファイルと枝の選択、W
   await page.locator(".cleanup").waitFor({ state: "hidden" });
   const [request] = calls.filter(c => c.op === "confirm_cleanup");
   assert.match(JSON.stringify(request!.input), /"includeIgnored":true/);
+  assert.match(JSON.stringify(request!.input), /"allowWarnings":true/);
   assert.ok(await picks.first().isChecked());
 });
 

@@ -106,12 +106,12 @@ function Open-BoardRemoval {
     Invoke-BoardButton 'ワークツリーを削除'
     Wait-BoardCondition { Test-BoardText '1件を削除する' } '削除内容が表示されません'
     $checks = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox)
-    $ack = (Find-BoardWindow).FindAll($scope, $checks) | Where-Object { $_.Current.Name -match '候補外の作業' } | Select-Object -First 1
+    $ack = (Find-BoardWindow).FindAll($scope, $checks) | Where-Object { $_.Current.Name -match '注意事項がある' } | Select-Object -First 1
     $ack.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     Wait-BoardCondition {
         $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, '1件を削除する')
         (Find-BoardWindow).FindFirst($scope, $match).Current.IsEnabled
-    } '候補外の作業の確認が反映されません'
+    } '注意事項への同意が反映されません'
     Invoke-BoardButton '1件を削除する'
 }
 function Confirm-BoardSampleRemoval {

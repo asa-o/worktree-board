@@ -99,7 +99,8 @@ export async function inspectRemoval(db: DatabaseSync, git: Git, repo: Repositor
   const data = await discover(repo, git, lookup, new Set(), new Set([path]));
   const current = data.entries.find(e => e.path === path);
   const common = data.commonDir;
-  ensure(!data.issues.length && common && current?.identity && current.adminDir && !current.issues.length &&
+  ensure(!data.issues.length && common && current?.identity && current.adminDir &&
+    current.issues.every(issue => issue === "missing_ref" && current.base?.targetHead) &&
     !current.main && !current.bare && !current.locked && !current.prunable &&
     current.head === head && current.branch === s.branch && current.detached === s.detached &&
     current.target === s.target && current.targetHead === s.targetHead && current.integration.state === s.integration.state &&
@@ -107,6 +108,9 @@ export async function inspectRemoval(db: DatabaseSync, git: Git, repo: Repositor
     current.base?.integration.state === s.base?.integration.state &&
     lookup(common, current.adminDir, current.identity) === worktreeId);
   const admin = current.adminDir;
+  const base = current.base ?? current;
+  ensure(base.target && base.targetHead && (!repo.target || base.target === repo.target) &&
+    ["same", "included"].includes(base.integration.state), "基準ブランチへの取り込みを確認できません。");
   ensure(current.changes && !current.changes.tracked && !current.changes.untracked && !current.changes.conflicts,
     "未コミット変更または未追跡ファイルがあります。再取得してください。");
   ensure(current.branch || (current.detached && current.reachable), "ローカルブランチかタグから先端に到達できません。");

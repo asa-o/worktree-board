@@ -6,7 +6,7 @@ import type { Repository } from "../git/model.ts";
 import { inspectRemoval, RemovalBlocked, removeBranch, removeTree } from "../git/remove.ts";
 import type { Git } from "../git/read.ts";
 import { historyKey } from "../progress/store.ts";
-import { cleanupBlocker, cleanupCandidate, integrated, type CleanupItem, type CleanupPreview, type CleanupResult } from "./cleanup.ts";
+import { cleanupBlocker, cleanupWarnings, integrated, type CleanupItem, type CleanupPreview, type CleanupResult } from "./cleanup.ts";
 import { historyActions } from "./history.ts";
 import type { Board, BoardRow } from "./model.ts";
 import { RequestError } from "./settings.ts";
@@ -15,7 +15,7 @@ const ids = z.array(worktreeId).max(100).refine(list => new Set(list).size === l
 const selection = z.strictObject({ ids, mode: z.enum(["single", "candidates"]), historyKey: historyKey.optional() })
   .refine(input => input.mode === "single" ? input.ids.length === 1 : input.ids.length > 0 && !input.historyKey);
 export const cleanupApproval = z.strictObject({
-  confirmation: z.uuid(), branches: ids, includeIgnored: z.boolean(), allowNonCandidate: z.boolean(),
+  confirmation: z.uuid(), branches: ids, includeIgnored: z.boolean(), allowWarnings: z.boolean(),
 });
 
 interface Target {
@@ -24,10 +24,10 @@ interface Target {
   historyKey: string | undefined;
 }
 
-function stateKey(row: BoardRow) {
+function stateKey(row: BoardRow, warnings: string[]) {
   const s = row.snapshot;
   return JSON.stringify([row.id, row.projectId, s.path, s.generation, s.branch, s.head, s.target, s.targetHead,
-    s.base?.target, s.base?.targetHead, row.progress, row.sessions]);
+    s.base?.target, s.base?.targetHead, row.progress, row.sessions, warnings]);
 }
 
 function message(error: unknown) {
@@ -43,35 +43,32 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
     const row = state.rows.find(r => r.id === id);
     const project = row && state.projects.find(p => p.id === row.projectId);
     if (!row || !project) throw new RemovalBlocked("監視中の作業場所が見つかりません。");
-    const reception = state.reception;
     const history = historyKey && historyActions(db, row, project);
-    const blocked = (historyKey && (!history || history.key !== historyKey)
+    const blocked = historyKey && (!history || history.key !== historyKey)
       ? "保管後に作業が切り替わりました。作業履歴を確認してください。"
-      : history ? history.cleanupBlocked : cleanupBlocker(row, project)) ??
-      (state.failed || reception.failure || reception.pending || Object.values(reception.sources).some(s => s.error)
-        ? "走査または稼働通知の受信状態を確認してください。" : null);
-    return { row, project, blocked };
+      : history ? history.cleanupBlocked : cleanupBlocker(row, project);
+    const warnings = cleanupWarnings(row, project, state);
+    return { row, project, blocked, warnings };
   }
 
   function verify(id: string, key: string, historyKey?: string) {
-    const { row, blocked } = current(id, historyKey);
+    const { row, blocked, warnings } = current(id, historyKey);
     if (blocked) throw new RemovalBlocked(blocked);
-    if (stateKey(row) !== key) throw new RemovalBlocked("先端、作業または稼働状況が変わりました。もう一度確認してください。");
+    if (stateKey(row, warnings) !== key) throw new RemovalBlocked("先端、作業、稼働状況または注意事項が変わりました。もう一度確認してください。");
   }
 
-  async function inspect(id: string, candidatesOnly: boolean, historyKey?: string, signal?: AbortSignal) {
-    const { row, project, blocked } = current(id, historyKey);
+  async function inspect(id: string, historyKey?: string, signal?: AbortSignal) {
+    const { row, project, blocked, warnings } = current(id, historyKey);
     const s = row.snapshot;
-    const candidate = cleanupCandidate(row, project);
     const item: CleanupItem = {
       id, project: project.name, path: s.path, branch: s.branch, head: s.head, target: s.base?.target ?? s.target,
       stage: row.progress?.task?.stage ?? "unreported", sessions: row.sessions.map(({ source, state }) => ({ source, state })),
-      integrated: integrated(s), candidate, canDeleteBranch: false, bytes: null, ignored: 0, examples: [],
-      blocked: blocked ?? (candidatesOnly && !candidate ? "削除候補の条件を満たしていません。" : null),
+      integrated: integrated(s), warnings, canDeleteBranch: false, bytes: null, ignored: 0, examples: [],
+      blocked,
     };
     if (item.blocked) return { item };
     const repo = registered(row.projectId);
-    const key = stateKey(row);
+    const key = stateKey(row, warnings);
     try {
       const files = await inspectRemoval(db, git, repo, s, signal);
       verify(id, key, historyKey);
@@ -87,13 +84,13 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
   }
 
   async function preview(input: unknown, signal?: AbortSignal): Promise<CleanupPreview> {
-    const { ids, mode, historyKey } = selection.parse(input);
+    const { ids, historyKey } = selection.parse(input);
     const targets: Target[] = [];
     const items: CleanupItem[] = [];
     for (const id of ids) {
       try {
         signal?.throwIfAborted();
-        const { item, signature } = await inspect(id, mode === "candidates", historyKey, signal);
+        const { item, signature } = await inspect(id, historyKey, signal);
         signal?.throwIfAborted();
         items.push(item);
         if (signature) targets.push({ item, signature, historyKey });
@@ -111,11 +108,11 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
   }
 
   async function execute(input: unknown, refresh: (repos: Repository[], removed: Set<string>) => Promise<void>): Promise<CleanupResult> {
-    const { confirmation, branches, includeIgnored, allowNonCandidate } = cleanupApproval.parse(input);
+    const { confirmation, branches, includeIgnored, allowWarnings } = cleanupApproval.parse(input);
     const plan = plans.get(confirmation);
     if (!plan || plan.expires <= now()) throw new RequestError(409, "削除の確認が無効です。もう一度確認してください。");
     if (branches.some(id => !plan.targets.some(t => t.item.id === id && t.item.canDeleteBranch)) ||
-        plan.targets.some(t => (t.item.ignored && !includeIgnored) || (!t.item.candidate && !allowNonCandidate))) {
+        plan.targets.some(t => (t.item.ignored && !includeIgnored) || (t.item.warnings.length && !allowWarnings))) {
       throw new RequestError(400, "削除するブランチと確認項目を見直してください。");
     }
     plans.delete(confirmation);
@@ -129,10 +126,10 @@ export function removalStore(db: DatabaseSync, git: Git, now: () => number, boar
       try {
         const { row } = current(id);
         repos.add(registered(row.projectId));
-        const fresh = await inspect(id, item.candidate, historyKey);
+        const fresh = await inspect(id, historyKey);
         if (fresh.item.blocked) throw new RemovalBlocked(fresh.item.blocked);
         if (!fresh.files || fresh.signature !== signature) {
-          throw new RemovalBlocked("確認後に作業場所やファイルの状態が変わったため、削除を見送りました。");
+          throw new RemovalBlocked("確認後に作業場所、ファイル、稼働状況または注意事項が変わりました。再確認してください。");
         }
         await removeTree(git, fresh.repo, item.path, fresh.files);
         removed.add(id);

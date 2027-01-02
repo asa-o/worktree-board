@@ -26,7 +26,7 @@ try {
   cpSync(join(release, "runtime"), join(directory, "runtime"), { recursive: true });
   const profile = join(lab.env.LOCALAPPDATA, "net.worktree-board.desktop");
   mkdirSync(profile);
-  writeFileSync(join(profile, "board.sqlite.json"), JSON.stringify({ repositories: [{ path: lab.main }] }));
+  writeFileSync(join(profile, "board.sqlite.json"), JSON.stringify({ repositories: [{ path: lab.main, target: "main" }] }));
   execFileSync("pwsh.exe", ["-NoProfile", "-File", resolve("test/windows-host.ps1"), directory, lab.main], {
     cwd: isolated ? lab.root : lab.cwd, windowsHide: true, stdio: "inherit", timeout: 120000,
     env: { ...lab.env, WEBVIEW2_USER_DATA_FOLDER: join(lab.data, "webview"),

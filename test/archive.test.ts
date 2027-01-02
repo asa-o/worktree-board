@@ -13,7 +13,7 @@ import { applyReport } from "../src/progress/store.ts";
 import { cleanupLab } from "./cleanup-fixture.ts";
 import { gitLab } from "./git-lab.ts";
 
-const approve = { branches: [], includeIgnored: false, allowNonCandidate: true };
+const approve = { branches: [], includeIgnored: false, allowWarnings: true };
 
 function history(service: BoardService, id: WorktreeId) {
   const row = service.list(true).rows.find(r => r.snapshot.worktreeId === id && r.archived === "task")!;
@@ -189,10 +189,10 @@ test("履歴からの削除は個別の確認が必須。削除後は報告が�
   await assert.rejects(service.cleanup("preview", { ...selection, ids: [saved.row.id] }));
   const plan = await service.cleanup("preview", selection);
   assert.ok(plan.confirmation);
-  assert.equal(plan.items[0]?.candidate, false);
+  assert.match(plan.items[0]!.warnings.join(" "), /完了報告/);
   assert.equal(plan.items[0]?.path, linked);
   const params = { ...approve, confirmation: plan.confirmation };
-  await assert.rejects(service.cleanup("remove", { ...params, allowNonCandidate: false }));
+  await assert.rejects(service.cleanup("remove", { ...params, allowWarnings: false }));
   const result = await service.cleanup("remove", params);
   assert.deepEqual(result.results, [{ id, removed: true, branchRemoved: false, error: null }]);
   assert.equal(existsSync(linked), false);
@@ -212,7 +212,7 @@ test("一覧にも残る完了履歴は現在の削除候補として確認で�
   const selection = { mode: "single", ids: [id], historyKey: past.historyActions!.key };
   const plan = await service.cleanup("preview", selection);
   assert.ok(plan.confirmation);
-  assert.equal(plan.items[0]?.candidate, true);
+  assert.deepEqual(plan.items[0]!.warnings, []);
   writeFileSync(join(linked, "残す.txt"), "変更");
   const outcome = await service.cleanup("remove", { ...approve, confirmation: plan.confirmation });
   assert.match(outcome.results[0]!.error!, /未追跡/);
@@ -251,6 +251,9 @@ test("作業履歴には稼働の記録を混ぜず、削除の可否は現在�
   assert.equal(result.results[0]!.removed, false);
   const updated = service.detail(saved.row.id);
   assert.deepEqual(updated.row.sessions, []);
-  assert.match(updated.historyActions!.cleanupBlocked!, /処理中/);
+  assert.equal(updated.historyActions!.cleanupBlocked, null);
+  const retry = await service.cleanup("preview", selection);
+  assert.match(retry.items[0]!.warnings.join(" "), /処理中/);
+  await assert.rejects(service.cleanup("remove", { ...approve, confirmation: retry.confirmation, allowWarnings: false }));
   assert.ok(existsSync(linked));
 });

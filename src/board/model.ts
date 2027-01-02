@@ -90,6 +90,11 @@ export interface Reception {
   }>;
 }
 
+// 最終エラーは診断用に保持し、それより後に同じ製品の通知が届いたら復旧とみなす。
+export function currentError({ error, lastAt }: Reception["sources"][Source]) {
+  return error && (!lastAt || error.at >= lastAt) ? error : null;
+}
+
 export interface Retention {
   events: number;
   diagnostics: number;

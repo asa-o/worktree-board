@@ -19,7 +19,7 @@ export function CandidateBar({ ids, checked, change, review }: {
     if (all.current) all.current.indeterminate = !!checked.length && checked.length < ids.length;
   }, [checked.length, ids.length]);
   return <div className="candidate-bar">
-    <p>完了報告と先端が一致し、取り込み済みで変更がなく、稼働が止まった追加ワークツリーです。</p>
+    <p>基準ブランチに取り込み済みで、未コミット変更のない追加ワークツリーです。稼働中のものも含みます。</p>
     <label className="cleanup-check">
       <input ref={all} type="checkbox" checked={checked.length === ids.length} disabled={ids.length > 100}
         onChange={event => change(event.target.checked ? ids : [])} />表示中のすべてを選択
@@ -36,7 +36,7 @@ function size(bytes: number) {
 
 export interface CleanupActions {
   preview: (selection: Selection, signal: AbortSignal) => Promise<CleanupPreview>;
-  confirm: (approval: { confirmation: string; branches: string[]; includeIgnored: boolean; allowNonCandidate: boolean }) =>
+  confirm: (approval: { confirmation: string; branches: string[]; includeIgnored: boolean; allowWarnings: boolean }) =>
     Promise<CleanupResult | null>;
 }
 
@@ -49,7 +49,7 @@ export function Cleanup({ selection, close, finished, actions }: {
   const [result, done] = useState<CleanupResult>();
   const [branches, setBranches] = useState<string[]>([]);
   const [includeIgnored, allowIgnored] = useState(false);
-  const [allowNonCandidate, allowManual] = useState(false);
+  const [allowWarnings, setAllowWarnings] = useState(false);
   const [busy, lock] = useState(false);
   const inspect = useEffectEvent(actions.preview);
   const content = useRef<HTMLDivElement>(null);
@@ -63,8 +63,8 @@ export function Cleanup({ selection, close, finished, actions }: {
   const eligible = items.filter(item => !item.blocked);
   const bytes = eligible.reduce((total, item) => total + (item.bytes ?? 0), 0);
   const ignored = eligible.reduce((sum, item) => sum + item.ignored, 0);
-  const manual = eligible.some(item => !item.candidate);
-  const allowed = !!preview?.confirmation && (!ignored || includeIgnored) && (!manual || allowNonCandidate);
+  const warned = eligible.filter(item => item.warnings.length).length;
+  const allowed = !!preview?.confirmation && (!ignored || includeIgnored) && (!warned || allowWarnings);
   const deleted = result?.results.filter(r => r.removed).length ?? 0;
   const dismiss = () => { if (!busy) close(); };
 
@@ -73,7 +73,7 @@ export function Cleanup({ selection, close, finished, actions }: {
     lock(true);
     try {
       const outcome = await actions.confirm({
-        confirmation: preview.confirmation, branches, includeIgnored, allowNonCandidate,
+        confirmation: preview.confirmation, branches, includeIgnored, allowWarnings,
       });
       if (!outcome) { close(); return; }
       done(outcome);
@@ -120,6 +120,7 @@ export function Cleanup({ selection, close, finished, actions }: {
                 [...new Set(item.sessions.map(s => products[s.source] + " " + states[s.state]))].join("、") : "稼働通知なし"}</p>
               <p className={item.integrated ? "muted" : "warning"}>{item.integrated ? "取り込み済み" : "取り込み未確認"}
                 {item.target && <> → <code>{item.target}</code></>} ・ 未コミット変更なし</p>
+              {item.warnings.map(warning => <p key={warning} className="warning"><TriangleAlert /> {warning}</p>)}
               {item.ignored > 0 && <p className="warning">無視ファイル {item.ignored}件
                 <br /><code>{item.examples.join("、")}{item.ignored > item.examples.length && " ほか"}</code></p>}
               {item.canDeleteBranch ? <label className="cleanup-check">
@@ -132,9 +133,9 @@ export function Cleanup({ selection, close, finished, actions }: {
         })}
         {!result && !!eligible.length && <div className="cleanup-ack">
           <p>使用中のエディターやエージェントを閉じてください。確認後に状態が変わった対象は見送ります。</p>
-          {manual && <label className="cleanup-check">
-            <input type="checkbox" checked={allowNonCandidate} disabled={busy} onChange={event => allowManual(event.target.checked)} />
-            <span>候補外の作業です。作業の終了と、このフォルダが不要なことを確認しました</span>
+          {warned > 0 && <label className="cleanup-check">
+            <input type="checkbox" checked={allowWarnings} disabled={busy} onChange={event => setAllowWarnings(event.target.checked)} />
+            <span>注意事項がある {warned}件を確認し、それでも削除することに同意します</span>
           </label>}
           {ignored > 0 && <label className="cleanup-check">
             <input type="checkbox" checked={includeIgnored} disabled={busy} onChange={event => allowIgnored(event.target.checked)} />

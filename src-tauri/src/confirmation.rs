@@ -204,11 +204,11 @@ fn prompt(plan: &Value, approval: &Value) -> Option<String> {
         return None;
     }
     let mut ignored = 0;
-    let mut manual = 0;
+    let mut warned = 0;
     let mut paths = String::new();
     for (index, item) in targets.iter().enumerate() {
         ignored += item["ignored"].as_u64()?;
-        manual += usize::from(!item["candidate"].as_bool()?);
+        warned += usize::from(!item["warnings"].as_array()?.is_empty());
         if index < 4 {
             let path = item["path"].as_str()?;
             if path.chars().any(char::is_control) {
@@ -219,7 +219,7 @@ fn prompt(plan: &Value, approval: &Value) -> Option<String> {
         }
     }
     if (ignored > 0 && approval["includeIgnored"] != true)
-        || (manual > 0 && approval["allowNonCandidate"] != true)
+        || (warned > 0 && approval["allowWarnings"] != true)
     {
         return None;
     }
@@ -227,7 +227,7 @@ fn prompt(plan: &Value, approval: &Value) -> Option<String> {
         paths.push_str(&format!("ほか {} 件\n", targets.len() - 4));
     }
     Some(format!(
-        "作業フォルダ {} 件を削除しますか？\n\n{paths}\n候補外 {manual} 件、無視ファイル {ignored} 件を含みます。\n同時に削除するローカルブランチ {} 件\nごみ箱には入りません。元に戻せません。",
+        "作業フォルダ {} 件を削除しますか？\n\n{paths}\n注意事項あり {warned} 件、無視ファイル {ignored} 件を含みます。\n同時に削除するローカルブランチ {} 件\nごみ箱には入りません。元に戻せません。",
         targets.len(), branches.len()
     ))
 }
@@ -307,10 +307,10 @@ mod tests {
     #[test]
     fn approved_targets_only() {
         let plan = json!({"confirmation":"a","items":[
-            {"id":"1","path":"sample","ignored":1,"candidate":false,"canDeleteBranch":false,"blocked":null},
+            {"id":"1","path":"sample","ignored":1,"warnings":["処理中"],"canDeleteBranch":false,"blocked":null},
             {"id":"2","path":"locked","blocked":"ロック中"}
         ]});
-        let mut approval = json!({"confirmation":"a","branches":[],"includeIgnored":true,"allowNonCandidate":true});
+        let mut approval = json!({"confirmation":"a","branches":[],"includeIgnored":true,"allowWarnings":true});
         let message = prompt(&plan, &approval).unwrap();
         assert!(
             message.contains("sample")
@@ -322,7 +322,7 @@ mod tests {
             ("branches", json!(["1"])),
             ("branches", json!(["2"])),
             ("includeIgnored", json!(false)),
-            ("allowNonCandidate", json!(false)),
+            ("allowWarnings", json!(false)),
         ] {
             let old = approval[key].take();
             approval[key] = value;

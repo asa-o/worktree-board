@@ -113,7 +113,7 @@ test("T07 所在不明の保管・復帰と再検出時の自動復帰", async t
   } finally { host.child.kill(); }
 });
 
-const approval = { branches: [], allowNonCandidate: true, includeIgnored: false };
+const approval = { branches: [], allowWarnings: true, includeIgnored: false };
 
 test("T07・T08 保管取消の版と世代、履歴を起点とした確認、ブランチと報告を残す削除", async t => {
   const { call, host, end, id, linkedRow, place, main, linked, git, head } = await local(t, true);
@@ -150,7 +150,7 @@ test("T07・T08 保管取消の版と世代、履歴を起点とした確認、�
   } finally { host.child.kill(); }
 });
 
-test("T08 候補外、ロック、無視ファイル、確認後の変更、対象外の操作を拒否する", async t => {
+test("T08 未同意、ロック、無視ファイル、確認後の変更、対象外の操作を拒否する", async t => {
   const { call, host, end, place, main, linked, board, git } = await local(t);
   try {
     const preview = (args = {}, error?: string) => call("preview_cleanup", { mode: "single", places: [place], ...args }, error);
@@ -160,7 +160,9 @@ test("T08 候補外、ロック、無視ファイル、確認後の変更、対�
     await preview({ mode: "candidates", places: Array.from({ length: 101 }, (_, i) => ({ ...place, id: "wt_" + i })) }, "invalid");
     await preview({ path: main }, "invalid");
     assert.equal((await preview({ places: [placeOf(board.rows.find(r => r.snapshot.main)!)] })).confirmation, null);
-    assert.equal((await preview({ mode: "candidates" })).confirmation, null);
+    const batch = await preview({ mode: "candidates" });
+    assert.match(batch.items[0].warnings.join(" "), /完了報告/);
+    await call("confirm_cleanup", { approval: { ...approval, confirmation: batch.confirmation, allowWarnings: false } }, "failed");
     await call("confirm_cleanup", { approval: { ...approval, confirmation: randomUUID() } }, "conflict");
     git(main, "worktree", "lock", linked);
     assert.equal((await preview()).confirmation, null);
@@ -174,7 +176,7 @@ test("T08 候補外、ロック、無視ファイル、確認後の変更、対�
     const confirm = (patch = {}, error?: string) => call("confirm_cleanup",
       { approval: { ...approval, confirmation: plan.confirmation, ...patch } }, error);
     await confirm({}, "failed");
-    await confirm({ includeIgnored: true, allowNonCandidate: false }, "failed");
+    await confirm({ includeIgnored: true, allowWarnings: false }, "failed");
     writeFileSync(ignored, "変更した控え");
     assert.equal((await confirm({ includeIgnored: true })).results[0].removed, false);
     assert.equal(readFileSync(ignored, "utf8"), "変更した控え");
@@ -196,7 +198,7 @@ test("T08 一括確認後に未追跡ファイルが増えた場所を保護し�
     const { confirmation } = await call("preview_cleanup", { mode: "candidates", places });
     assert.ok(confirmation);
     writeFileSync(join(extra, "残す.txt"), "保持");
-    const result = await call("confirm_cleanup", { approval: { ...approval, branches: [id], confirmation, allowNonCandidate: false } });
+    const result = await call("confirm_cleanup", { approval: { ...approval, branches: [id], confirmation, allowWarnings: false } });
     assert.equal(result.results.length, 2);
     assert.equal(result.results.filter((r: { removed: boolean }) => r.removed).length, 1);
     assert.ok(existsSync(join(extra, "残す.txt")));

@@ -127,7 +127,7 @@ export function Empty({ board, filters, reset, register, hasShared }: {
     <ListFilter /><h2>条件に一致する作業場所はありません</h2>
     {filters.category === "稼働中" && <p>フックで処理中または承認要求を確認した場所を表示します。</p>}
     {filters.category === "取り込み待ち" && <p>取り込み待ちの報告があり、まだ履歴内と確認できない場所を表示します。</p>}
-    {filters.category === "削除候補" && <p>完了報告と先端が一致し、取り込み済みで変更がなく、稼働の停止を確認できた追加ワークツリーが対象です。候補外でも詳細から個別に確認できます。</p>}
+    {filters.category === "削除候補" && <p>基準ブランチに取り込み済みで、未コミット変更のない追加ワークツリーが対象です。</p>}
     <button className="secondary" onClick={reset}><X />絞り込みを解除</button>
   </div>;
 }
